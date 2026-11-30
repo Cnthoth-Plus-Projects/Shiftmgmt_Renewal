@@ -17,8 +17,8 @@
 
 
 - 실사용자: **비기술 한국어 운영자(현장 운영자·사장)**. 개발 지식 없음.
-- 이관 원본: `C:\Projects\Active\ShiftMgmt_V3.4` (v0.5.4, branch `feature/site-wizard-redesign`) — **운영본이므로 건드리지 않는다.**
-- 현재 이 디렉터리에는 리뉴얼 문서 10개만 있다. 소스 코드·git·package.json 없음.
+- 이관 원본: `C:\Projects\Archive\ShiftMgmt_Renewal-before-consolidation-20261130\ShiftMgmt_V3.4` (v0.5.4, branch `feature/site-wizard-redesign`) — **운영본이므로 건드리지 않는다.**
+- 개발 소스와 패키지는 ShiftMgmt_V4에 있다. 현재 설치·패치 기준과 문서 위치는 README.md에서 확인한다.
 
 ## 📋 최상위 진행 문서 — `TODO.md` (2026-08-31 사용자 지정)
 

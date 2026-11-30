@@ -1,0 +1,25 @@
+# ShiftMgmt Renewal
+
+교대근무표 배포, 실적 승인, 수당 계산과 문서 출력을 위한 Windows용 교대근무관리 시스템입니다. 개발 소스는 [ShiftMgmt_V4](ShiftMgmt_V4/)에 있습니다.
+
+## 설치와 업데이트
+
+- 현재 정식 버전은 [1.0.8](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.8)입니다. [Windows 설치 안내](ShiftMgmt_V4/docs/fresh-install.md)와 [1.0.8 변경 사항](ShiftMgmt_V4/docs/release-1.0.8.md)을 확인하세요.
+- 설치된 프로그램은 바탕화면 바로가기로 실행합니다. 2026년 11월 30일 현재 PC의 설치본을 공식 릴리스와 대조한 결과는 [HANDOFF.md](HANDOFF.md)에 있습니다.
+
+## 다음 패치
+
+1. [TODO.md](TODO.md)에서 현재 작업과 승인 범위를 확인합니다.
+2. 최신 GitHub main을 기준으로 작업하고, [제품 불변식](07-invariants-and-pitfalls.md)과 [업무 규칙](02-business-rules.md)을 확인합니다.
+3. [제품 개발·검증 안내](ShiftMgmt_V4/README.md)에 따라 변경 범위를 확인합니다. 릴리스할 때는 [GitHub Releases](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases)를 사용합니다.
+
+## 문서와 이력
+
+| 찾는 내용 | 문서 |
+|---|---|
+| 현재 계획과 검증 결과 | [TODO.md](TODO.md), [HANDOFF.md](HANDOFF.md) |
+| 작업 권한과 핸드오프 절차 | [AGENTS.md](AGENTS.md), [PROTOCOL.md](PROTOCOL.md) |
+| 최초 리뉴얼 조사와 설계 문서 | [00-README.md](00-README.md) |
+| 과거 작업과 실행 증거 | [Log](Log/), [.ai/reports](.ai/reports/) |
+
+이전 현황 보고서와 종료된 하네스 작업 사본은 [문서 정리 전 커밋](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/tree/91ceed1733b1661decda8947283c486a1c04e7ba)에서 확인할 수 있습니다.

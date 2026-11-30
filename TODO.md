@@ -1,5 +1,11 @@
 # TODO — 현재 실행 계획
 
+## 2026-11-30 현재 PC 설치 확인 및 패치 준비
+
+- [x] 설치본과 GitHub 최신 정식 릴리스 v1.0.8 일치 확인. 소스 기준 2c101a0과 공식 ZIP 매니페스트를 대조했고, 설치 파일 2,693개가 일치했습니다.
+- [x] 저장소의 작업 시작점과 중복 현황 문서를 정리했습니다. [README.md](README.md)에서 제품 문서와 기록을 찾을 수 있고, [HANDOFF.md](HANDOFF.md)에 검증 근거를 기록했습니다.
+- [ ] 실제 운영 JSON 이관과 승인 결과는 설치 확인과 별도로 검수합니다. 새 패치 요청이 오면 최신 main에서 범위와 검증 항목을 확정합니다.
+
 ## 2026-11-09 REL-1.0.4 — 이관 패치·자동업데이트 EXE 정식 공개 완료
 
 - [x] **REL-1.0.4** 사용자명시승인. 기존검증이관패치를포함한1.0.4 소스커밋/푸시·새태그·ZIP/EXE빌드·격리실설치/JSON39표/승인원본/Chrome검증·정식공개·익명다운로드SHA대조. Sol직접/Gemini최초0·재시도0·누적0.
@@ -394,7 +400,7 @@ UI-FINAL-03은 사용자 명시 선택으로 Sol(Codex)이 직접 수정·검수
 
 
 
-- [전체 위치·견적·필수성 조사](PROJECT_STATUS_AND_ESTIMATES.md) — 초기견적 근거. 조사 당시 ‘계획 미변경’ 기록은 당시 이력이고, 현재 실행 계획은 이 TODO다.
+- [전체 위치·견적·필수성 조사](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/blob/91ceed1733b1661decda8947283c486a1c04e7ba/PROJECT_STATUS_AND_ESTIMATES.md) — 초기견적 근거. 조사 당시 ‘계획 미변경’ 기록은 당시 이력이고, 현재 실행 계획은 이 TODO다.
 
 - [이전 TODO 원문](Log/20261026_103346_approved-task-plan-before-TODO.md) / SHA `84D0BD554DAC174D37C861100C09939B0295A911D3A0F6EF8DB5632C3337988B` / 324450bytes.
 

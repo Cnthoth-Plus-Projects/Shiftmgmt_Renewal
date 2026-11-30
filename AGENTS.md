@@ -85,7 +85,7 @@
 - Agent-operation authority: this file -> `.ai/HARNESS.md` -> `PROTOCOL.md` -> role-specific guidance.
 - Product invariants: the legacy-named `CLAUDE.md` and `07-invariants-and-pitfalls.md`. The filename remains for compatibility; it does not restore a Claude role.
 - Actual source, runtime, tests, and reproducible evidence override stale summaries.
-- `C:\Projects\Active\ShiftMgmt_V3.4` is read-only unless the user explicitly changes that boundary.
+- `C:\Projects\Archive\ShiftMgmt_Renewal-before-consolidation-20261130\ShiftMgmt_V3.4` is read-only unless the user explicitly changes that boundary.
 - Never weaken tests, invent missing requirements, expand file scope, or call unverified work complete.
 
 ## MCP Defaults

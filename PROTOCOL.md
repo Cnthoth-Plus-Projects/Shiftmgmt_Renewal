@@ -149,7 +149,7 @@ Sol may audit that packet under the active authority. Before recording a result 
 ## H. Product safety and user communication
 
 - The product rules in the legacy-named `CLAUDE.md` and `07-invariants-and-pitfalls.md` remain active. The legacy filename carries product constraints, not agent authority.
-- The migration source `C:\Projects\Active\ShiftMgmt_V3.4` remains read-only.
+- The migration source `C:\Projects\Archive\ShiftMgmt_Renewal-before-consolidation-20261130\ShiftMgmt_V3.4` remains read-only.
 - Every implementation handoff includes the task-relevant invariants, not only a link to them.
 - Sol explains results to the user in non-technical Korean: outcome -> reason -> concrete project example -> measured before/after values. Unmeasured claims are labeled, and “almost done” is replaced with exact verified/unverified status.
 

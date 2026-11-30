@@ -1,5 +1,3 @@
-# Current state — 2026-10-27T18:26:25.536701+09:00
+# 현재 상태
 
-User: “오케이 승인할께 제미나이 회신 대기”. UI-01 viewport follow-up ACCEPTED/user approved. Actual preview18817 stays open:17people at measured window/bothcards582px/bottom8px, adaptive pages, model30/UI21/N12/four-size scenarios previously passed. Exact Sol6 source manifest `.ai/reports/ui01-viewport/verified-source.json`, actual5source changes; unchanged accepted950 evidence reused, no extra tests or product edits this approval turn. UI01 Gemini1/1/2, final ownerSol. Do not commit/change baselineHEAD889966e while Gemini UI02 works.
-
-UI-02 IN_PROGRESS/AWAITING_GEMINI_RESPONSE, Gemini owner, initial0/retry0/total0. Wait as explicitly requested; no new implementation, testing, unrelated work or AI CLI. Do not overwrite root HANDOFF or Gemini response. Concurrent Sol6 source exception and current control-target override remain in `.ai/ui02-active.json`; other original protected370 remain protected. Once user reports a response, read/archive/verify HANDOFF against actual scope/source/evidence, considering authorized Sol6/+3model-test baseline additions; preserve attempt counts. Do not infer a pause/cancel of the project or start UI03.
+설치와 다음 패치 기준은 [HANDOFF.md](../HANDOFF.md)에서 확인합니다. 승인 범위와 미결 작업은 [TODO.md](../TODO.md)를 따릅니다.
