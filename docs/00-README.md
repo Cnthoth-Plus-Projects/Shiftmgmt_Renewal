@@ -39,7 +39,7 @@
 | **04-api-contract.md** | 화면이 호출하는 기능 111개 목록 (새 화면이 붙을 자리) | 개발 |
 | **05-screen-spec.md** | 화면 8개가 각각 무엇을 보여주고 무엇을 할 수 있어야 하는지 (디자인 아님, 기능) | 개발 + 디자인 |
 | **06-excel-io.md** | 읽어들이는 엑셀과 만들어 내는 엑셀의 규칙 | 개발 |
-| **07-invariants-and-pitfalls.md** | 절대 깨면 안 되는 규칙 + 과거 사고 목록 | 개발 (필독) |
+| **[07-invariants-and-pitfalls.md](../07-invariants-and-pitfalls.md)** | 절대 깨면 안 되는 규칙 + 과거 사고 목록 | 개발 (필독) |
 | **08-rebuild-plan.md** | 새 프로젝트를 만드는 단계별 순서와 검증 방법 | 개발 |
 | **09-design-brief.md** | 시안 발주서 — 필요한 화면·상태 전체 목록 | 디자인 |
 

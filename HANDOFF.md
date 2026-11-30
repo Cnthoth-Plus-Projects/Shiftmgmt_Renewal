@@ -12,3 +12,9 @@
 - 이 문서 정리의 제품 수정은 0건입니다. 담당은 Sol이며 Gemini 최초 제출 0회, 재시도 0회, 누적 0회입니다.
 
 이전 [1.0.4 핸드오프 원본](Log/20261130_before-patch-baseline-HANDOFF.md)은 6964바이트, SHA-256 FA62380DD813BA3CE5AFF57AEF8259283C69F5E37F889EDD19C27475ABB54326입니다.
+
+## 루트 문서 정리
+
+- 설계 문서, Phase 0·1·2.5와 화면 시안의 새 경로는 [README.md](README.md)에 있습니다. 앱 소스와 설치본은 기존 패치 기준을 따릅니다.
+- 작업 담당은 Sol입니다. Gemini 최초 제출 0회, 재시도 0회, 누적 0회입니다.
+- 이동 전 [핸드오프 원본](Log/20261130_before-root-layout-HANDOFF.md)은 1712바이트, SHA-256 B018934BE4C24430EFE501EB0837FA1A4577A5A8F767596F68798CB0A7335457입니다.

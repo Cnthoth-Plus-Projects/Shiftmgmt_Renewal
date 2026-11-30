@@ -137,7 +137,7 @@ P03 전체는 Router를 설계·디버깅할 때 주로 사용한다.
 | 화면 재구축 순서·단계 진행 (08 문서 0~5단계) | 장기 프로젝트 | P20, P21, P24 |
 | 실제 앱을 띄워 캡처·클릭 검증 없이 "됐다"고 판단하려는 순간 | VERIFICATION | P06 |
 
-`03-data-model.md`·`07-invariants-and-pitfalls.md`에 적힌 **프로젝트 확정 규칙**은
+`docs/03-data-model.md`·`07-invariants-and-pitfalls.md`에 적힌 **프로젝트 확정 규칙**은
 Harness의 일반 권고보다 우선한다(ROUTER §9 Precedence 3). 단, Secret Protection,
 Data Loss 방지, Destructive Guard는 Local Rule만으로 약화하지 않는다.
 

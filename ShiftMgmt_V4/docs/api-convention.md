@@ -97,12 +97,12 @@
 
 # 부록 — 창구 계약표 111행 v0.2 (원본 파일 사본)
 
-> 아래는 `교대근무관리 시스템/Phase1/02-창구-계약표-111-v0.2.md` 의 사본이다(글자 단위로 같다).
+> 아래는 [Phase 1 창구 계약표](../../docs/Phase1/02-창구-계약표-111-v0.2.md) 의 사본이다(글자 단위로 같다).
 > 표를 고쳐야 하면 원본 파일에서 판본을 올리고 이 사본을 다시 만든다.
 
 # Phase 1-3 창구 계약표 111 — v0.2 (2026-09-07, 원본 0.5.4에서 스크립트 추출 · v0.1 Codex ③ DISAGREE → 활동 기록 판별식 수정 · 대화상자/데이터 폴더 열 분리)
 
-- 추출 원본(읽기만): `src/preload/index.ts`(메서드→채널) · `src/shared/bridge/contracts.ts`(인수 타입·반환형) · `src/main/ipc/register-*.ts`(가드·활동 기록·대화상자·데이터 폴더). 추출 스크립트 = `Phase1/extract-contract-table-v0.2.py`(같은 스크립트를 다시 돌리면 같은 표가 나온다).
+- 추출 원본(읽기만): `src/preload/index.ts`(메서드→채널) · `src/shared/bridge/contracts.ts`(인수 타입·반환형) · `src/main/ipc/register-*.ts`(가드·활동 기록·대화상자·데이터 폴더). 추출 스크립트 = [계약표 추출 스크립트](../../docs/Phase1/extract-contract-table-v0.2.py)(같은 스크립트를 다시 돌리면 같은 표가 나온다).
 - 행 수 111 = preload invoke 111 = 핸들러 111(preload에만/핸들러에만 있는 채널 0). 반환형이 `BridgeResult<…>`가 **아닌** 채널 1개(★ = `app:get-version` → `string`, 원본 문자열 반환 유지).
 - 가드 분포: withAdmin 40 · withSession 35 · withActionPermission 22 · withAccessHistory 1 · 없음 13 = 111 (`12-능력-매트릭스.md` §4.1 검산 7+6+35+22+40+1과 일치). **활동 기록 63행**(판별식 = `recordSuccessfulActivity` · `recordActivity` · `activity: trackSuccess(` — 마지막 것은 `ipc-handler-helpers.ts:102,118,157,237`의 `activity.recordSuccessfulActivity` 경로) · 대화상자 8행(열기(파일) 3 · 열기(폴더) 1 · 저장 3 · 경로 열기 1) · 데이터 폴더 27행.
 - 「가드」 = 핸들러 블록에 등장하는 가드 이름(중첩 포함). 「권한 동작」 = `withActionPermission`의 첫 문자열 인수. 「활동 기록」 = 성공 시 활동 기록을 남기는 채널(1-3에서 같은 이름·같은 판정으로 옮긴다).
