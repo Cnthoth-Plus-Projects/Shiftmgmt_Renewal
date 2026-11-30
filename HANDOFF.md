@@ -1,4 +1,14 @@
-# HANDOFF — 구판 JSON 임시 사번 복원 · Sol 직접 보정
+# HANDOFF — 1.0.9 릴리스 및 현재 PC 적용
+
+- 사용자 지시 “오케이 작업 진행하자”에 따라 패치를 커밋하고 GitHub에 동기화한 뒤 현재 PC를 업데이트했습니다. Sol 릴리스·설치·검증, Gemini 추가 제출 0회입니다.
+- [정식 릴리스 v1.0.9](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.9)의 소스 커밋은 ca4d3fb38450da9161a0ef88047eae936e40063d입니다. ZIP은 59,615,500바이트, SHA-256은 d6df5275c83946001600ab397b77e335d310e82a776a750cb6b9edd315cc70fa입니다. GitHub 초안과 공개 배포판에서 받아 검증한 해시가 같습니다.
+- 정식 릴리스 검사 9개, Vitest 1,686개·164개 파일, 새 설치·Chrome 검문 17개, 기존 1.0.8 자동업데이트 검문 6개를 통과했습니다.
+- 1.0.8 프로그램과 운영 SQLite를 버전·날짜가 붙은 롤백 폴더에 먼저 보관했습니다. 기존 프로그램을 정상 종료한 시점의 SQLite 사본도 보존했습니다. 현재 실행 중인 1.0.9의 설치 파일 2,693개, 동일 데이터 경로, HTTP 브라우저 번들, 업무 테이블 7개의 행을 확인했습니다.
+- 실제 구판 JSON은 배포용 실행본과 운영 DB 사본에서 미리보기 43개 표와 임시 사번 1,151건을 확인했습니다. Chrome에서 같은 파일의 미리보기 창과 경고를 확인했으며 원본 JSON과 롤백 DB 스냅샷의 해시가 유지됐습니다.
+- REL-03의 남은 작업은 운영 관리자 미리보기 확인과 별도 승인 후 실제 DB 교체·후속 경고 검증입니다. 실제 이관을 기다리는 상태입니다.
+- 기술 검증 시점의 인수인계 원문은 [릴리스 적용 전 기록](Log/20261130_MIGRATION-TEMP-CODE-01_before-v1.0.9-rollout-result-HANDOFF.md)에 보존했습니다.
+
+## 패치 기술 검증 이력
 
 - Task ID는 MIGRATION-TEMP-CODE-01입니다.
 - 판정은 Sol 직접 보정 후 기술 검증 완료입니다. 사용자 요청 “직접 패치해”에 따라 이 작업의 보정 담당은 Sol로 전환했습니다.
@@ -25,7 +35,7 @@
 
 - 실제 작업 경로에서 최신 소스를 기준으로 전체 Vitest 1,686개·164개 파일이 통과했습니다. 종료 코드 0, 전체 경과 510.7초입니다. 원 실행 출력은 C:\Users\pangyo\AppData\Local\Temp\shiftmgmt-temp-code-sol-final-dec7c121ffca43f1adb04609beaced69\full-vitest-physical.log에 보존했습니다.
 - Node24로 브라우저 S17·S18을 재검증해 2개 통과, 실패와 예상 밖 오류 0건을 확인했습니다. 서버 stderr 0바이트이며, 사용한 번들 SHA-256은 710f3b14ce5139fcd5aced1d642f0a100fa5018833f45926c82e75893a19c60e입니다. 증거는 C:\Users\pangyo\AppData\Local\Temp\shiftmgmt-sol-ui-focus-ready-afb902887530450e8c154591491bb9fa\summary.json입니다.
-- 검증된 구현은 작업 브랜치의 워킹 트리에 있습니다. 운영 설치 및 실제 업무 자료 교체는 별도 승인 범위입니다.
+- 기술 검증 당시에는 구현 변경이 작업 브랜치의 워킹 트리에 있었습니다. 릴리스와 현재 PC 적용 결과는 위에 기록했습니다.
 
 ## 직접 보정 파일 SHA-256
 

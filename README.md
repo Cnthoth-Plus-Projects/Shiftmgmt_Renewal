@@ -4,8 +4,8 @@
 
 ## 설치와 업데이트
 
-- 현재 정식 버전은 [1.0.8](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.8)입니다. [Windows 설치 안내](ShiftMgmt_V4/docs/fresh-install.md)와 [1.0.8 변경 사항](ShiftMgmt_V4/docs/release-1.0.8.md)을 확인하세요.
-- 설치된 프로그램은 바탕화면 바로가기로 실행합니다. 2026년 11월 30일 현재 PC의 설치본을 공식 릴리스와 대조한 결과는 [HANDOFF.md](HANDOFF.md)에 있습니다.
+- 현재 정식 버전은 [1.0.9](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.9)입니다. [Windows 설치 안내](ShiftMgmt_V4/docs/fresh-install.md)와 [1.0.9 변경 사항](ShiftMgmt_V4/docs/release-1.0.9.md)을 확인하세요.
+- 설치된 프로그램은 바탕화면 바로가기로 실행합니다. 현재 PC의 자동업데이트 및 구판 JSON 미리보기 검증 결과는 [HANDOFF.md](HANDOFF.md)에 있습니다.
 
 ## 다음 패치
 
