@@ -1881,6 +1881,7 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await page.keyboard.press('Escape');await previewModal.waitFor({state:'detached'});
     assert.equal(await page.evaluate(()=>document.activeElement?.id),'btn-open-db-preview');
     await page.locator('#btn-open-db-preview').click();
+    await page.waitForFunction(()=>document.activeElement?.id==='btn-close-db-preview');
     await page.locator('#btn-execute-db-restore').focus();await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'닫기','Tab stays in the modal');
     await page.keyboard.press('Shift+Tab');assert.equal(await page.evaluate(()=>document.activeElement?.id),'btn-execute-db-restore');
@@ -1994,7 +1995,132 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     assert.deepEqual(await data('listSiteNameOptions'),snapshot);assert.equal((await data('getFileWatchStatus')).isRunning,watchBefore.isRunning);
     assert.equal(await page.locator('#btn-execute-db-restore').count(),0);assert.equal(await page.locator('#input-restore-backup-path').isDisabled(),false);
     negative('N10','path-sha-expiry-phrase-and-locked-db-preservation',()=>assert(!pathFailure.ok&&!shaFailure.ok&&!expired.ok&&!phraseFailure.ok));
-    extraEvidence[id].controlledClock='Server Date.now offset +11min, restored to zero; actual token endpoint rejects expiry';record('Invalid/schema cases and nullable legacy email; actual path/SHA/token expiry failures and SQLite-lock failure preserve active DB/watch state');
+
+    // V1 무사번 임시번호(LEGACY-UNKNOWN-) UI 미리보기 오류 초기화, 복원, 로그인/비재로그인 안내, 동명이인 구분 연결, 재시작/새로고침 유지 및 후속 차단 검증
+    const makeV1Base=()=>{
+      const p=clone(original);
+      p.schemaVersion=1;
+      for(const t of ['policy_revisions','policy_events','performance_return_history','shift_pattern_duty_types']) delete p.tables[t];
+      for(const e of p.tables.employees) delete e.email;
+      for(const sp of (p.tables.shift_patterns||[])) delete sp.holiday_policy_json;
+      for(const pf of (p.tables.performance_files||[])) delete pf.policy_context_fingerprint;
+      for(const pe of (p.tables.performance_entries||[])) delete pe.policy_snapshot_json;
+      p.tables.employees.push({id:'emp-ui-homonym',employee_code:'EMP-UI-900',name:'김동명',contact:'010-9000-0001',rank:'사원',employment_type:'정규',status:'active',hire_date:'2020-01-01',retire_date:null,deleted_at:null,created_at:'2020-01-01T00:00:00Z',updated_at:null});
+      p.tables.performance_files=[...(p.tables.performance_files||[]),{id:'file-ui-v1',file_name:'ui-v1.xlsx',file_path:path.join(userDataDir,'ui-v1.xlsx'),directory_type:'approved',template_kind:'schedule-return',template_variant:'default',sheet_name:'S1',row_count:5,column_count:10,file_size:100,modified_time_ms:1000,duplicate_key:'dk-ui-v1',received_at:'2024-08-16T00:00:00Z',schedule_month:'2024-08',site_name:'본사',schedule_key:'sk-ui-v1',entry_count:5,approved_entry_count:1,warning_count:0,is_effective:1,completed_at:'2024-08-16T00:00:00Z',status:'approved',error_message:null,preview_json:JSON.stringify([{근무지:'본사',직원명:'김동명',근무날짜:'2024-08-11',사번:''},{근무지:'유성',직원명:'김동명',근무날짜:'2024-08-12',사번:''},{근무지:'본사',직원명:'박과거',근무날짜:'2024-08-15',사번:''}]),reparse_marker_snapshot_json:null}];
+      const mkEntry=(eid,lkey,name,wdate,site,pool=0)=>({id:eid,performance_file_id:'file-ui-v1',logical_key:lkey,employee_code:'',employee_name:name,employee_rank:'사원',work_date:wdate,work_hours:8,schedule_month:'2024-08',schedule_key:'sk-ui-v1',site_name:site,work_type:'overtime',section:'overtime',duty_code:'D',start_time:'18:00',end_time:'22:00',break_minutes:0,total_work_minutes:240,base_work_minutes:0,overtime_minutes:240,night_minutes:0,department:'보안',category:'일반',reason_text:null,evidence_text:null,source_signature:'sig-ui',source_row_number:1,sort_order:1,team_label:'A',alert_json:'[]',hourly_rate:12000,note:null,is_pool_worker:pool,substitute_work_type:null,target_work_type:null,substitute_allowance_eligible:1,substitute_allowance_reason_code:null,substitute_allowance_policy_version:null});
+      p.tables.performance_entries=[...(p.tables.performance_entries||[]),mkEntry('entry-ui-h1','k-ui-h1','김동명','2024-08-11','본사'),mkEntry('entry-ui-h2','k-ui-h2','김동명','2024-08-12','유성'),mkEntry('entry-ui-p1','k-ui-p1','박과거','2024-08-15','본사'),mkEntry('entry-ui-pool','k-ui-pool','풀인원','2024-08-15','본사',1),mkEntry('entry-ui-bp','k-ui-bp','BP(정바트)','2024-08-15','본사',0)];
+      p.tables.performance_approvals=[...(p.tables.performance_approvals||[]),{id:'ap-ui-p1',file_id:'file-ui-v1',entry_id:'entry-ui-p1',logical_key:'k-ui-p1',file_name:'ui-v1.xlsx',schedule_key:'sk-ui-v1',employee_code:'',employee_name:'박과거',work_date:'2024-08-15',work_type:'overtime',decision:'approved',processed_at:'2024-08-16T01:00:00Z',processed_by:'user-admin',processed_by_name:'관리자',comment:null,rejection_reason:null,snapshot_json:JSON.stringify({entry:{id:'entry-ui-p1',employeeCode:'',employeeName:'박과거',workDate:'2024-08-15'}}),archived_file_name:null,archived_file_path:null}];
+      const rateRow=(p.tables.allowance_rate_versions||[])[0]||{id:'rate-ui',version_label:'ui'};
+      p.tables.allowance_calculations=[...(p.tables.allowance_calculations||[]),{id:'calc-ui-v1',performance_approval_id:'ap-ui-p1',performance_entry_id:'entry-ui-p1',calculation_version:1,status:'pending',file_id:'file-ui-v1',file_name:'ui-v1.xlsx',site_name:'본사',employee_code:'',employee_name:'박과거',employee_rank:'사원',work_date:'2024-08-15',work_type:'overtime',hourly_rate:12000,rate_version_id:String(rateRow.id),rate_version_label:String(rateRow.version_label),total_work_minutes:240,base_work_minutes:0,overtime_minutes:240,night_minutes:0,holiday_minutes:0,substitute_minutes:0,total_allowance_amount:145000,early_payout_date:null,signature:'sig-ui-keep',snapshot_json:'{}',created_at:'2024-08-16T02:00:00Z'}];
+      p.tableCount=Object.keys(p.tables).length;
+      return p;
+    };
+    const v1Valid=makeV1Base();
+    const v1ValidFile=path.join(userDataDir,'v1-legacy-ui.json');fs.writeFileSync(v1ValidFile,JSON.stringify(v1Valid));
+    const v1Conflict=clone(v1Valid);v1Conflict.tables.performance_approvals[v1Conflict.tables.performance_approvals.length-1].employee_name='충돌이름';
+    const v1ConflictFile=path.join(userDataDir,'v1-legacy-conflict-ui.json');fs.writeFileSync(v1ConflictFile,JSON.stringify(v1Conflict));
+
+    // R1 UI: 이전 미리보기 오류는 재시도/새 미리보기 시작 시 미리보기 영역에서만 지워져 단건만 표시되어야 함
+    await page.locator('#input-restore-backup-path').fill(v1ConflictFile);
+    await page.locator('#btn-check-db-requirements').click();await page.locator('#btn-generate-db-preview').click();
+    await page.locator('.restore-flow-container .preview-alert-box.alert-danger').waitFor();
+    assert.equal(await page.locator('.restore-flow-container .preview-alert-box').count(),1);
+    await page.locator('#btn-generate-db-preview').click();await sleep(300);
+    assert.equal(await page.locator('.restore-flow-container .preview-alert-box').count(),1,'Retry preview clears prior preview error cleanly');
+
+    await prepareRestore(page,v1ValidFile);
+    assert.equal(await page.locator('.restore-flow-container .preview-alert-box').count(),0,'Valid preview clears prior preview error cleanly');
+    const previewWarnText=await page.locator('#operations-db-preview-modal .alert-warning').innerText();
+    assert.match(previewWarnText,/3건.*LEGACY-UNKNOWN-/s);
+    await page.screenshot({path:path.join(capturesDir,'v1-legacy-preview-modal.png')});
+
+    await page.locator('#btn-execute-db-restore').click();await page.locator('.prompt-input').fill('교체');await page.locator('#btn-prompt-ok').click();
+    await page.locator('#login-restore-completed').waitFor();
+    const loginWarn=page.locator('#login-restore-legacy-warning');await loginWarn.waitFor();
+    const loginWarnText=await loginWarn.innerText();
+    assert.match(loginWarnText,/3건/);
+    for(const leaked of ['김동명','박과거','LEGACY-UNKNOWN-','v1-legacy-ui.json','145000','145,000']) assert(!loginWarnText.includes(leaked),`Login warning must not leak sensitive data: ${leaked}`);
+    await page.screenshot({path:path.join(capturesDir,'v1-legacy-restore-login.png')});
+    await page.reload();await page.locator('#login-restore-legacy-warning').waitFor();
+    assert.equal(await page.locator('#login-restore-legacy-warning').count(),1,'Login legacy warning survives reload');
+
+    await performNormalLogin(page,targetUrl,adminCreds,null,value=>artifactRegistry.register(value));await installCalls(page);
+    await page.locator('button[data-id="operations"]').click();await page.locator('.operations-settings-wrap').waitFor();
+    await selectSettingsArea(page,'backup');
+    await page.locator('.legacy-identity-alert.has-pending').waitFor();
+    const cardText=await page.locator('.legacy-identity-alert').innerText();
+    assert.match(cardText,/3건/);assert(!cardText.includes('3명'),'Summary must not confuse entries with person count');
+    await page.locator('#btn-open-legacy-identities').click();
+    await page.locator('#operations-legacy-identities-modal').waitFor();
+    const modalListTitle=await page.locator('.legacy-list-title').innerText();
+    assert.match(modalListTitle,/미해결 3건.*전체 3건/);assert(!modalListTitle.includes('3명'));
+    const homonym1Btn=page.locator('.legacy-identity-option[data-work-dates="2024-08-11"]');
+    const homonym2Btn=page.locator('.legacy-identity-option[data-work-dates="2024-08-12"]');
+    assert.match(await homonym1Btn.innerText(),/2024-08-11.*본사/);
+    assert.match(await homonym2Btn.innerText(),/2024-08-12.*유성/);
+    await page.screenshot({path:path.join(capturesDir,'v1-legacy-identities-modal.png')});
+
+    await page.locator('#legacy-identity-filter').fill('유성');
+    assert.equal(await homonym1Btn.isHidden(),true);assert.equal(await homonym2Btn.isVisible(),true);
+    await page.locator('#legacy-identity-filter').fill('');
+    await homonym1Btn.click();
+    const h1Id=await homonym1Btn.getAttribute('data-legacy-select');
+    await page.waitForFunction(id=>document.activeElement?.id===`legacy-code-${id}`,h1Id);
+    await page.keyboard.type('EMP-UI-900');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(id=>document.activeElement?.id===`legacy-reason-${id}`,h1Id),true,'Tab moves to reason textarea');
+    await page.keyboard.type('본사 8월 11일 확인');
+    await page.locator('#btn-resolve-legacy-identity').click();
+    await page.locator('.prompt-input').fill('연결');await page.locator('#btn-prompt-ok').click();
+    await page.waitForFunction(()=>document.querySelector('.legacy-list-title')?.textContent?.includes('미해결 2건'));
+    assert.equal(await page.locator('#btn-resolve-legacy-identity').isDisabled(),true);
+    assert.match(await page.locator('.legacy-resolution-result').innerText(),/본사 8월 11일 확인/);
+    assert.match(await page.locator('.legacy-identity-option[data-work-dates="2024-08-12"]').innerText(),/확인 필요/);
+    await page.keyboard.press('Escape');
+    await page.locator('#operations-legacy-identities-modal').waitFor({state:'detached',timeout:5000});
+
+    await page.reload();await page.locator('button[data-id="operations"]').waitFor();
+    await page.locator('button[data-id="operations"]').click();await page.locator('.operations-settings-wrap').waitFor();
+    await selectSettingsArea(page,'backup');await page.locator('.legacy-identity-alert.has-pending').waitFor();
+    assert.match(await page.locator('.legacy-identity-alert').innerText(),/2건/);
+
+    const blockedReview=await bridgeCall(page,'reviewAllowanceCalculations',{calculationIds:['calc-ui-v1'],decision:'approved'});
+    assert.equal(blockedReview.ok,false);assert.equal(blockedReview.errorCode,'ALLOWANCE_LEGACY_IDENTITY_UNRESOLVED');
+
+    // 비재로그인 복원 완료 결과 경로에서도 미해결 임시 사번 경고가 동일하게 표시되는지 확인 (CSP script-src 'self' 준수)
+    const {build: buildBackupBundle}=await import('esbuild');
+    const backupBundle=await buildBackupBundle({stdin:{contents:'export { mountOperationsBackup } from "./src/web/screens/operations-backup";',resolveDir:repoRoot},bundle:true,write:false,format:'iife',globalName:'BackupNoReloginExports',platform:'browser'});
+    await switchToTab(page,'users');
+    const nonReloginUrl=new URL('/web/__test-backup-nologin.js',targetUrl).href;
+    await page.route(nonReloginUrl,route=>route.fulfill({status:200,contentType:'application/javascript; charset=utf-8',body:backupBundle.outputFiles[0].text}));
+    try {
+      await page.addScriptTag({url:nonReloginUrl});
+      await page.evaluate(()=>{const h=document.createElement('div');h.id='non-relogin-backup-host';h.style.cssText='padding:16px;background:#fff;';document.body.appendChild(h);window.__nonReloginRunner=window.BackupNoReloginExports.mountOperationsBackup(h);});
+      await page.locator('#non-relogin-backup-host #input-restore-backup-path').fill(v1ValidFile);
+      await page.locator('#non-relogin-backup-host #btn-check-db-requirements').click();
+      await page.locator('#non-relogin-backup-host #btn-generate-db-preview').click();
+      await page.locator('#btn-execute-db-restore').waitFor();
+      await page.locator('#btn-execute-db-restore').click();await page.locator('.prompt-input').fill('교체');await page.locator('#btn-prompt-ok').click();
+      await page.locator('#non-relogin-backup-host #restore-result-legacy-warning').waitFor();
+      assert.match(await page.locator('#non-relogin-backup-host #restore-result-legacy-warning').innerText(),/3건/);
+      await page.locator('#non-relogin-backup-host #restore-result-legacy-warning').scrollIntoViewIfNeeded();
+      await page.screenshot({path:path.join(capturesDir,'v1-legacy-non-relogin-result.png')});
+      await page.evaluate(()=>{window.__nonReloginRunner?.destroy?.();document.getElementById('non-relogin-backup-host')?.remove();});
+    } finally {
+      await page.unroute(nonReloginUrl);
+    }
+
+    // Restore clean baseline backup & sign back in so subsequent checks start cleanly.
+    await page.reload();await page.locator('#login-id').waitFor({state:'visible'});
+    await performNormalLogin(page,targetUrl,adminCreds,null,value=>artifactRegistry.register(value));await installCalls(page);
+    await page.locator('button[data-id="operations"]').click();await page.locator('.operations-settings-wrap').waitFor();
+    await selectSettingsArea(page,'backup');
+    await prepareRestore(page,file);await page.locator('#btn-execute-db-restore').click();
+    await page.locator('.prompt-input').fill('교체');await page.locator('#btn-prompt-ok').click();
+    await page.locator('#login-restore-completed').waitFor();
+    await performNormalLogin(page,targetUrl,adminCreds,null,value=>artifactRegistry.register(value));await installCalls(page);
+
+    extraEvidence[id].controlledClock='Server Date.now offset +11min, restored to zero; actual token endpoint rejects expiry';record('Invalid/schema cases, V1 temporary-code preview error clearing/restore/login+non-relogin warnings/homonym resolve/downstream guard and baseline restoration');
   }
   if(id==='S19') {
     const {build}=await import('esbuild');const bundle=await build({stdin:{contents:'export {OperationsScreen} from "./src/web/screens/operations";',resolveDir:repoRoot},bundle:true,write:false,format:'iife',globalName:'OperationsTestExports',platform:'browser'});

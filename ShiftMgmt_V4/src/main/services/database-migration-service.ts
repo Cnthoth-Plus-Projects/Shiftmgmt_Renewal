@@ -1,6 +1,12 @@
 import { parsePerformanceReturnSnapshot, RETURN_SNAPSHOT_TABLES } from "./performance-return-history-service";
 import { parseHolidayPatternPolicy } from "../../shared/domain/holiday-pattern";
-import { LEGACY_IDENTITY_SETTING_KEY, parseLegacyIdentityRegistry, validateLegacyIdentityBindings } from "../../shared/domain/legacy-identity";
+import {
+  countPendingLegacyIdentities,
+  LEGACY_IDENTITY_SETTING_KEY,
+  parseLegacyIdentityRegistry,
+  validateLegacyIdentityBindings,
+  type LegacyIdentityRegistry
+} from "../../shared/domain/legacy-identity";
 import { buildImportedEmployeeHireDateReview } from "./employee-hire-date-review";
 import { PATTERN_PRESETS_SETTING_KEY, parsePatternPresetRecords } from "../../shared/bridge/pattern-presets";
 import crypto, { randomUUID } from "node:crypto";
@@ -25,12 +31,14 @@ import type {
 import { isBpDisplayName } from "../../shared/domain/employment-type";
 import {
   type PerformanceEntrySection,
-  isPayablePerformanceEntry
+  isPayablePerformanceEntry,
+  isPoolWorkerDisplayName
 } from "../../shared/domain/performance-file";
 import type { SubstituteAllowanceReasonCode } from "../../shared/domain/substitute-allowance-policy";
 import { getStoredAppSettingsSnapshot } from "./app-settings-storage-service";
 import { runDatabaseBackupNow } from "./database-backup-service";
 import { resolveDatabaseMigrationInput } from "./database-file-policy-service";
+import { prepareAutoLegacyIdentityV1Backup } from "./legacy-identity-service";
 import {
   removeSqliteSidecars,
   replaceDatabaseFileAtomically
@@ -1417,6 +1425,7 @@ const parseAndValidateBackupJson = (
   // app_setting_entries의 타입 및 키 검사 (문자열 타입 강제, 중복 키, 미인지 키, 6대 업무 규칙 존재 여부)
   const settingRows = tablesObj[APP_SETTINGS_TABLE_NAME] as Array<Record<string, unknown>>;
   const seenSettingKeys = new Set<string>();
+  let legacyIdentityRegistry: LegacyIdentityRegistry | undefined;
   let legacyReparseRequested = false;
 
   for (let i = 0; i < settingRows.length; i++) {
@@ -1449,8 +1458,8 @@ const parseAndValidateBackupJson = (
       try { parsePatternPresetRecords(JSON.parse(String(row.value))); } catch { const error=Object.assign(new Error("반복 패턴 보관함 JSON이 올바르지 않습니다."),{code:"CHECK_FAILED"}); throw error; }
     }
     if (key === LEGACY_IDENTITY_SETTING_KEY) {
-      const registry = parseLegacyIdentityRegistry(JSON.parse(String(row.value)));
-      validateLegacyIdentityBindings(registry, tablesObj as Record<string, Array<Record<string, unknown>>>);
+      legacyIdentityRegistry = parseLegacyIdentityRegistry(JSON.parse(row.value));
+      row.setting_key = key;
     }
     if (key === SITE_NAME_OPTIONS_SETTING_KEY) {
       try {
@@ -1476,6 +1485,8 @@ const parseAndValidateBackupJson = (
       throw err;
     }
   }
+
+  validateLegacyIdentityBindings(legacyIdentityRegistry, tablesObj as Record<string, Array<Record<string, unknown>>>);
 
   // 6대 업무 규칙 키 누락 검사 (N3)
   const missingBusinessKeys: string[] = [];
@@ -1825,9 +1836,19 @@ const importJsonBackupIntoDatabase = (input: {
 }): {
   warningMessages: string[];
   removedPerformanceEntryCount: number;
+  pendingLegacyIdentityCount: number;
 } => {
   const { database, snapshot, resolvedBackupFilePath, currentSettings, operatingSettings } = input;
   const warningMessages: string[] = [...snapshot.compatibilityWarnings];
+  const identitySetting = snapshot.tables[APP_SETTINGS_TABLE_NAME]?.find(
+    (row) => row.setting_key === LEGACY_IDENTITY_SETTING_KEY
+  );
+  const identityRegistry = identitySetting
+    ? parseLegacyIdentityRegistry(JSON.parse(String(identitySetting.value)))
+    : undefined;
+  // A backup exported after a V1 conversion keeps that conversion's archived Pool rows.
+  const preserveLegacyPoolRows = snapshot.schemaVersion === 1 ||
+    identityRegistry?.identities.some((identity) => identity.origin === "auto") === true;
 
   // 경고 메시지 1 & 2: 계정 교체 및 외부 파일 미포함 경고
   warningMessages.push("계정 정보(app_users)가 백업 파일의 계정으로 교체됩니다.");
@@ -1852,7 +1873,7 @@ const importJsonBackupIntoDatabase = (input: {
     const unassignedEntries = database
       .prepare(
         `
-        SELECT id, performance_file_id, logical_key, employee_name, employee_code, work_date, alert_json
+        SELECT id, performance_file_id, logical_key, employee_name, employee_code, work_date, alert_json, is_pool_worker
         FROM performance_entries
         WHERE (employee_code IS NULL OR trim(employee_code) = '')
       `
@@ -1865,10 +1886,14 @@ const importJsonBackupIntoDatabase = (input: {
       employee_code: string | null;
       work_date: string;
       alert_json: string | null;
+      is_pool_worker: number | null;
     }>;
 
     const unassignedNonBpEntries = unassignedEntries.filter(
-      (entry) => !isBpDisplayName(entry.employee_name)
+      (entry) =>
+        !isBpDisplayName(entry.employee_name) &&
+        (!preserveLegacyPoolRows ||
+          (Number(entry.is_pool_worker ?? 0) !== 1 && !isPoolWorkerDisplayName(entry.employee_name)))
     );
 
     if (unassignedNonBpEntries.length > 0) {
@@ -2085,10 +2110,42 @@ const importJsonBackupIntoDatabase = (input: {
     );
   }
 
+  const pendingLegacyIdentityCount = countPendingLegacyIdentities(identityRegistry);
+  if (pendingLegacyIdentityCount > 0) {
+    warningMessages.push(
+      `사번이 확인되지 않은 과거 실적 ${pendingLegacyIdentityCount.toLocaleString("ko-KR")}건에 임시 번호(LEGACY-UNKNOWN-)가 적용되어 있습니다. 복원 후 관리 > 과거 사번 연결에서 실제 사번을 연결해 주세요.`
+    );
+  }
+
   return {
     warningMessages,
-    removedPerformanceEntryCount
+    removedPerformanceEntryCount,
+    pendingLegacyIdentityCount
   };
+};
+
+const prepareAndImportCandidateSnapshot = (input: {
+  database: DatabaseSync;
+  snapshot: NormalizedJsonBackupSnapshot;
+  fileSha256: string;
+  resolvedBackupFilePath: string;
+  currentSettings: AppSettingsSnapshot;
+  operatingSettings: OperatingSettingsCapture;
+}) => {
+  const candidateSnapshot =
+    input.snapshot.schemaVersion === 1
+      ? prepareAutoLegacyIdentityV1Backup({
+          snapshot: input.snapshot,
+          sourceSha256: input.fileSha256
+        }).snapshot
+      : input.snapshot;
+  return importJsonBackupIntoDatabase({
+    database: input.database,
+    snapshot: candidateSnapshot,
+    resolvedBackupFilePath: input.resolvedBackupFilePath,
+    currentSettings: input.currentSettings,
+    operatingSettings: input.operatingSettings
+  });
 };
 
 /** Probe the existing startup backfill inside a rolled-back savepoint on the isolated candidate. */
@@ -2148,6 +2205,7 @@ export const previewDatabaseMigrationUpdate = (input: {
 
   const nextRowCounts = new Map<string, number>();
   let warningMessages: string[] = [];
+  let pendingLegacyIdentityCount = 0;
 
   try {
     initializeSqliteStorage({
@@ -2157,15 +2215,17 @@ export const previewDatabaseMigrationUpdate = (input: {
     });
 
     const tempDb = getRequiredDatabase();
-    const importResult = importJsonBackupIntoDatabase({
+    const importResult = prepareAndImportCandidateSnapshot({
       database: tempDb,
       snapshot,
+      fileSha256,
       resolvedBackupFilePath,
       currentSettings,
       operatingSettings
     });
 
     warningMessages = importResult.warningMessages;
+    pendingLegacyIdentityCount = importResult.pendingLegacyIdentityCount;
     assertLegacyEmploymentInitializationCanRun(tempDb);
 
     const allTables = listUserTableNames(tempDb);
@@ -2242,8 +2302,9 @@ export const previewDatabaseMigrationUpdate = (input: {
     expiresAt: new Date(expiresAt).toISOString(),
     tableImpacts,
     warningMessages,
-    previewedAt: new Date().toISOString()
-    ,employeeHireDateReview
+    previewedAt: new Date().toISOString(),
+    pendingLegacyIdentityCount,
+    employeeHireDateReview
   };
 };
 
@@ -2359,6 +2420,7 @@ export const runDatabaseMigrationUpdate = async (input: {
   closeSqliteStorage();
 
   let warningMessages: string[] = [];
+  let pendingLegacyIdentityCount = 0;
   const tableResults: JsonDatabaseTableImpact[] = [];
 
   try {
@@ -2369,15 +2431,17 @@ export const runDatabaseMigrationUpdate = async (input: {
     });
 
     const tempDb = getRequiredDatabase();
-    const importResult = importJsonBackupIntoDatabase({
+    const importResult = prepareAndImportCandidateSnapshot({
       database: tempDb,
       snapshot,
+      fileSha256: parsedSha,
       resolvedBackupFilePath,
       currentSettings,
       operatingSettings
     });
 
     warningMessages = importResult.warningMessages;
+    pendingLegacyIdentityCount = importResult.pendingLegacyIdentityCount;
     assertLegacyEmploymentInitializationCanRun(tempDb);
 
     const tempTables = listUserTableNames(tempDb);
@@ -2412,8 +2476,9 @@ export const runDatabaseMigrationUpdate = async (input: {
       tableResults,
       backupBeforeRestore,
       warningMessages,
-      completedAt: new Date().toISOString()
-      ,employeeHireDateReview
+      completedAt: new Date().toISOString(),
+      pendingLegacyIdentityCount,
+      employeeHireDateReview
     };
   } catch (error) {
     closeSqliteStorage();

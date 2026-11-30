@@ -1,20 +1,37 @@
-# HANDOFF — 1.0.8 설치 확인 및 다음 패치 기준
+# HANDOFF — 구판 JSON 임시 사번 복원 · Sol 직접 보정
 
-- 확인일은 2026-11-30입니다. 현재 PC에서 교대근무관리 시스템이 설치되어 실행 중입니다.
-- GitHub의 [최신 정식 릴리스](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.8)는 1.0.8입니다. 설치본, 제품 버전 파일, 패키지와 잠금 파일의 버전이 모두 1.0.8입니다.
-- 설치 매니페스트의 소스 커밋은 2c101a087161a05a64d09e3c2782c2fed06e7fb6이며, GitHub의 v1.0.8 태그와 일치합니다. 공식 ZIP의 SHA-256과 설치 매니페스트를 검증했고, 설치 파일 2,693개의 바이트 수와 SHA-256이 전부 일치했습니다.
-- 검증한 ZIP은 ShiftMgmt-1.0.8-win-x64.zip입니다. SHA-256은 78e916c14870bca713df6c3b8de2f523f6e8d4699fbfc24c216eeb890a30faae입니다.
+- Task ID는 MIGRATION-TEMP-CODE-01입니다.
+- 판정은 Sol 직접 보정 후 기술 검증 완료입니다. 사용자 요청 “직접 패치해”에 따라 이 작업의 보정 담당은 Sol로 전환했습니다.
+- Gemini 최초 제출 1회, 재시도 0회, 누적 1회입니다. [최초 제출 원문](Log/20261130_140256_MIGRATION-TEMP-CODE-01_Gemini-initial.md)과 [Sol 직접 전환 전 보정 지시](Log/20261130_MIGRATION-TEMP-CODE-01_before-Sol-direct-HANDOFF.md)를 보존했습니다. 보정 지시 원본은 9,741바이트, SHA-256 C0150106EAA5686CB6A5033E6B017DDA86F14C705CC976489968513AD3CA0FBC입니다.
+- 브랜치는 work/migration-temporary-employee-code입니다. 기준 커밋은 0393ccdb6813e24d704133f5e1f4510185461b3f입니다. 최초 제출의 제품 경로 19개 중 이번 직접 보정은 6개 파일입니다.
 
-## 다음 패치 인계
+## 보정 결과
 
-- 프로젝트는 ShiftMgmt_Renewal의 main이고 앱 경로는 [ShiftMgmt_V4](ShiftMgmt_V4/)입니다. 이번 확인 직전의 main은 91ceed1733b1661decda8947283c486a1c04e7ba이며, 릴리스 태그 이후 앱 경로에서 바뀐 파일은 설치 검증 스크립트 하나입니다.
-- [TODO.md](TODO.md)에 따른 다음 작업은 패치 요구사항과 범위를 확정한 뒤 시작합니다. 사용자 업무 데이터의 이관·승인 확인과 새 릴리스 발행은 각각 별도로 판정합니다.
-- 이 문서 정리의 제품 수정은 0건입니다. 담당은 Sol이며 Gemini 최초 제출 0회, 재시도 0회, 누적 0회입니다.
+| 항목 | 보정 및 확인 |
+|---|---|
+| MIG-TEMP-D01 | 미확인 임시 번호와 실적·직접 승인·계산·검토를 양방향 대조합니다. 확인 기록 전체 삭제, 금융 연결 일부 삭제 또는 코드까지 공란으로 변경하면 기본 검사와 미리보기에서 차단됩니다. 확인 기록 키의 앞뒤 공백은 읽을 때 정규화해 복원 뒤에도 경고가 보존됩니다. |
+| MIG-TEMP-D02 | 승인 이력이 없는 실적도 서로 다른 실적이 같은 키를 쓰면 결정론적으로 분리합니다. 실제 저장소 경로에서 한쪽만 승인 이력을 생성하고 다른 쪽 상태가 대기로 유지되는 회귀를 확인했습니다. |
+| MIG-TEMP-D03 | 일반 V2/V3 백업의 Pool 안전 제외와 파일 메타데이터 동작을 복구했습니다. V1에서 자동 배정한 이력이 있는 재백업은 같은 Pool 보관 행을 유지합니다. |
+| MIG-TEMP-D04 | 운영 카드의 미해결 번호 수와 관련 실적 수를 각각 집계합니다. 하나의 수동 임시 번호에 연결된 실적 두 건이 경고에 반영되고, 실제 번호 연결 후 두 건이 함께 줄어드는 것을 확인했습니다. |
 
-이전 [1.0.4 핸드오프 원본](Log/20261130_before-patch-baseline-HANDOFF.md)은 6964바이트, SHA-256 FA62380DD813BA3CE5AFF57AEF8259283C69F5E37F889EDD19C27475ABB54326입니다.
+## 검증 근거
 
-## 루트 문서 정리
+- 실제 백업의 빈 사번 1,293건 중 Pool 142건을 분류했고, 격리 V1과 재백업 V3에서 임시 사번 1,151건을 확인했습니다. 원본 SHA-256이 같고, 승인 스냅샷 원문 3건과 수당·계산 항목·승인 이력의 행 및 금액이 보존됐습니다. 시험용 실제 자료 사본은 제거했습니다.
+- Node24 타입 검사·개발 빌드 성공. 보정 관련 실행 7개 및 공백 설정 키를 포함한 대표 회귀 성공. 실제 데이터 대조는 C:\Users\pangyo\AppData\Local\Temp\shiftmgmt-temp-code-sol-final-dec7c121ffca43f1adb04609beaced69의 actual-backup-check.json, final-padded-registry-check.json에 기록했습니다.
+- 최초 전체 실행은 연결 폴더 경로에서 164개 시험 파일 중 163개가 통과하고 Windows 패키지 검문 7개가 실패했습니다. 같은 검증기를 잘못된 경로로 직접 호출해 연결 경로에서는 종료 코드 0, 실제 경로에서는 1을 재현했습니다. 실제 경로 독립 실행에서는 Windows 패키지 시험 37개가 통과했습니다. 설정 키 보정과 실행 환경 변경 후 실제 경로에서 최종 전체 실행을 시작했습니다.
+- 화면 검증 S17의 초기 포커스 타이머와 검문이 겹치는 경우를 확인했습니다. UI 시험은 초기 포커스가 잡힌 뒤 기존 Tab 순서를 검증하도록 바꿨습니다. 화면 코드의 기존 동작과 기존 단언을 유지합니다.
 
-- 설계 문서, Phase 0·1·2.5와 화면 시안의 새 경로는 [README.md](README.md)에 있습니다. 앱 소스와 설치본은 기존 패치 기준을 따릅니다.
-- 작업 담당은 Sol입니다. Gemini 최초 제출 0회, 재시도 0회, 누적 0회입니다.
-- 이동 전 [핸드오프 원본](Log/20261130_before-root-layout-HANDOFF.md)은 1712바이트, SHA-256 B018934BE4C24430EFE501EB0837FA1A4577A5A8F767596F68798CB0A7335457입니다.
+## 최종 실행 상태
+
+- 실제 작업 경로에서 최신 소스를 기준으로 전체 Vitest 1,686개·164개 파일이 통과했습니다. 종료 코드 0, 전체 경과 510.7초입니다. 원 실행 출력은 C:\Users\pangyo\AppData\Local\Temp\shiftmgmt-temp-code-sol-final-dec7c121ffca43f1adb04609beaced69\full-vitest-physical.log에 보존했습니다.
+- Node24로 브라우저 S17·S18을 재검증해 2개 통과, 실패와 예상 밖 오류 0건을 확인했습니다. 서버 stderr 0바이트이며, 사용한 번들 SHA-256은 710f3b14ce5139fcd5aced1d642f0a100fa5018833f45926c82e75893a19c60e입니다. 증거는 C:\Users\pangyo\AppData\Local\Temp\shiftmgmt-sol-ui-focus-ready-afb902887530450e8c154591491bb9fa\summary.json입니다.
+- 검증된 구현은 작업 브랜치의 워킹 트리에 있습니다. 운영 설치 및 실제 업무 자료 교체는 별도 승인 범위입니다.
+
+## 직접 보정 파일 SHA-256
+
+- ShiftMgmt_V4/scripts/ui-checks/operations.mjs 92cda72c4d22a1b4342cedc2ebb848d62e69635ebb8ce8f6f579527468079a62
+- ShiftMgmt_V4/src/main/services/database-migration-service.test.ts 30704a80f5de3f36166b7db287919591e5c879b72c0f56d880fb1a5dffc3550d
+- ShiftMgmt_V4/src/main/services/database-migration-service.ts c3d0fc5c7bfcf37ac6e70eb0ee5eccc1f254cd908c9747f2c99ab7c162b3daf7
+- ShiftMgmt_V4/src/main/services/legacy-identity-service.ts feefbc1db18b6b05e356417f287afdef5545cd48ec3c3946aa2cb860af3b23a1
+- ShiftMgmt_V4/src/shared/domain/legacy-identity.ts 1b4ba1b37f4789bf92a881b722da54597382a74f04bccf732440936c9468680c
+- ShiftMgmt_V4/src/web/screens/operations-legacy-identities.ts 40bdf27bf9749b70411719d15f058c6e0a88ec9f832d9a036140c0c3d240f6a9

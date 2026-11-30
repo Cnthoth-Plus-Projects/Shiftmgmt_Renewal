@@ -270,6 +270,7 @@ export interface JsonDatabaseRestorePreview {
   tableImpacts: JsonDatabaseTableImpact[];
   warningMessages: string[];
   previewedAt: string;
+  pendingLegacyIdentityCount?: number;
   employeeHireDateReview?: ImportedEmployeeHireDateReview;
 }
 
@@ -298,6 +299,7 @@ export interface JsonDatabaseRestoreSummary {
   backupBeforeRestore: JsonDatabaseBackupSummary;
   warningMessages: string[];
   completedAt: string;
+  pendingLegacyIdentityCount?: number;
   employeeHireDateReview?: ImportedEmployeeHireDateReview;
 }
 

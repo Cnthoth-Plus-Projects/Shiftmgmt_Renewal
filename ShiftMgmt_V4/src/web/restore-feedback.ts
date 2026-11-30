@@ -4,12 +4,23 @@ const STORAGE_KEY = "shiftmgmt.restore-completed";
 export interface RestoreCompletionNotice {
   completedAt: string;
   tableCount: number;
+  pendingLegacyIdentityCount?: number;
 }
 let pendingNotice: RestoreCompletionNotice | null = null;
 
-/** 인증정보 없이 같은 탭의 복원 완료 안내만 재로그인까지 보존한다. */
-export function rememberRestoreCompletion(summary: Pick<JsonDatabaseRestoreSummary, "completedAt" | "tableResults">): void {
-  pendingNotice = { completedAt: summary.completedAt, tableCount: summary.tableResults.length };
+const sanitizePendingCount = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+
+/** 인증정보 없이 같은 탭의 복원 완료 안내(민감정보 제외)만 재로그인까지 보존한다. */
+export function rememberRestoreCompletion(
+  summary: Pick<JsonDatabaseRestoreSummary, "completedAt" | "tableResults" | "pendingLegacyIdentityCount">
+): void {
+  const pendingLegacyIdentityCount = sanitizePendingCount(summary.pendingLegacyIdentityCount);
+  pendingNotice = {
+    completedAt: summary.completedAt,
+    tableCount: summary.tableResults.length,
+    ...(pendingLegacyIdentityCount !== undefined ? { pendingLegacyIdentityCount } : {})
+  };
   try { window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(pendingNotice)); } catch { /* 저장소가 막힌 경우 현재 화면의 안내는 유지한다. */ }
 }
 
@@ -24,7 +35,13 @@ export function getRestoreCompletion(): RestoreCompletionNotice | null {
     if (typeof value === "object" && value !== null &&
         "completedAt" in value && typeof value.completedAt === "string" && Number.isFinite(Date.parse(value.completedAt)) &&
         "tableCount" in value && typeof value.tableCount === "number" && Number.isInteger(value.tableCount) && value.tableCount > 0) {
-      return pendingNotice = { completedAt: value.completedAt, tableCount: value.tableCount };
+      const pendingLegacyIdentityCount =
+        "pendingLegacyIdentityCount" in value ? sanitizePendingCount(value.pendingLegacyIdentityCount) : undefined;
+      return pendingNotice = {
+        completedAt: value.completedAt,
+        tableCount: value.tableCount,
+        ...(pendingLegacyIdentityCount !== undefined ? { pendingLegacyIdentityCount } : {})
+      };
     }
     clearRestoreCompletion();
     return null;

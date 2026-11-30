@@ -1,29 +1,550 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { isBpDisplayName } from "../../shared/domain/employment-type";
+import { isPoolWorkerDisplayName } from "../../shared/domain/performance-file";
 import type { AuthSession } from "../../shared/domain/model";
 import {
-  LEGACY_IDENTITY_SETTING_KEY, isLegacyUnknownCode, parseLegacyIdentityRegistry, validateLegacyIdentityBindings,
-  type LegacyIdentity, type LegacyIdentityRegistry, type LegacyIdentityResolveInput, type LegacyIdentitySummary, type LegacyIdentityTables
+  countPendingLegacyIdentities,
+  LEGACY_IDENTITY_SETTING_KEY,
+  isLegacyUnknownCode,
+  parseLegacyIdentityRegistry,
+  validateLegacyIdentityBindings,
+  type LegacyIdentity,
+  type LegacyIdentityRegistry,
+  type LegacyIdentityResolveInput,
+  type LegacyIdentitySummary,
+  type LegacyIdentityTables
 } from "../../shared/domain/legacy-identity";
 import { getSqliteDatabase } from "./sqlite-storage-service";
 
 type Row = Record<string, unknown>;
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
-const boundTables = ["employees", "performance_entries", "performance_approvals", "allowance_calculations", "allowance_approvals"] as const;
+const boundTables = [
+  "employees",
+  "performance_entries",
+  "performance_approvals",
+  "allowance_calculations",
+  "allowance_approvals",
+  "hidden_approved_performance_rows"
+] as const;
+const PREVIEW_CODE_KEYS = ["사번", "사원번호", "employee_code", "employeeCode"] as const;
+const PREVIEW_NAME_KEYS = ["직원명", "성명", "이름", "employee_name", "employeeName"] as const;
+const PREVIEW_DATE_KEYS = ["근무날짜", "근무일", "날짜", "work_date", "workDate"] as const;
+const PREVIEW_SITE_KEYS = ["근무지", "site_name", "siteName"] as const;
+
 const needDatabase = (): DatabaseSync => { const db = getSqliteDatabase(); if (!db) throw Error("데이터베이스를 먼저 열어 주세요."); return db; };
 const registryFromDatabase = (db: DatabaseSync): LegacyIdentityRegistry | undefined => {
   const row = db.prepare("SELECT value FROM app_setting_entries WHERE setting_key=?").get(LEGACY_IDENTITY_SETTING_KEY);
   return row ? parseLegacyIdentityRegistry(JSON.parse(String(row.value))) : undefined;
 };
 const bindingTables = (db: DatabaseSync): LegacyIdentityTables => Object.fromEntries(boundTables.map(table => [table, db.prepare(`SELECT * FROM ${table}`).all() as Row[]]));
+const pickPreviewText = (row: Row, keys: readonly string[]): string => {
+  for (const key of keys) {
+    const value = row[key];
+    if (value !== undefined && value !== null) {
+      const normalized = String(value).trim();
+      if (normalized) return normalized;
+    }
+  }
+  return "";
+};
+const isExcludedLegacyTempEntry = (row: Row): boolean =>
+  Number(row.is_pool_worker ?? 0) === 1 ||
+  isPoolWorkerDisplayName(String(row.employee_name ?? "")) ||
+  isBpDisplayName(String(row.employee_name ?? ""));
+const pushGrouped = (map: Map<string, Row[]>, key: string, row: Row): void => {
+  if (!key) return;
+  const bucket = map.get(key);
+  if (bucket) bucket.push(row);
+  else map.set(key, [row]);
+};
+
+/** Automatically assign deterministic temporary codes to V1 unassigned non-Pool/non-BP rows before candidate import. */
+export function prepareAutoLegacyIdentityV1Backup<
+  T extends { schemaVersion: number; createdAt?: string; generatedAt?: string; tables: LegacyIdentityTables }
+>(input: {
+  snapshot: T;
+  sourceSha256: string;
+  nowIso?: string;
+}): { snapshot: T; registry?: LegacyIdentityRegistry; assignedCount: number; pendingCount: number } {
+  if (input.snapshot.schemaVersion !== 1 || !/^[a-f0-9]{64}$/.test(input.sourceSha256)) {
+    throw Error("원본 V1 백업과 정확한 원본 해시를 지정해 주세요.");
+  }
+  const sourceTables = input.snapshot.tables;
+  const existingSetting = (sourceTables.app_setting_entries ?? []).find(
+    (row) => row.setting_key === LEGACY_IDENTITY_SETTING_KEY
+  );
+  const existingRegistry = existingSetting
+    ? parseLegacyIdentityRegistry(JSON.parse(String(existingSetting.value)))
+    : undefined;
+  validateLegacyIdentityBindings(existingRegistry, sourceTables);
+
+  const candidateEntries = (sourceTables.performance_entries ?? []).filter(
+    (row) => !String(row.employee_code ?? "").trim() && !isExcludedLegacyTempEntry(row)
+  );
+  if (candidateEntries.length === 0) {
+    return {
+      snapshot: input.snapshot,
+      registry: existingRegistry,
+      assignedCount: 0,
+      pendingCount: countPendingLegacyIdentities(existingRegistry)
+    };
+  }
+
+  const snapshot = structuredClone(input.snapshot);
+  const tables = snapshot.tables;
+  const entries = tables.performance_entries ?? [];
+  const approvals = tables.performance_approvals ?? [];
+  const calculations = tables.allowance_calculations ?? [];
+  const reviews = tables.allowance_approvals ?? [];
+  const hiddenRows = tables.hidden_approved_performance_rows ?? [];
+  const files = tables.performance_files ?? [];
+
+  const usedCodes = new Set<string>();
+  const addUsedCode = (value: unknown) => {
+    const trimmed = String(value ?? "").trim();
+    if (trimmed) usedCodes.add(trimmed);
+  };
+  for (const tableRows of [tables.employees ?? [], entries, approvals, calculations, reviews]) {
+    for (const row of tableRows) addUsedCode(row.employee_code);
+  }
+  for (const approval of approvals) {
+    try {
+      const parsed = JSON.parse(String(approval.snapshot_json ?? "{}"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.entry && typeof parsed.entry === "object") {
+        addUsedCode((parsed.entry as Row).employeeCode);
+      }
+    } catch {
+      // Malformed snapshots are rejected explicitly when resolving linked records.
+    }
+  }
+
+  const entriesByLogicalKey = new Map<string, Row[]>();
+  for (const row of entries) {
+    pushGrouped(entriesByLogicalKey, String(row.logical_key ?? ""), row);
+  }
+  const usedLogicalKeys = new Set(entriesByLogicalKey.keys());
+  for (const row of approvals) {
+    const k = String(row.logical_key ?? "");
+    if (k) usedLogicalKeys.add(k);
+  }
+  for (const row of hiddenRows) {
+    const k = String(row.logical_key ?? "");
+    if (k) usedLogicalKeys.add(k);
+  }
+
+  const approvalsByEntryId = new Map<string, Row[]>();
+  const approvalsByLogicalKey = new Map<string, Row[]>();
+  const approvalById = new Map<string, Row>();
+  for (const row of approvals) {
+    const id = String(row.id ?? "");
+    if (id) approvalById.set(id, row);
+    pushGrouped(approvalsByEntryId, String(row.entry_id ?? ""), row);
+    pushGrouped(approvalsByLogicalKey, String(row.logical_key ?? ""), row);
+  }
+
+  const hiddenByEntryId = new Map<string, Row[]>();
+  const hiddenByApprovalId = new Map<string, Row[]>();
+  const hiddenByLogicalKey = new Map<string, Row[]>();
+  for (const row of hiddenRows) {
+    pushGrouped(hiddenByEntryId, String(row.entry_id ?? ""), row);
+    pushGrouped(hiddenByApprovalId, String(row.approval_id ?? ""), row);
+    pushGrouped(hiddenByLogicalKey, String(row.logical_key ?? ""), row);
+  }
+
+  const calcsByEntryId = new Map<string, Row[]>();
+  const calcsByApprovalId = new Map<string, Row[]>();
+  for (const row of calculations) {
+    pushGrouped(calcsByEntryId, String(row.performance_entry_id ?? ""), row);
+    pushGrouped(calcsByApprovalId, String(row.performance_approval_id ?? ""), row);
+  }
+
+  const reviewsByCalculationId = new Map<string, Row[]>();
+  for (const row of reviews) {
+    pushGrouped(reviewsByCalculationId, String(row.calculation_id ?? ""), row);
+  }
+
+  const targetEntries = entries.filter(
+    (row) => !String(row.employee_code ?? "").trim() && !isExcludedLegacyTempEntry(row)
+  );
+  const usedIdentityIds = new Set<string>();
+  if (existingRegistry) {
+    for (const item of existingRegistry.identities) {
+      usedIdentityIds.add(item.id);
+      addUsedCode(item.initialCode);
+      addUsedCode(item.currentCode);
+      if (item.resolution) addUsedCode(item.resolution.employeeCode);
+      for (const change of item.logicalKeyChanges) {
+        if (change.previousKey) usedLogicalKeys.add(change.previousKey);
+        if (change.migratedKey) usedLogicalKeys.add(change.migratedKey);
+      }
+    }
+  }
+
+  const allocateIdentityId = (entryId: string): string => {
+    let attempt = 0;
+    while (true) {
+      const seed = attempt === 0 ? `${input.sourceSha256}:auto-id:${entryId}` : `${input.sourceSha256}:auto-id:${entryId}:${attempt}`;
+      const candidate = `legacy-auto-${digest(seed).slice(0, 16)}`;
+      if (!usedIdentityIds.has(candidate)) {
+        usedIdentityIds.add(candidate);
+        return candidate;
+      }
+      attempt++;
+    }
+  };
+
+  const allocateTempCode = (entryId: string): string => {
+    let attempt = 0;
+    while (true) {
+      const seed = attempt === 0 ? `${input.sourceSha256}:${entryId}` : `${input.sourceSha256}:${entryId}:${attempt}`;
+      const candidate = `LEGACY-UNKNOWN-${digest(seed).slice(0, 12).toUpperCase()}`;
+      if (!usedCodes.has(candidate)) {
+        usedCodes.add(candidate);
+        return candidate;
+      }
+      attempt++;
+    }
+  };
+
+  const allocateLogicalKey = (identityId: string, oldKey: string): string => {
+    let attempt = 0;
+    while (true) {
+      const suffix = attempt === 0 ? oldKey : `${oldKey}:${attempt}`;
+      const candidate = `legacy-person:${identityId}:${digest(suffix).slice(0, 24)}`;
+      if (!usedLogicalKeys.has(candidate)) {
+        usedLogicalKeys.add(candidate);
+        return candidate;
+      }
+      attempt++;
+    }
+  };
+
+  interface PlannedEntryAssignment {
+    entry: Row;
+    entryId: string;
+    name: string;
+    identityId: string;
+    code: string;
+    migratedLogicalKey?: string;
+    previousLogicalKey: string;
+    directApprovals: Row[];
+    parsedApprovalSnapshots: Map<string, Row>;
+    directCalculations: Row[];
+    directReviews: Row[];
+  }
+
+  const plans: PlannedEntryAssignment[] = [];
+
+  // Phase 1: Verify direct ownership and logical_key isolation before mutating any row.
+  for (const entry of targetEntries) {
+    const entryId = String(entry.id ?? "").trim();
+    const name = String(entry.employee_name ?? "").trim();
+    const oldKey = String(entry.logical_key ?? "");
+    if (!entryId || !name) {
+      throw Error("백업 JSON의 사번 없는 실적에 필수 식별자 또는 직원명이 비어 있어 임시 사번을 부여할 수 없습니다.");
+    }
+
+    const identityId = allocateIdentityId(entryId);
+    const code = allocateTempCode(entryId);
+    const directApprovals = approvalsByEntryId.get(entryId) ?? [];
+    const directApprovalIds = new Set(directApprovals.map((row) => String(row.id)));
+    const parsedApprovalSnapshots = new Map<string, Row>();
+
+    for (const approval of directApprovals) {
+      const approvalName = String(approval.employee_name ?? "").trim();
+      const approvalCode = String(approval.employee_code ?? "").trim();
+      const approvalKey = String(approval.logical_key ?? "");
+      if (approvalName !== name || approvalCode) {
+        throw Error(`${name}(${entryId}): 직접 연결된 승인 기록의 신원이 서로 달라 복원할 수 없습니다.`);
+      }
+      if (approvalKey && oldKey && approvalKey !== oldKey) {
+        throw Error(`${name}(${entryId}): 직접 연결된 승인 기록의 식별 키가 일치하지 않습니다.`);
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(String(approval.snapshot_json ?? ""));
+      } catch {
+        throw Error(`${name}(${entryId}): 승인 스냅샷 JSON이 올바르지 않습니다.`);
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw Error(`${name}(${entryId}): 승인 스냅샷 형식이 올바르지 않습니다.`);
+      }
+      const parsedObj = parsed as Row;
+      if ("entry" in parsedObj && parsedObj.entry !== undefined) {
+        if (!parsedObj.entry || typeof parsedObj.entry !== "object" || Array.isArray(parsedObj.entry)) {
+          throw Error(`${name}(${entryId}): 승인 스냅샷 항목 형식이 올바르지 않습니다.`);
+        }
+        const snapEntry = parsedObj.entry as Row;
+        if (
+          String(snapEntry.employeeName ?? "").trim() !== name ||
+          String(snapEntry.id ?? "") !== entryId ||
+          String(snapEntry.employeeCode ?? "").trim()
+        ) {
+          throw Error(`${name}(${entryId}): 승인 당시 인력 정보가 일치하지 않습니다.`);
+        }
+      }
+      parsedApprovalSnapshots.set(String(approval.id), parsedObj);
+    }
+
+    for (const hidden of hiddenByEntryId.get(entryId) ?? []) {
+      const hiddenApprovalId = String(hidden.approval_id ?? "");
+      const linkedApproval = approvalById.get(hiddenApprovalId);
+      if (
+        !directApprovalIds.has(hiddenApprovalId) ||
+        !linkedApproval ||
+        String(linkedApproval.entry_id ?? "") !== entryId ||
+        String(hidden.logical_key ?? "") !== oldKey
+      ) {
+        throw Error(`${name}(${entryId}): 직접 연결된 숨김 행과 승인 소유권이 서로 모순됩니다.`);
+      }
+    }
+    for (const approvalId of directApprovalIds) {
+      for (const hidden of hiddenByApprovalId.get(approvalId) ?? []) {
+        if (String(hidden.entry_id ?? "") !== entryId || String(hidden.logical_key ?? "") !== oldKey) {
+          throw Error(`${name}(${entryId}): 승인 행과 숨김 행의 실적 연결이 서로 모순됩니다.`);
+        }
+      }
+    }
+
+    const calcMap = new Map<string, Row>();
+    for (const calc of calcsByEntryId.get(entryId) ?? []) calcMap.set(String(calc.id), calc);
+    for (const approvalId of directApprovalIds) {
+      for (const calc of calcsByApprovalId.get(approvalId) ?? []) calcMap.set(String(calc.id), calc);
+    }
+    const directCalculations = [...calcMap.values()];
+    for (const calc of directCalculations) {
+      const calcEntryId = String(calc.performance_entry_id ?? "").trim();
+      const calcApprovalId = String(calc.performance_approval_id ?? "").trim();
+      if ((calcEntryId && calcEntryId !== entryId) || !directApprovalIds.has(calcApprovalId)) {
+        throw Error(`${name}(${entryId}): 직접 연결된 수당 계산과 승인/실적 소유권이 서로 모순됩니다.`);
+      }
+      if (String(calc.employee_name ?? "").trim() !== name || String(calc.employee_code ?? "").trim()) {
+        throw Error(`${name}(${entryId}): 직접 연결된 계산 기록의 신원이 일치하지 않습니다.`);
+      }
+    }
+
+    const reviewMap = new Map<string, Row>();
+    for (const calc of directCalculations) {
+      for (const review of reviewsByCalculationId.get(String(calc.id)) ?? []) {
+        reviewMap.set(String(review.id), review);
+      }
+    }
+    const directReviews = [...reviewMap.values()];
+    for (const review of directReviews) {
+      if (String(review.employee_name ?? "").trim() !== name || String(review.employee_code ?? "").trim()) {
+        throw Error(`${name}(${entryId}): 수당 검토 기록의 신원이 일치하지 않습니다.`);
+      }
+    }
+
+    let migratedLogicalKey: string | undefined;
+    if (oldKey) {
+      const foreignApprovalsOnKey = (approvalsByLogicalKey.get(oldKey) ?? []).filter(
+        (row) => String(row.entry_id ?? "") !== entryId
+      );
+      const foreignHiddenOnKey = (hiddenByLogicalKey.get(oldKey) ?? []).filter(
+        (row) => String(row.entry_id ?? "") !== entryId
+      );
+      const hasForeignHistory = foreignApprovalsOnKey.length > 0 || foreignHiddenOnKey.length > 0;
+      if (hasForeignHistory && directApprovals.length > 0) {
+        throw Error(`${name}(${entryId}): 승인된 실적과 타인의 승인 식별 키(${oldKey})가 충돌합니다.`);
+      }
+      const sharedEntryKey = (entriesByLogicalKey.get(oldKey)?.length ?? 0) > 1;
+      if (directApprovals.length === 0 && (hasForeignHistory || sharedEntryKey)) {
+        migratedLogicalKey = allocateLogicalKey(identityId, oldKey);
+      }
+    }
+
+    plans.push({
+      entry,
+      entryId,
+      name,
+      identityId,
+      code,
+      migratedLogicalKey,
+      previousLogicalKey: oldKey,
+      directApprovals,
+      parsedApprovalSnapshots,
+      directCalculations,
+      directReviews
+    });
+  }
+
+  // Phase 2: Apply mutations to cloned snapshot & build registry.
+  const createdAtCandidate = snapshot.generatedAt ?? snapshot.createdAt ?? input.nowIso ?? new Date().toISOString();
+  const createdAt = Number.isFinite(Date.parse(String(createdAtCandidate)))
+    ? String(createdAtCandidate)
+    : input.nowIso ?? new Date().toISOString();
+  const registry: LegacyIdentityRegistry = existingRegistry
+    ? structuredClone(existingRegistry)
+    : {
+        version: 1,
+        sourceSha256: input.sourceSha256,
+        createdAt,
+        identities: []
+      };
+
+  const plansByFileId = new Map<string, PlannedEntryAssignment[]>();
+  const targetEntryById = new Map(plans.map((p) => [p.entryId, p]));
+  const allUnassignedByFileAndName = new Map<string, Row[]>();
+  for (const row of entries) {
+    const fId = String(row.performance_file_id ?? "");
+    const eName = String(row.employee_name ?? "").trim();
+    if (!String(row.employee_code ?? "").trim() && !isExcludedLegacyTempEntry(row) && fId && eName) {
+      pushGrouped(allUnassignedByFileAndName, `${fId}\u0000${eName}`, row);
+    }
+  }
+
+  for (const plan of plans) {
+    const workDate = String(plan.entry.work_date ?? "").trim();
+    const siteName = String(plan.entry.site_name ?? "").trim();
+    const identity: LegacyIdentity = {
+      id: plan.identityId,
+      origin: "auto",
+      name: plan.name,
+      initialCode: plan.code,
+      currentCode: plan.code,
+      ...(workDate ? { workDate } : {}),
+      ...(siteName ? { siteName } : {}),
+      entryIds: [plan.entryId],
+      approvalIds: plan.directApprovals.map((row) => String(row.id)),
+      calculationIds: plan.directCalculations.map((row) => String(row.id)),
+      allowanceReviewIds: plan.directReviews.map((row) => String(row.id)),
+      originalApprovalSnapshots: [],
+      logicalKeyChanges: []
+    };
+
+    if (plan.migratedLogicalKey) {
+      plan.entry.logical_key = plan.migratedLogicalKey;
+      identity.logicalKeyChanges.push({
+        entryId: plan.entryId,
+        previousKey: plan.previousLogicalKey,
+        migratedKey: plan.migratedLogicalKey
+      });
+    }
+    plan.entry.employee_code = plan.code;
+
+    for (const approval of plan.directApprovals) {
+      const approvalId = String(approval.id);
+      const originalJson = String(approval.snapshot_json);
+      identity.originalApprovalSnapshots.push({ id: approvalId, snapshotJson: originalJson });
+      const parsedObj = plan.parsedApprovalSnapshots.get(approvalId)!;
+      if ("entry" in parsedObj && parsedObj.entry && typeof parsedObj.entry === "object") {
+        (parsedObj.entry as Row).employeeCode = plan.code;
+        approval.snapshot_json = JSON.stringify(parsedObj);
+      }
+      approval.employee_code = plan.code;
+    }
+
+    for (const calc of plan.directCalculations) {
+      calc.employee_code = plan.code;
+    }
+    for (const review of plan.directReviews) {
+      review.employee_code = plan.code;
+    }
+
+    registry.identities.push(identity);
+    const fileId = String(plan.entry.performance_file_id ?? "");
+    if (fileId && targetEntryById.has(plan.entryId)) {
+      const group = plansByFileId.get(fileId);
+      if (group) group.push(plan);
+      else plansByFileId.set(fileId, [plan]);
+    }
+  }
+
+  for (const file of files) {
+    const filePlans = plansByFileId.get(String(file.id));
+    if (!filePlans || filePlans.length === 0) continue;
+    let preview: unknown;
+    try {
+      preview = JSON.parse(String(file.preview_json ?? "[]"));
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(preview)) continue;
+
+    let changed = false;
+    const claimedIndices = new Set<number>();
+    for (const plan of filePlans) {
+      const entryDate = String(plan.entry.work_date ?? "").trim();
+      const entrySite = String(plan.entry.site_name ?? "").trim();
+      const matchingPreviewIndices: number[] = [];
+
+      preview.forEach((rawRow, idx) => {
+        if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) return;
+        const row = rawRow as Row;
+        if (pickPreviewText(row, PREVIEW_NAME_KEYS) !== plan.name) return;
+        const rowDate = pickPreviewText(row, PREVIEW_DATE_KEYS);
+        if (rowDate && entryDate && rowDate !== entryDate) return;
+        const rowSite = pickPreviewText(row, PREVIEW_SITE_KEYS);
+        if (rowSite && entrySite && rowSite !== entrySite) return;
+        const hasAnyCodeKey = PREVIEW_CODE_KEYS.some((key) => key in row);
+        const existingCode = pickPreviewText(row, PREVIEW_CODE_KEYS);
+        if (!hasAnyCodeKey || existingCode) return;
+        matchingPreviewIndices.push(idx);
+      });
+
+      if (matchingPreviewIndices.length !== 1) continue;
+      const targetIdx = matchingPreviewIndices[0]!;
+      if (claimedIndices.has(targetIdx)) continue;
+
+      const targetRow = preview[targetIdx] as Row;
+      const rowDate = pickPreviewText(targetRow, PREVIEW_DATE_KEYS);
+      const rowSite = pickPreviewText(targetRow, PREVIEW_SITE_KEYS);
+      const siblingEntries = (allUnassignedByFileAndName.get(`${String(file.id)}\u0000${plan.name}`) ?? []).filter(
+        (candidate) => {
+          if (rowDate && String(candidate.work_date ?? "").trim() !== rowDate) return false;
+          if (rowSite && String(candidate.site_name ?? "").trim() !== rowSite) return false;
+          return true;
+        }
+      );
+      if (siblingEntries.length !== 1) continue;
+
+      claimedIndices.add(targetIdx);
+      for (const key of PREVIEW_CODE_KEYS) {
+        if (key in targetRow && !String(targetRow[key] ?? "").trim()) {
+          targetRow[key] = plan.code;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      file.preview_json = JSON.stringify(preview);
+    }
+  }
+
+  validateLegacyIdentityBindings(parseLegacyIdentityRegistry(registry), tables);
+  tables.app_setting_entries = tables.app_setting_entries ?? [];
+  const existingSettingRow = tables.app_setting_entries.find(
+    (row) => row.setting_key === LEGACY_IDENTITY_SETTING_KEY
+  );
+  if (existingSettingRow) {
+    existingSettingRow.value = JSON.stringify(registry);
+    existingSettingRow.updated_at = registry.createdAt;
+  } else {
+    tables.app_setting_entries.push({
+      setting_key: LEGACY_IDENTITY_SETTING_KEY,
+      value: JSON.stringify(registry),
+      updated_at: registry.createdAt
+    });
+  }
+  return {
+    snapshot,
+    registry,
+    assignedCount: plans.length,
+    pendingCount: countPendingLegacyIdentities(registry)
+  };
+}
 
 /** Missing original workbooks must not make reviewed historical identities disappear. */
 export function hasPreservedLegacyIdentityFile(fileId: string): boolean {
   const db = getSqliteDatabase();
   if (!db) return false;
-  const ids = registryFromDatabase(db)?.identities.flatMap(identity => identity.entryIds) ?? [];
-  if (!ids.length) return false;
-  return Boolean(db.prepare(`SELECT 1 FROM performance_entries WHERE performance_file_id=? AND id IN (${ids.map(() => "?").join(",")}) LIMIT 1`).get(fileId, ...ids));
+  const ids = new Set(registryFromDatabase(db)?.identities.flatMap(identity => identity.entryIds) ?? []);
+  if (!ids.size) return false;
+  return (db.prepare("SELECT id FROM performance_entries WHERE performance_file_id=?").all(fileId) as Row[]).some((row) =>
+    ids.has(String(row.id))
+  );
 }
 
 /** Only the caller's explicitly reviewed names are changed; no production database is opened. */
@@ -108,11 +629,42 @@ export function prepareLegacyIdentityBackup(input: {
 }
 
 export function listLegacyIdentities(): LegacyIdentitySummary[] {
-  return (registryFromDatabase(needDatabase())?.identities ?? []).map(identity => ({
-    id: identity.id, name: identity.name, employeeCode: identity.currentCode, entryCount: identity.entryIds.length,
-    approvedCount: identity.approvalIds.length, canResolve: isLegacyUnknownCode(identity.initialCode) && !identity.resolution,
-    resolution: identity.resolution
-  }));
+  const db = needDatabase();
+  const identities = registryFromDatabase(db)?.identities ?? [];
+  if (identities.length === 0) return [];
+  const entryMetaById = new Map<string, { workDate: string; siteName: string }>();
+  for (const row of db.prepare("SELECT id, work_date, site_name FROM performance_entries").all() as Row[]) {
+    entryMetaById.set(String(row.id), {
+      workDate: String(row.work_date ?? "").trim(),
+      siteName: String(row.site_name ?? "").trim()
+    });
+  }
+  return identities.map(identity => {
+    const workDatesSet = new Set<string>();
+    const siteNamesSet = new Set<string>();
+    for (const entryId of identity.entryIds) {
+      const meta = entryMetaById.get(entryId);
+      if (!meta) continue;
+      if (meta.workDate) workDatesSet.add(meta.workDate);
+      if (meta.siteName) siteNamesSet.add(meta.siteName);
+    }
+    if (workDatesSet.size === 0 && identity.workDate) workDatesSet.add(identity.workDate);
+    if (siteNamesSet.size === 0 && identity.siteName) siteNamesSet.add(identity.siteName);
+    const workDates = [...workDatesSet].sort();
+    const siteNames = [...siteNamesSet].sort();
+    return {
+      id: identity.id,
+      ...(identity.origin ? { origin: identity.origin } : {}),
+      name: identity.name,
+      employeeCode: identity.currentCode,
+      entryCount: identity.entryIds.length,
+      approvedCount: identity.approvalIds.length,
+      canResolve: isLegacyUnknownCode(identity.initialCode) && !identity.resolution,
+      ...(workDates.length > 0 ? { workDates } : {}),
+      ...(siteNames.length > 0 ? { siteNames } : {}),
+      resolution: identity.resolution
+    };
+  });
 }
 
 export function resolveLegacyIdentity(input: LegacyIdentityResolveInput, actor: AuthSession | null | undefined): LegacyIdentitySummary[] {
@@ -137,20 +689,32 @@ export function resolveLegacyIdentity(input: LegacyIdentityResolveInput, actor: 
     for (const id of identity.approvalIds) {
       const row = db.prepare("SELECT snapshot_json FROM performance_approvals WHERE id=?").get(id)!;
       const snapshot = JSON.parse(String(row.snapshot_json));
-      snapshot.entry.employeeCode = code;
-      db.prepare("UPDATE performance_approvals SET snapshot_json=? WHERE id=?").run(JSON.stringify(snapshot), id);
+      if (snapshot && typeof snapshot === "object" && !Array.isArray(snapshot) && snapshot.entry && typeof snapshot.entry === "object") {
+        snapshot.entry.employeeCode = code;
+        db.prepare("UPDATE performance_approvals SET snapshot_json=? WHERE id=?").run(JSON.stringify(snapshot), id);
+      }
     }
     const entryIds = new Set(identity.entryIds);
-    const files = db.prepare("SELECT id,preview_json FROM performance_files").all();
-    const fileIds = new Set((db.prepare("SELECT id,performance_file_id FROM performance_entries").all()).filter(row => entryIds.has(String(row.id))).map(row => String(row.performance_file_id)));
-    for (const file of files.filter(row => fileIds.has(String(row.id)))) {
+    const fileIds = entryIds.size
+      ? new Set(
+          (db.prepare("SELECT id, performance_file_id FROM performance_entries").all() as Row[])
+            .filter((row) => entryIds.has(String(row.id)))
+            .map((row) => String(row.performance_file_id))
+        )
+      : new Set<string>();
+    const files = fileIds.size
+      ? (db.prepare("SELECT id, preview_json FROM performance_files").all() as Row[]).filter((row) =>
+          fileIds.has(String(row.id))
+        )
+      : [];
+    for (const file of files) {
       const preview = JSON.parse(String(file.preview_json)), previous = identity.currentCode;
       let changed = false;
       if (Array.isArray(preview)) for (const row of preview) {
-        if (String(row["직원명"] ?? row.employee_name ?? row.employeeName ?? "").trim() !== identity.name) continue;
+        if (String(row["직원명"] ?? row.직원명 ?? row["성명"] ?? row["이름"] ?? row.employee_name ?? row.employeeName ?? "").trim() !== identity.name) continue;
         for (const key of ["사번", "사원번호", "employee_code", "employeeCode"]) if (row[key] === previous) { row[key] = code; changed = true; }
       }
-      if (changed) db.prepare("UPDATE performance_files SET preview_json=? WHERE id=?").run(JSON.stringify(preview), file.id);
+      if (changed) db.prepare("UPDATE performance_files SET preview_json=? WHERE id=?").run(JSON.stringify(preview), String(file.id));
     }
     identity.currentCode = code;
     identity.resolution = { employeeId: String(employee.id), employeeCode: code, resolvedAt: new Date().toISOString(), actorUserId: actor.userId, actorName: actor.displayName, reason: input.reason.trim() };

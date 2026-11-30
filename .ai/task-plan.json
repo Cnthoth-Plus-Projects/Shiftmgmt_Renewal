@@ -4218,6 +4218,60 @@
       }
     },
     {
+      "id": "MIGRATION-TEMP-CODE-01",
+      "title": "구판 JSON 사번 누락 복원 및 임시 사번 후속 경고",
+      "phase": "운영 데이터 이관",
+      "goal": "구판 V1 JSON 실적에 임시 번호를 부여해 미리보기와 복원을 완료하고 실제 사번 연결 대상임을 안내",
+      "doneWhen": "기존 실적과 승인·수당을 격리 복원에서 보존하고 미리보기·완료·운영 관리 경고, 실제 사번 연결, 임시 번호 지급 차단을 검증",
+      "status": "DONE",
+      "owner": "Sol",
+      "orchestratorAndVerifier": "Sol",
+      "baselineCommit": "0393ccdb6813e24d704133f5e1f4510185461b3f",
+      "branch": "work/migration-temporary-employee-code",
+      "authorizedAt": "2026-11-30T04:16:35.282Z",
+      "blocks": "REL-03",
+      "gemini": {
+        "initial": 1,
+        "retry": 0,
+        "total": 1
+      },
+      "productChangesAuthorizedByThisPlan": true,
+      "handoff": "HANDOFF.md",
+      "review": {
+        "result": "FIRST_SUBMISSION_NOT_ACCEPTED",
+        "receivedArchive": "Log/20261130_140256_MIGRATION-TEMP-CODE-01_Gemini-initial.md",
+        "receivedSha256": "E1B7560462585B6A7405B649FF3E27A661FC3A86C2BB17A7EB3BBA92B3B69323",
+        "restoredTemporaryRows": 1151,
+        "preservedDirectApprovals": 3,
+        "defects": [
+          "MIG-TEMP-D01",
+          "MIG-TEMP-D02",
+          "MIG-TEMP-D03",
+          "MIG-TEMP-D04"
+        ]
+      },
+      "directImplementationAuthorization": {
+        "userRequest": "직접 패치해",
+        "recordedAt": "2026-11-30T05:36:09.497Z",
+        "scope": "MIGRATION-TEMP-CODE-01",
+        "supersededHandoffArchive": "Log/20261130_MIGRATION-TEMP-CODE-01_before-Sol-direct-HANDOFF.md"
+      },
+      "finalReview": {
+        "result": "SOL_DIRECT_VERIFIED",
+        "verifiedAt": "2026-11-30T05:42:06.647Z",
+        "temporaryRows": 1151,
+        "existingApprovalsPreserved": 3,
+        "fullTestFiles": 164,
+        "fullTests": 1686,
+        "fullTestExitCode": 0,
+        "browserScenarios": [
+          "S17",
+          "S18"
+        ],
+        "deployment": "AWAITING_SEPARATE_APPROVAL"
+      }
+    },
+    {
       "id": "REL-03",
       "title": "운영 PC 적용·확인",
       "phase": "전환",
@@ -7032,8 +7086,8 @@
   },
   "todo": {
     "path": "TODO.md",
-    "bytes": 113466,
-    "sha256": "19706C7E4C82556914EC2A519F62E92A5676A93E47AE858A40F2F09CF21F163E"
+    "bytes": 114439,
+    "sha256": "282AE214CB37654380FD63ED59FEE326B0DDC30441D4F179D491BC2852AD0081"
   },
   "statusHistory": [
     {
@@ -9429,7 +9483,7 @@
       "application": "Current holiday leaf first, other management menus sequential"
     }
   },
-  "updatedAt": "2026-11-30T01:53:22.748Z",
+  "updatedAt": "2026-11-30T05:42:06.647Z",
   "implementationWorkflow": {
     "at": "2026-11-01T23:57:11.191355+09:00",
     "owner": "Gemini",
@@ -9543,7 +9597,7 @@
     "installedFilesVerified": 2693,
     "verifiedOn": "2026-11-30"
   },
-  "nextAction": "현재 PC의 1.0.8 설치 검증 완료. 실제 운영 자료 검수와 다음 패치 범위 확정 대기",
+  "nextAction": "검증된 패치의 릴리스·설치 적용 승인 대기. 적용 후 REL-03 운영 자료 검수",
   "lastPublicReleaseHistory": [
     {
       "version": "1.0.4",

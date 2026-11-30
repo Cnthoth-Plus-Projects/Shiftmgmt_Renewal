@@ -3,8 +3,9 @@ import { initializePolicyHistory } from "./policy-history-service";
 import { listStoredShiftPatterns } from "./shift-pattern-storage-service";
 import { prepareReturnedScheduleFixture, syncPreparedReturnedSchedule, testAdminSession } from "./performance-test-helpers";
 import { approvePerformanceFile } from "./performance-approval-flow-service";
-import { resetPerformanceApprovalStateForTest } from "./performance-approval-service";
-import { resetPerformanceFileStorageForTest } from "./performance-file-storage-service";
+import { createPerformanceApprovalRecord, getLatestPerformanceApprovalByLogicalKey, resetPerformanceApprovalStateForTest } from "./performance-approval-service";
+import { resolvePerformanceEntryApprovalState } from "./performance-approval-resolution-service";
+import { getStoredPerformanceFileDetail, resetPerformanceFileStorageForTest } from "./performance-file-storage-service";
 import { listStoredPatternPresets, saveStoredPatternPreset, deleteStoredPatternPreset } from "./pattern-preset-storage-service";
 import { create4Team3ShiftTemplate } from "../../web/screens/sites-pattern-model";
 import { makePatternPreset } from "../../web/screens/sites-team-pattern";
@@ -27,6 +28,12 @@ import {
   previewDatabaseMigrationUpdate,
   runDatabaseMigrationUpdate
 } from "./database-migration-service";
+import { LEGACY_IDENTITY_SETTING_KEY } from "../../shared/domain/legacy-identity";
+import {
+  listLegacyIdentities,
+  prepareLegacyIdentityBackup,
+  resolveLegacyIdentity
+} from "./legacy-identity-service";
 import {
   closeSqliteStorage,
   getSqliteDatabase,
@@ -2207,4 +2214,480 @@ describe("database-migration-service", () => {
     expect(exported.tables.employees.find((row: { id: string }) => row.id === "email-restore").email).toBe(hasEmail ? "restore@example.invalid" : null);
   });
 
+  it("R1/R2/R3/P1: native V1 auto-assigns deterministic LEGACY-UNKNOWN codes without auto-linking by name, separates foreign logical_key, preserves money & preview consistency", async () => {
+    const source = await createNativeLegacyV1Backup("v1-auto-temp-codes.json", (tables) => {
+      tables.employees = [
+        {
+          id: "emp-real",
+          employee_code: "EMP-900",
+          name: "김동명",
+          contact: "010-1000-0001",
+          rank: "사원",
+          employment_type: "정규",
+          status: "active",
+          hire_date: "2020-01-01",
+          retire_date: null,
+          deleted_at: null,
+          created_at: "2020-01-01T00:00:00.000Z",
+          updated_at: null
+        },
+        {
+          id: "emp-other",
+          employee_code: "EMP-901",
+          name: "타인정상",
+          contact: "010-1000-0002",
+          rank: "사원",
+          employment_type: "정규",
+          status: "active",
+          hire_date: "2020-01-01",
+          retire_date: null,
+          deleted_at: null,
+          created_at: "2020-01-01T00:00:00.000Z",
+          updated_at: null
+        }
+      ];
+      tables.performance_files = [
+        createValidPerformanceFile({
+          id: "file-unambiguous",
+          entry_count: 5,
+          approved_entry_count: 2,
+          warning_count: 0,
+          preview_json: JSON.stringify([
+            { 근무지: "본사", 직원명: "박직접", 근무날짜: "2024-08-10", 사번: "" },
+            { 근무지: "본사", 직원명: "김동명", 근무날짜: "2024-08-11", 사번: "" },
+            { 근무지: "유성", 직원명: "김동명", 근무날짜: "2024-08-12", 사번: "" }
+          ])
+        }),
+        createValidPerformanceFile({
+          id: "file-ambiguous",
+          entry_count: 2,
+          approved_entry_count: 0,
+          warning_count: 0,
+          preview_json: JSON.stringify([
+            { 근무지: "SK증권", 직원명: "모호인", 근무날짜: "2024-08-15", 사번: "" },
+            { 근무지: "SK증권", 직원명: "모호인", 근무날짜: "2024-08-15", 사번: "" }
+          ])
+        })
+      ];
+      tables.performance_entries = [
+        createValidPerformanceEntry({
+          id: "entry-real",
+          performance_file_id: "file-unambiguous",
+          logical_key: "foreign-slot-key",
+          employee_code: "EMP-901",
+          employee_name: "타인정상",
+          work_date: "2024-08-09",
+          site_name: "본사"
+        }),
+        createValidPerformanceEntry({
+          id: "entry-direct",
+          performance_file_id: "file-unambiguous",
+          logical_key: "key-direct",
+          employee_code: "",
+          employee_name: "박직접",
+          work_date: "2024-08-10",
+          site_name: "본사"
+        }),
+        createValidPerformanceEntry({
+          id: "entry-homonym-1",
+          performance_file_id: "file-unambiguous",
+          logical_key: "foreign-slot-key",
+          employee_code: "",
+          employee_name: "김동명",
+          work_date: "2024-08-11",
+          site_name: "본사"
+        }),
+        createValidPerformanceEntry({
+          id: "entry-homonym-2",
+          performance_file_id: "file-unambiguous",
+          logical_key: "foreign-slot-key",
+          employee_code: "",
+          employee_name: "김동명",
+          work_date: "2024-08-12",
+          site_name: "유성"
+        }),
+        createValidPerformanceEntry({
+          id: "entry-ambiguous-1",
+          performance_file_id: "file-ambiguous",
+          logical_key: "key-ambig-1",
+          employee_code: "",
+          employee_name: "모호인",
+          work_date: "2024-08-15",
+          site_name: "SK증권"
+        }),
+        createValidPerformanceEntry({
+          id: "entry-pool-flag",
+          performance_file_id: "file-ambiguous",
+          logical_key: "key-pool-1",
+          employee_code: "",
+          employee_name: "풀플래그",
+          work_date: "2024-08-15",
+          is_pool_worker: 1
+        }),
+        createValidPerformanceEntry({
+          id: "entry-pool-name",
+          performance_file_id: "file-unambiguous",
+          logical_key: "key-pool-2",
+          employee_code: "",
+          employee_name: "홍풀(P)",
+          work_date: "2024-08-13",
+          is_pool_worker: 0
+        }),
+        createValidPerformanceEntry({
+          id: "entry-bp-name",
+          performance_file_id: "file-unambiguous",
+          logical_key: "key-bp-1",
+          employee_code: "",
+          employee_name: "BP(정비피)",
+          work_date: "2024-08-14",
+          is_pool_worker: 0
+        })
+      ];
+      tables.performance_approvals = [
+        createValidPerformanceApproval({
+          id: "ap-real",
+          file_id: "file-unambiguous",
+          entry_id: "entry-real",
+          logical_key: "foreign-slot-key",
+          employee_code: "EMP-901",
+          employee_name: "타인정상",
+          work_date: "2024-08-09",
+          snapshot_json: JSON.stringify({ entry: { id: "entry-real", employeeCode: "EMP-901", employeeName: "타인정상", workDate: "2024-08-09" } })
+        }),
+        createValidPerformanceApproval({
+          id: "ap-direct",
+          file_id: "file-unambiguous",
+          entry_id: "entry-direct",
+          logical_key: "key-direct",
+          employee_code: "",
+          employee_name: "박직접",
+          work_date: "2024-08-10",
+          snapshot_json: JSON.stringify({ entry: { id: "entry-direct", employeeCode: "", employeeName: "박직접", workDate: "2024-08-10" } })
+        })
+      ];
+      tables.hidden_approved_performance_rows = [
+        {
+          id: "hidden-direct",
+          approval_id: "ap-direct",
+          logical_key: "key-direct",
+          file_id: "file-unambiguous",
+          entry_id: "entry-direct",
+          hidden_at: "2024-08-17T00:00:00.000Z",
+          hidden_by: "admin",
+          hidden_by_name: "관리자"
+        }
+      ];
+      tables.allowance_calculations = [
+        {
+          id: "calc-direct",
+          performance_approval_id: "ap-direct",
+          performance_entry_id: "entry-direct",
+          calculation_version: 1,
+          status: "approved",
+          file_id: "file-unambiguous",
+          file_name: "test.xlsx",
+          site_name: "본사",
+          employee_code: "",
+          employee_name: "박직접",
+          employee_rank: "사원",
+          work_date: "2024-08-10",
+          work_type: "holiday",
+          hourly_rate: 10000,
+          rate_version_id: "rate-1",
+          rate_version_label: "v1",
+          total_work_minutes: 480,
+          base_work_minutes: 480,
+          overtime_minutes: 0,
+          night_minutes: 0,
+          holiday_minutes: 0,
+          substitute_minutes: 0,
+          total_allowance_amount: 145000,
+          early_payout_date: null,
+          signature: "sig-preserve",
+          snapshot_json: "{}",
+          created_at: "2024-08-16T01:00:00.000Z"
+        }
+      ];
+      tables.allowance_approvals = [
+        {
+          id: "aa-direct",
+          calculation_id: "calc-direct",
+          work_month: "2024-08",
+          site_name: "본사",
+          employee_code: "",
+          employee_name: "박직접",
+          work_date: "2024-08-10",
+          work_type: "holiday",
+          decision: "approved",
+          processed_at: "2024-08-16T02:00:00.000Z",
+          processed_by: "admin",
+          processed_by_name: "관리자",
+          comment: null
+        }
+      ];
+    });
+
+    const originalBytes = readFileSync(source.filePath);
+    const preview = previewDatabaseMigrationUpdate({ userDataPath, backupFilePath: source.filePath, env });
+    expect(preview.pendingLegacyIdentityCount).toBe(4);
+    expect(preview.warningMessages.some((m) => m.includes("4건") && m.includes("LEGACY-UNKNOWN-"))).toBe(true);
+
+    const summary = await runDatabaseMigrationUpdate({
+      userDataPath,
+      backupFilePath: source.filePath,
+      backupSha256: preview.backupSha256,
+      previewToken: preview.previewToken,
+      confirmationText: "교체",
+      env
+    });
+    expect(summary.pendingLegacyIdentityCount).toBe(4);
+    expect(summary.warningMessages.some((m) => m.includes("4건") && m.includes("LEGACY-UNKNOWN-"))).toBe(true);
+    expect(readFileSync(source.filePath).equals(originalBytes)).toBe(true);
+
+    const db = getSqliteDatabase()!;
+    expect(db.prepare("SELECT COUNT(*) AS n FROM performance_entries").get()).toEqual({ n: 8 });
+    expect(db.prepare("SELECT employee_code FROM performance_entries WHERE id = 'entry-pool-flag'").get()).toEqual({ employee_code: "" });
+    expect(db.prepare("SELECT employee_code FROM performance_entries WHERE id = 'entry-pool-name'").get()).toEqual({ employee_code: "" });
+    expect(db.prepare("SELECT employee_code FROM performance_entries WHERE id = 'entry-bp-name'").get()).toEqual({ employee_code: "" });
+
+    const directEntry = db.prepare("SELECT employee_code FROM performance_entries WHERE id = 'entry-direct'").get() as { employee_code: string };
+    expect(directEntry.employee_code).toMatch(/^LEGACY-UNKNOWN-/);
+    expect(db.prepare("SELECT employee_code FROM performance_approvals WHERE id = 'ap-direct'").get()).toEqual({ employee_code: directEntry.employee_code });
+    expect(db.prepare("SELECT employee_code, total_allowance_amount, signature FROM allowance_calculations WHERE id = 'calc-direct'").get()).toEqual({
+      employee_code: directEntry.employee_code,
+      total_allowance_amount: 145000,
+      signature: "sig-preserve"
+    });
+    expect(db.prepare("SELECT employee_code FROM allowance_approvals WHERE id = 'aa-direct'").get()).toEqual({ employee_code: directEntry.employee_code });
+
+    const h1 = db.prepare("SELECT employee_code, logical_key FROM performance_entries WHERE id = 'entry-homonym-1'").get() as { employee_code: string; logical_key: string };
+    const h2 = db.prepare("SELECT employee_code, logical_key FROM performance_entries WHERE id = 'entry-homonym-2'").get() as { employee_code: string; logical_key: string };
+    expect(h1.employee_code).toMatch(/^LEGACY-UNKNOWN-/);
+    expect(h2.employee_code).toMatch(/^LEGACY-UNKNOWN-/);
+    expect(h1.employee_code).not.toBe("EMP-900");
+    expect(h1.employee_code).not.toBe(h2.employee_code);
+    expect(h1.logical_key).not.toBe("foreign-slot-key");
+    expect(h2.logical_key).not.toBe("foreign-slot-key");
+    expect(h1.logical_key).not.toBe(h2.logical_key);
+    expect(db.prepare("SELECT employee_code FROM performance_approvals WHERE id = 'ap-real'").get()).toEqual({ employee_code: "EMP-901" });
+
+    const unambiguousFile = db.prepare("SELECT entry_count, approved_entry_count, preview_json FROM performance_files WHERE id = 'file-unambiguous'").get() as { entry_count: number; approved_entry_count: number; preview_json: string };
+    expect(unambiguousFile.entry_count).toBe(5);
+    expect(unambiguousFile.approved_entry_count).toBe(2);
+    const parsedPreview = JSON.parse(unambiguousFile.preview_json) as Array<Record<string, unknown>>;
+    expect(parsedPreview[0]?.["사번"]).toBe(directEntry.employee_code);
+    expect(parsedPreview[1]?.["사번"]).toBe(h1.employee_code);
+    expect(parsedPreview[2]?.["사번"]).toBe(h2.employee_code);
+
+    // Ambiguous preview rows are NOT overwritten arbitrarily.
+    const ambiguousFile = db.prepare("SELECT preview_json FROM performance_files WHERE id = 'file-ambiguous'").get() as { preview_json: string };
+    const parsedAmbPreview = JSON.parse(ambiguousFile.preview_json) as Array<Record<string, unknown>>;
+    expect(parsedAmbPreview[0]?.["사번"]).toBe("");
+    expect(parsedAmbPreview[1]?.["사번"]).toBe("");
+
+    // Resolve ONLY homonym #1 -> homonym #2 remains pending, then re-backup and check remaining pending count = 3.
+    const listBefore = listLegacyIdentities();
+    const h1Identity = listBefore.find((i) => i.employeeCode === h1.employee_code)!;
+    expect(h1Identity.workDates).toEqual(["2024-08-11"]);
+    expect(h1Identity.siteNames).toEqual(["본사"]);
+    const afterResolve = resolveLegacyIdentity({ identityId: h1Identity.id, employeeCode: "EMP-900", reason: "8월 11일 본사 확인", confirmationText: "연결" }, testAdminSession);
+    expect(afterResolve.filter((i) => i.canResolve)).toHaveLength(3);
+
+    const v3Backup = await runDatabaseBackupNow({ userDataPath, env });
+    const roundtripPreview = previewDatabaseMigrationUpdate({ userDataPath, backupFilePath: v3Backup.jsonBackupPath, env });
+    expect(roundtripPreview.pendingLegacyIdentityCount).toBe(3);
+    const roundtripSummary = await runDatabaseMigrationUpdate({ userDataPath, backupFilePath: v3Backup.jsonBackupPath, backupSha256: roundtripPreview.backupSha256, previewToken: roundtripPreview.previewToken, confirmationText: "교체", env });
+    expect(roundtripSummary.pendingLegacyIdentityCount).toBe(3);
+
+    const fingerprint = computeDatabaseContentFingerprint(getSqliteDatabase()!);
+    const validBackup = readFileSync(v3Backup.jsonBackupPath, "utf8");
+    for (const suffix of ["no-registry", "no-financial-links", "no-financial-links-or-codes"]) {
+      const altered = JSON.parse(validBackup);
+      const settings = altered.tables.app_setting_entries;
+      const setting = settings.find((row: { setting_key: string }) => row.setting_key === LEGACY_IDENTITY_SETTING_KEY);
+      expect(setting).toBeDefined();
+      if (suffix === "no-registry") {
+        altered.tables.app_setting_entries = settings.filter((row: unknown) => row !== setting);
+        if (typeof altered.rowCount === "number") altered.rowCount--;
+      } else {
+        const registry = JSON.parse(setting.value);
+        const linked = registry.identities.find((identity: { calculationIds: string[] }) => identity.calculationIds.includes("calc-direct"));
+        expect(linked.allowanceReviewIds).toContain("aa-direct");
+        linked.calculationIds = [];
+        linked.allowanceReviewIds = [];
+        setting.value = JSON.stringify(registry);
+        if (suffix === "no-financial-links-or-codes") {
+          altered.tables.allowance_calculations.find((row: { id: string }) => row.id === "calc-direct").employee_code = "";
+          altered.tables.allowance_approvals.find((row: { id: string }) => row.id === "aa-direct").employee_code = "";
+        }
+      }
+      const backupFilePath = path.join(testRoot, suffix + ".json");
+      writeFileSync(backupFilePath, JSON.stringify(altered));
+      expect(checkDatabaseMigrationRequirements({ backupFilePath }).isReady).toBe(false);
+      expect(() => previewDatabaseMigrationUpdate({ userDataPath, backupFilePath, env })).toThrow(/사번 연결 기록/);
+      expect(computeDatabaseContentFingerprint(getSqliteDatabase()!)).toBe(fingerprint);
+    }
+    const padded = JSON.parse(validBackup);
+    const identitySetting = padded.tables.app_setting_entries.find(
+      (row: { setting_key: string }) => row.setting_key === LEGACY_IDENTITY_SETTING_KEY
+    );
+    identitySetting.setting_key = " " + LEGACY_IDENTITY_SETTING_KEY + " ";
+    const paddedPath = path.join(testRoot, "padded-legacy-setting.json");
+    const paddedBytes = JSON.stringify(padded);
+    writeFileSync(paddedPath, paddedBytes);
+    const paddedPreview = previewDatabaseMigrationUpdate({ userDataPath, backupFilePath: paddedPath, env });
+    expect(paddedPreview.pendingLegacyIdentityCount).toBe(3);
+    await runDatabaseMigrationUpdate({
+      userDataPath, backupFilePath: paddedPath, env,
+      backupSha256: paddedPreview.backupSha256, previewToken: paddedPreview.previewToken, confirmationText: "교체"
+    });
+    expect(listLegacyIdentities().filter((item) => item.canResolve)).toHaveLength(3);
+    expect(readFileSync(paddedPath, "utf8")).toBe(paddedBytes);
+    expect(readFileSync(v3Backup.jsonBackupPath, "utf8")).toBe(validBackup);
+  });
+
+  it("D02: keeps the other restored shared-slot entry pending after the first is approved", async () => {
+    const source = await createNativeLegacyV1Backup("v1-shared-unapproved-key.json", (tables) => {
+      tables.performance_files = [createValidPerformanceFile({ entry_count: 2, approved_entry_count: 0, preview_json: "[]" })];
+      tables.performance_entries = [
+        createValidPerformanceEntry({ id: "entry-first", employee_name: "공유근무", logical_key: "shared-pending-slot" }),
+        createValidPerformanceEntry({ id: "entry-second", employee_name: "공유근무", logical_key: "shared-pending-slot" })
+      ];
+    });
+    const input = { userDataPath, backupFilePath: source.filePath, env };
+    const preview = previewDatabaseMigrationUpdate(input);
+    await runDatabaseMigrationUpdate({ ...input, backupSha256: preview.backupSha256, previewToken: preview.previewToken, confirmationText: "교체" });
+
+    const previous = getStoredPerformanceFileDetail("file-1")!.entries.find((entry) => entry.id === "entry-first")!;
+    const identity = listLegacyIdentities().find((item) => item.employeeCode === previous.employeeCode)!;
+    const employee = saveStoredEmployee({ employeeCode: "REAL-SHARED", name: "공유근무", employmentType: "정규", status: "active" });
+    resolveLegacyIdentity({ identityId: identity.id, employeeCode: employee.employeeCode, reason: "원부 확인", confirmationText: "연결" }, testAdminSession);
+
+    const detail = getStoredPerformanceFileDetail("file-1")!;
+    const first = detail.entries.find((entry) => entry.id === "entry-first")!;
+    const second = detail.entries.find((entry) => entry.id === "entry-second")!;
+    expect(first.logicalKey).not.toBe(second.logicalKey);
+    createPerformanceApprovalRecord({
+      entry: first,
+      fileId: detail.id,
+      fileName: detail.fileName,
+      processedBy: testAdminSession.userId,
+      processedByName: testAdminSession.displayName,
+      snapshotJson: JSON.stringify({ entry: first })
+    });
+    expect(getLatestPerformanceApprovalByLogicalKey(first.logicalKey)?.entryId).toBe(first.id);
+    expect(resolvePerformanceEntryApprovalState({
+      entry: second,
+      latestApproval: getLatestPerformanceApprovalByLogicalKey(second.logicalKey)
+    }).approvalStatus).toBe("pending");
+  });
+
+  it.each([2, 3])("D03: preserves the V%s Pool exclusion and file counts", async (version) => {
+    const keptPreview = { 직원명: "기존인력", 근무날짜: "2024-08-15" };
+    const source = await createBaselineBackupFile("modern-pool-" + version + ".json", (tables, parsed) => {
+      parsed!.schemaVersion = version;
+      if (version === 2) delete tables.performance_return_history;
+      parsed!.tableCount = Object.keys(tables).length;
+      tables.performance_files = [createValidPerformanceFile({
+        entry_count: 2,
+        approved_entry_count: 0,
+        preview_json: JSON.stringify([{ 직원명: "기존풀(p)", 근무날짜: "2024-08-15" }, keptPreview])
+      })];
+      tables.performance_entries = [
+        createValidPerformanceEntry({ id: "entry-modern-pool", employee_name: "기존풀(p)" }),
+        createValidPerformanceEntry({ id: "entry-modern-worker", employee_name: "기존인력", employee_code: "REAL-900", logical_key: "real-key" })
+      ];
+    });
+    const input = { userDataPath, backupFilePath: source.filePath, env };
+    const preview = previewDatabaseMigrationUpdate(input);
+    expect(preview.pendingLegacyIdentityCount).toBe(0);
+    expect(preview.tableImpacts.find((impact) => impact.tableName === "performance_entries")?.nextRowCount).toBe(1);
+    await runDatabaseMigrationUpdate({ ...input, backupSha256: preview.backupSha256, previewToken: preview.previewToken, confirmationText: "교체" });
+    const row = getSqliteDatabase()!.prepare("SELECT entry_count, approved_entry_count, preview_json FROM performance_files WHERE id = 'file-1'").get();
+    expect(row).toEqual({ entry_count: 1, approved_entry_count: 0, preview_json: JSON.stringify([keptPreview]) });
+  });
+
+  it("N1: aborts V1 restore safely on contradictory direct ownership without modifying live DB and preserves already-prepared V1 rules", async () => {
+    const conflictingSource = await createNativeLegacyV1Backup("v1-conflict-ownership.json", (tables) => {
+      tables.performance_files = [createValidPerformanceFile()];
+      tables.performance_entries = [createValidPerformanceEntry({ id: "entry-bad", employee_name: "홍길동1", employee_code: "", logical_key: "key-bad" })];
+      tables.performance_approvals = [
+        createValidPerformanceApproval({
+          id: "ap-bad",
+          entry_id: "entry-bad",
+          employee_name: "다른사람",
+          employee_code: "EMP-777",
+          logical_key: "key-bad"
+        })
+      ];
+    });
+    setupTestEnvironment();
+    const fpBefore = computeDatabaseContentFingerprint(getSqliteDatabase()!);
+    expect(() => previewDatabaseMigrationUpdate({ userDataPath, backupFilePath: conflictingSource.filePath, env })).toThrow(/서로 달라|모순/);
+    expect(computeDatabaseContentFingerprint(getSqliteDatabase()!)).toBe(fpBefore);
+
+    // One manual identity can represent several work records and coexist with automatic assignments.
+    const preparedRaw = await createNativeLegacyV1Backup("v1-already-prepared-base.json", (tables) => {
+      tables.employees = [];
+      tables.performance_files = [createValidPerformanceFile({ entry_count: 3, approved_entry_count: 0, warning_count: 0, preview_json: "[]" })];
+      tables.performance_entries = [
+        createValidPerformanceEntry({ id: "entry-manual", employee_name: "수동인", employee_code: "", logical_key: "k-m", work_date: "2024-08-15" }),
+        createValidPerformanceEntry({ id: "entry-manual-second", employee_name: "수동인", employee_code: "", logical_key: "k-m2", work_date: "2024-08-17" }),
+        createValidPerformanceEntry({ id: "entry-excluded", employee_name: "제외인", employee_code: "", logical_key: "k-e", work_date: "2024-08-16" })
+      ];
+      tables.performance_approvals = [];
+    });
+    const parsedPrepared = JSON.parse(readFileSync(preparedRaw.filePath, "utf8"));
+    const preparedResult = prepareLegacyIdentityBackup({ snapshot: parsedPrepared, sourceSha256: preparedRaw.sha256, names: ["수동인"] });
+    const manualInitialCode = preparedResult.registry.identities[0]!.initialCode;
+    expect(preparedResult.snapshot.tables.app_setting_entries.some((r) => r.setting_key === LEGACY_IDENTITY_SETTING_KEY)).toBe(true);
+    const preparedFilePath = path.resolve(testRoot, "v1-prepared.json");
+    writeFileSync(preparedFilePath, JSON.stringify(preparedResult.snapshot, null, 2), "utf8");
+    const preparedPreview = previewDatabaseMigrationUpdate({ userDataPath, backupFilePath: preparedFilePath, env });
+    expect(preparedPreview.pendingLegacyIdentityCount).toBe(3);
+    const restored = await runDatabaseMigrationUpdate({ userDataPath, backupFilePath: preparedFilePath, backupSha256: preparedPreview.backupSha256, previewToken: preparedPreview.previewToken, confirmationText: "교체", env });
+    expect(restored.pendingLegacyIdentityCount).toBe(3);
+    const rows = getSqliteDatabase()!.prepare("SELECT id, employee_code FROM performance_entries ORDER BY id").all() as Array<{ id: string; employee_code: string }>;
+    expect(rows).toHaveLength(3);
+    expect(rows.find((r) => r.id === "entry-manual")?.employee_code).toBe(manualInitialCode);
+    expect(rows.find((r) => r.id === "entry-manual-second")?.employee_code).toBe(manualInitialCode);
+    expect(rows.find((r) => r.id === "entry-excluded")?.employee_code).toMatch(/^LEGACY-UNKNOWN-/);
+    expect(listLegacyIdentities().filter((i) => i.canResolve)).toHaveLength(2);
+    const employee = saveStoredEmployee({ employeeCode: "REAL-MANUAL", name: "수동인", employmentType: "정규", status: "active" });
+    resolveLegacyIdentity({
+      identityId: preparedResult.registry.identities[0]!.id,
+      employeeCode: employee.employeeCode,
+      reason: "과거 실적 2건 원부 확인",
+      confirmationText: "연결"
+    }, testAdminSession);
+    const afterLink = await runDatabaseBackupNow({ userDataPath, env });
+    expect(previewDatabaseMigrationUpdate({ userDataPath, backupFilePath: afterLink.jsonBackupPath, env }).pendingLegacyIdentityCount).toBe(1);
+  });
+
+  it("R1/R2: previews and restores a 1,293-entry native V1 backup with exact count and unchanged source file", async () => {
+    const scaleSource = await createNativeLegacyV1Backup("v1-1293-scale.json", (tables) => {
+      tables.performance_files = [createValidPerformanceFile({ id: "file-scale", entry_count: 1293, approved_entry_count: 0, warning_count: 0, preview_json: "[]" })];
+      tables.performance_entries = Array.from({ length: 1293 }, (_, i) =>
+        createValidPerformanceEntry({
+          id: `scale-entry-${i}`,
+          performance_file_id: "file-scale",
+          logical_key: `scale-key-${i}`,
+          employee_code: "",
+          employee_name: i < 10 ? "김반복" : `과거인-${i}`,
+          work_date: `2024-08-${String((i % 28) + 1).padStart(2, "0")}`,
+          source_row_number: i + 1,
+          sort_order: i + 1
+        })
+      );
+      tables.performance_approvals = [];
+    });
+    const bytesBefore = readFileSync(scaleSource.filePath);
+    const preview = previewDatabaseMigrationUpdate({ userDataPath, backupFilePath: scaleSource.filePath, env });
+    expect(preview.pendingLegacyIdentityCount).toBe(1293);
+    expect(preview.warningMessages.some((m) => m.includes("1,293건"))).toBe(true);
+    const summary = await runDatabaseMigrationUpdate({ userDataPath, backupFilePath: scaleSource.filePath, backupSha256: preview.backupSha256, previewToken: preview.previewToken, confirmationText: "교체", env });
+    expect(summary.pendingLegacyIdentityCount).toBe(1293);
+    expect(readFileSync(scaleSource.filePath).equals(bytesBefore)).toBe(true);
+    expect(listLegacyIdentities().filter((i) => i.canResolve)).toHaveLength(1293);
+  }, 30000);
 });

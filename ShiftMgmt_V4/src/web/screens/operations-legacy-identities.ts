@@ -8,6 +8,7 @@ export class OperationsLegacyIdentities {
   private busy = false;
   private identities: LegacyIdentitySummary[] = [];
   private selectedId = "";
+  private filterQuery = "";
   private modalToken: number | null = null;
   private drafts = new Map<string, { code: string; reason: string }>();
   private errors = new Map<string, string>();
@@ -15,6 +16,7 @@ export class OperationsLegacyIdentities {
   public isBusy(): boolean { return this.busy; }
   public destroy(): void {
     this.destroyed = true; this.generation++;
+    this.filterQuery = "";
     this.closeModal(); this.drafts.clear(); this.errors.clear();
   }
   private closeModal(): void {
@@ -40,44 +42,102 @@ export class OperationsLegacyIdentities {
       this.container.replaceChildren(el("p", "alert-danger", error instanceof Error ? error.message : "과거 명부 조회에 실패했습니다."), createButton("다시 불러오기", "secondary", () => this.refresh()));
     }
   }
+  private formatContextPart(values: string[] | undefined, fallback: string, unit: string): string {
+    if (!values || values.length === 0) return fallback;
+    if (values.length <= 2) return values.join(", ");
+    return `${values.slice(0, 2).join(", ")} 외 ${values.length - 2}${unit}`;
+  }
   private renderSummary(): void {
-    const pending = this.identities.filter(identity => identity.canResolve).length;
+    const unresolved = this.identities.filter(identity => identity.canResolve);
+    const pending = unresolved.length;
+    const pendingEntries = unresolved.reduce((sum, identity) => sum + identity.entryCount, 0);
+    const totalEntries = this.identities.reduce((sum, identity) => sum + identity.entryCount, 0);
     this.container.classList.add("legacy-identity-alert");
     this.container.classList.toggle("has-pending", pending > 0);
     const copy = el("div", "legacy-alert-copy"), heading = el("div", "legacy-alert-heading");
-    heading.append(operationsIcon(pending ? "warning" : "verified"), el("h5", "card-subtitle", pending ? "과거 인력의 사번 확인이 필요합니다" : "과거 인력의 사번 연결"));
+    heading.append(operationsIcon(pending ? "warning" : "verified"), el("h5", "card-subtitle", pending ? "과거 임시 사번 확인이 필요합니다" : "과거 임시 사번 연결"));
     copy.append(heading);
     if (!this.identities.length) {
-      copy.append(el("p", "card-desc", "현재 연결할 과거 인력이 없습니다. 검토한 이관 파일을 복원하면 대상 인물이 표시됩니다."));
+      copy.append(el("p", "card-desc", "현재 연결할 과거 임시 사번 기록이 없습니다. 과거 백업을 복원하면 대상 항목이 표시됩니다."));
       this.container.replaceChildren(copy); return;
     }
-    copy.append(el("p", "card-desc", pending ? `미확인 사번 ${pending}명 · 실제 사번이 확인된 대상만 연결해 주세요. 과거 기록과 승인 금액은 보존됩니다.` : "모든 대상의 사번을 연결했습니다. 연결 내역은 별도 창에서 확인할 수 있습니다."));
-    const button = createButton(pending ? "대상 확인·사번 연결" : "연결 내역 보기", "secondary", () => { if (!this.busy) this.openModal(); });
+    copy.append(el(
+      "p",
+      "card-desc",
+      pending
+        ? `미해결 임시 사번 ${pending.toLocaleString("ko-KR")}건 (확인이 필요한 과거 실적 ${pendingEntries.toLocaleString("ko-KR")}건) · 실제 사번이 확인된 항목만 연결해 주세요. 과거 기록과 승인 금액은 보존됩니다.`
+        : `모든 과거 임시 사번(${this.identities.length.toLocaleString("ko-KR")}건 · 실적 ${totalEntries.toLocaleString("ko-KR")}건)의 연결을 완료했습니다. 연결 내역은 별도 창에서 확인할 수 있습니다.`
+    ));
+    const button = createButton(pending ? "임시 사번 확인·연결" : "연결 내역 보기", "secondary", () => { if (!this.busy) this.openModal(); });
     button.id = "btn-open-legacy-identities"; button.prepend(operationsIcon("open_in_new"));
     this.container.replaceChildren(copy, button);
   }
   private openModal(): void {
     if (this.destroyed || !this.identities.length) return;
+    const pending = this.identities.filter(identity => identity.canResolve).length;
     const selected = this.identities.find(identity => identity.id === this.selectedId) ?? this.identities.find(identity => identity.canResolve) ?? this.identities[0];
     this.selectedId = selected.id;
     const content = el("div", "legacy-identity-workspace"), guidance = el("div", "legacy-identity-guidance");
-    guidance.append(operationsIcon("info"), el("p", "", "실제 사번이 확인된 대상만 한 번 연결합니다. 아직 확인되지 않았다면 그대로 두어도 과거 실적과 승인 금액은 유지됩니다."));
+    guidance.append(operationsIcon("info"), el("p", "", "실제 사번이 확인된 항목만 한 번 연결합니다. 동명이인 등 같은 이름은 근무일과 근무지를 확인해 구분하세요. 연결 전에도 과거 실적과 승인 금액은 유지됩니다."));
     content.append(guidance);
     const columns = el("div", "legacy-identity-columns"), list = el("div", "legacy-identity-list");
-    list.setAttribute("aria-label", "과거 인력 선택"); list.append(el("h3", "legacy-list-title", `연결 대상 ${this.identities.length}명`));
+    list.setAttribute("aria-label", "과거 임시 사번 선택");
+    list.style.maxHeight = "440px";
+    list.style.overflowY = "auto";
+    list.style.paddingRight = "4px";
+    list.append(el("h3", "legacy-list-title", `미해결 ${pending.toLocaleString("ko-KR")}건 / 전체 ${this.identities.length.toLocaleString("ko-KR")}건`));
+    const searchInput = el("input", "form-control legacy-identity-input") as HTMLInputElement;
+    searchInput.id = "legacy-identity-filter";
+    searchInput.type = "search";
+    searchInput.placeholder = "이름·근무일·근무지·사번 검색";
+    searchInput.value = this.filterQuery;
+    searchInput.disabled = this.busy;
+    list.append(searchInput);
+    const optionButtons: Array<{ button: HTMLButtonElement; searchText: string }> = [];
     for (const identity of this.identities) {
-      const button = el("button", "legacy-identity-option"); button.type = "button"; button.dataset.legacySelect = identity.id;
-      button.setAttribute("aria-pressed", String(identity.id === selected.id)); button.disabled = this.busy;
+      const button = el("button", "legacy-identity-option") as HTMLButtonElement;
+      button.type = "button";
+      button.dataset.legacySelect = identity.id;
+      if (identity.workDates?.length) button.dataset.workDates = identity.workDates.join(",");
+      if (identity.siteNames?.length) button.dataset.siteNames = identity.siteNames.join(",");
+      button.setAttribute("aria-pressed", String(identity.id === selected.id));
+      button.disabled = this.busy;
       const top = el("span", "legacy-option-heading"); top.append(el("strong", "", identity.name), this.statusBadge(identity));
-      button.append(top, el("small", "", `과거 실적 ${identity.entryCount}건 · 승인 ${identity.approvedCount}건`));
-      button.addEventListener("click", () => { if (!this.busy) { this.selectedId = identity.id; this.openModal(); } }); list.append(button);
+      const dateSummary = this.formatContextPart(identity.workDates, "근무일 미확인", "일");
+      const siteSummary = this.formatContextPart(identity.siteNames, "근무지 미확인", "곳");
+      button.append(
+        top,
+        el("small", "", `${dateSummary} · ${siteSummary} · 실적 ${identity.entryCount.toLocaleString("ko-KR")}건 · 승인 ${identity.approvedCount.toLocaleString("ko-KR")}건`)
+      );
+      button.addEventListener("click", () => { if (!this.busy) { this.selectedId = identity.id; this.openModal(); } });
+      const searchText = [identity.name, identity.employeeCode, ...(identity.workDates ?? []), ...(identity.siteNames ?? [])].join(" ").toLowerCase();
+      optionButtons.push({ button, searchText });
+      list.append(button);
     }
+    const applyFilter = () => {
+      const q = this.filterQuery.trim().toLowerCase();
+      for (const item of optionButtons) {
+        item.button.hidden = Boolean(q && !item.searchText.includes(q));
+      }
+    };
+    applyFilter();
+    searchInput.addEventListener("input", () => {
+      this.filterQuery = searchInput.value;
+      applyFilter();
+    });
     const detail = el("section", "legacy-identity-detail"); detail.dataset.legacyIdentity = selected.id;
     const heading = el("div", "legacy-detail-heading"); heading.append(el("h3", "", selected.name), this.statusBadge(selected));
-    detail.append(heading, el("p", "legacy-current-code", `${selected.canResolve ? "현재 미확인 번호" : "연결된 사번"}: ${selected.employeeCode}`));
+    const detailDates = selected.workDates?.length ? selected.workDates.join(", ") : "기록 없음";
+    const detailSites = selected.siteNames?.length ? selected.siteNames.join(", ") : "기록 없음";
+    const contextLine = el("p", "legacy-current-code", `근무일: ${detailDates} · 근무지: ${detailSites}`);
+    detail.append(
+      heading,
+      el("p", "legacy-current-code", `${selected.canResolve ? "현재 미확인 번호" : "연결된 사번"}: ${selected.employeeCode}`),
+      contextLine
+    );
     const metrics = el("div", "legacy-identity-metrics");
     for (const [label, count] of [["보존된 과거 실적", selected.entryCount], ["본인 승인 기록", selected.approvedCount]] as const) {
-      const metric = el("div", "legacy-identity-metric"); metric.append(el("span", "", label), el("strong", "", `${count}건`)); metrics.append(metric);
+      const metric = el("div", "legacy-identity-metric"); metric.append(el("span", "", label), el("strong", "", `${count.toLocaleString("ko-KR")}건`)); metrics.append(metric);
     }
     detail.append(metrics);
     if (selected.canResolve) {

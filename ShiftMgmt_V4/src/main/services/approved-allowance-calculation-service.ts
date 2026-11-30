@@ -26,6 +26,7 @@ import {
   isNonPayablePerformanceEntry,
   isPayablePerformanceEntry
 } from "../../shared/domain/performance-file";
+import { isLegacyUnknownCode } from "../../shared/domain/legacy-identity";
 import {
   getLatestPerformanceApprovalByEntryId,
   listLatestApprovedPerformanceApprovalsByLogicalKey
@@ -300,6 +301,15 @@ export const runApprovedAllowanceCalculationForApproval = async (
       ok: false,
       errorCode: "ALLOWANCE_EXCLUDED_ENTRY",
       message: reasonText
+    };
+  }
+
+  if (isLegacyUnknownCode(approvedEntry.employeeCode)) {
+    return {
+      ok: false,
+      errorCode: "ALLOWANCE_EXCLUDED_ENTRY",
+      message:
+        "실제 사번이 연결되지 않은 과거 임시 번호(LEGACY-UNKNOWN-...) 실적은 새 수당 계산을 생성할 수 없습니다. 관리 > 과거 사번 연결에서 실제 사번을 연결한 뒤 다시 시도해 주세요."
     };
   }
 

@@ -9,6 +9,7 @@ import {
   updateAllowanceCalculationStatus
 } from "./approved-allowance-calculation-service";
 import {
+  listAllowanceApprovalHistory,
   resetAllowanceApprovalStateForTest,
   reviewAllowanceCalculations
 } from "./allowance-approval-service";
@@ -25,7 +26,7 @@ import {
   syncPreparedReturnedSchedule,
   testAdminSession
 } from "./performance-test-helpers";
-import { resetSqliteStorageForTest } from "./sqlite-storage-service";
+import { getSqliteDatabase, resetSqliteStorageForTest } from "./sqlite-storage-service";
 
 const testRootBase = path.resolve(process.cwd(), "artifacts", "tests", "allowance-approval");
 const allocatedTestRoots: string[] = [];
@@ -622,5 +623,53 @@ describe("allowance-approval-service", () => {
       expect(reapprovedDetail?.directoryType).toBe("approved");
       expect(reapprovedDetail?.status).toBe("approved");
     }
+  });
+
+  it("R4/N3: rejects allowance approval atomically when batch includes unresolved LEGACY-UNKNOWN- without partial writes", async () => {
+    const fixture = await prepareReturnedScheduleFixture({ rootDir: createTestRoot(), templateVariant: "sample1" });
+    const detail = await syncPreparedReturnedSchedule(fixture);
+
+    for (const entry of detail.entries) {
+      expect((await approvePerformanceFile({ fileId: detail.id, entryId: entry.id }, testAdminSession, { userDataPath: fixture.userDataPath })).ok).toBe(true);
+    }
+
+    const calculations = listApprovedAllowanceCalculationResults();
+    expect(calculations.length).toBeGreaterThanOrEqual(2);
+    const legacyTarget = calculations[0]!;
+    const normalTarget = calculations[1]!;
+    const database = getSqliteDatabase()!;
+    database
+      .prepare("UPDATE allowance_calculations SET employee_code = ? WHERE id = ?")
+      .run("LEGACY-UNKNOWN-111122223333", legacyTarget.id);
+
+    const mixedApprove = await reviewAllowanceCalculations(
+      {
+        calculationIds: [normalTarget.id, legacyTarget.id],
+        decision: "approved"
+      },
+      testAdminSession,
+      { userDataPath: fixture.userDataPath }
+    );
+    expect(mixedApprove.ok).toBe(false);
+    if (!mixedApprove.ok) {
+      expect(mixedApprove.errorCode).toBe("ALLOWANCE_LEGACY_IDENTITY_UNRESOLVED");
+      expect(mixedApprove.message).toContain("LEGACY-UNKNOWN-");
+    }
+    expect(listAllowanceApprovalHistory()).toHaveLength(0);
+    expect(listApprovedAllowanceCalculationResults().find((r) => r.id === normalTarget.id)?.status).toBe("pending");
+    expect(listApprovedAllowanceCalculationResults().find((r) => r.id === legacyTarget.id)?.status).toBe("pending");
+
+    // Normal employee calculation alone proceeds normally.
+    const normalOnly = await reviewAllowanceCalculations(
+      {
+        calculationIds: [normalTarget.id],
+        decision: "approved"
+      },
+      testAdminSession,
+      { userDataPath: fixture.userDataPath }
+    );
+    expect(normalOnly.ok).toBe(true);
+    expect(listAllowanceApprovalHistory()).toHaveLength(1);
+    expect(listApprovedAllowanceCalculationResults().find((r) => r.id === normalTarget.id)?.status).toBe("approved");
   });
 });

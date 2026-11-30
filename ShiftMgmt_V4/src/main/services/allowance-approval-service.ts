@@ -6,6 +6,7 @@ import type {
   AllowanceApprovalRecord,
   AllowanceReviewActionInput
 } from "../../shared/domain/allowance-workflow";
+import { isLegacyUnknownCode } from "../../shared/domain/legacy-identity";
 import { isPayablePerformanceEntry } from "../../shared/domain/performance-file";
 import {
   getAllowanceCalculationById,
@@ -349,6 +350,15 @@ export const reviewAllowanceCalculations = async (
       ok: false,
       errorCode: "ALLOWANCE_CALCULATION_NOT_FOUND",
       message: "일부 수당 산출 결과를 찾을 수 없습니다. 화면을 새로고침한 뒤 다시 시도해 주세요."
+    };
+  }
+
+  if (calculations.some((record) => isLegacyUnknownCode(record.employeeCode))) {
+    return {
+      ok: false,
+      errorCode: "ALLOWANCE_LEGACY_IDENTITY_UNRESOLVED",
+      message:
+        "실제 사번이 연결되지 않은 과거 임시 번호(LEGACY-UNKNOWN-...)가 포함되어 있어 수당 검토/승인을 진행할 수 없습니다. 관리 > 과거 사번 연결에서 실제 사번을 연결한 뒤 다시 시도해 주세요."
     };
   }
 

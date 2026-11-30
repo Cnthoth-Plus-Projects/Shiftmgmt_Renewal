@@ -42,6 +42,10 @@ import { closeStoredEmployeeWageRate, listStoredEmployeeWageRates, saveStoredEmp
 import * as intake from "./performance-file-intake-service";
 import { refreshPendingPerformanceForWageChanges } from "./workforce-wage-performance-service";
 import { initializePolicyHistory } from "./policy-history-service";
+import { RouteRegistry } from "../http/route-registry";
+import { SessionManager } from "../http/session";
+import { registerPerformanceRoutes } from "../http/routes/performance-routes";
+import type { AuthSession } from "../../shared/domain/model";
 
 const testRootBase = path.resolve(process.cwd(), "artifacts", "tests", "performance-approval-flow");
 const allocatedTestRoots: string[] = [];
@@ -1287,5 +1291,63 @@ describe("performance-approval-flow-service", () => {
     expect(successResult.ok).toBe(true);
     const usedEvents = database.prepare("SELECT * FROM policy_events WHERE event_type = 'used' AND related_approval_id = ?").all(successResult.data!.id);
     expect(usedEvents.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("R4/N3: blocks performance approval for LEGACY-UNKNOWN- across both service and performance:approve API route", async () => {
+    const fixture = await prepareReturnedScheduleFixture({ rootDir: createTestRoot(), templateVariant: "sample1" });
+    const detail = await syncPreparedReturnedSchedule(fixture);
+    const entry = detail.entries.find((item) => item.section === "overtime")!;
+    const database = getSqliteDatabase()!;
+    database
+      .prepare("UPDATE performance_entries SET employee_code = ? WHERE id = ?")
+      .run("LEGACY-UNKNOWN-1234567890AB", entry.id);
+
+    const directBlocked = await approvePerformanceFile(
+      { fileId: detail.id, entryId: entry.id },
+      testAdminSession,
+      { userDataPath: fixture.userDataPath }
+    );
+    expect(directBlocked.ok).toBe(false);
+    expect(directBlocked.errorCode).toBe("PERFORMANCE_APPROVAL_BLOCKED");
+    expect(directBlocked.message).toContain("미확인 번호");
+    expect(directBlocked.message).toContain("연결");
+    expect(listPerformanceApprovalHistory()).toHaveLength(0);
+
+    const session: AuthSession = { ...testAdminSession, sessionToken: "e".repeat(64) };
+    const sessionManager = new SessionManager({
+      authService: {
+        signIn: vi.fn(),
+        signOut: vi.fn(),
+        getSession: vi.fn(() => ({ ok: true as const, data: session })),
+        getSessionWithRenewal: vi.fn(() => ({ ok: true as const, data: session })),
+        changePassword: vi.fn()
+      },
+      randomId: () => "e".repeat(64)
+    });
+    const cookie = "sm_session=" + "e".repeat(64);
+    (sessionManager as unknown as {
+      sessionMap: Map<string, { session: AuthSession; issuedAt: number; lastSeenAt: number }>;
+    }).sessionMap.set("e".repeat(64), { session, issuedAt: Date.now(), lastSeenAt: Date.now() });
+    const registry = new RouteRegistry(sessionManager);
+    registerPerformanceRoutes(registry, sessionManager);
+
+    const routeRes = await registry.dispatch(
+      "performance:approve",
+      [{ fileId: detail.id, entryId: entry.id, expectedPolicyFingerprint: entry.appliedPolicies?.fingerprint }],
+      {
+        headers: {},
+        cookie,
+        signal: new AbortController().signal,
+        version: "1.0.8",
+        dataDir: fixture.userDataPath,
+        dialogBridge: { showDialog: vi.fn(), dispose: vi.fn() }
+      }
+    );
+    expect(routeRes?.status).toBe(200);
+    expect(routeRes?.body).toMatchObject({
+      ok: false,
+      errorCode: "PERFORMANCE_APPROVAL_BLOCKED"
+    });
+    expect(listPerformanceApprovalHistory()).toHaveLength(0);
   });
 });

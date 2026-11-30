@@ -347,7 +347,7 @@ export class OperationsBackupRunner {
     this.closeRestoreDialog();
     this.previewResult = null;
     clearTimeout(this.expiryTimer);
-    this.flowContainerEl?.querySelector(".preview-result-box")?.remove();
+    this.flowContainerEl?.querySelectorAll(".preview-result-box, .preview-alert-box").forEach((node) => node.remove());
 
     this.state = "PREVIEWING";
     const previewButton = this.flowContainerEl?.querySelector<HTMLButtonElement>("#btn-generate-db-preview");
@@ -373,7 +373,7 @@ export class OperationsBackupRunner {
         this.previewResult = null;
         this.state = "CHECKED";
         this.flowContainerEl?.appendChild(
-          el("div", "alert-danger", formatErrorMessage(res, "미리보기 생성에 실패했습니다."))
+          el("div", "alert-danger preview-alert-box", formatErrorMessage(res, "미리보기 생성에 실패했습니다."))
         );
         return;
       }
@@ -382,7 +382,7 @@ export class OperationsBackupRunner {
       const remaining = Date.parse(res.data.expiresAt) - Date.now();
       if (!Number.isFinite(remaining) || remaining <= 0) {
         this.resetFlowToPath();
-        this.flowContainerEl?.appendChild(el("div", "alert-warning", "미리보기가 만료되었습니다. 다시 검사해 주세요."));
+        this.flowContainerEl?.appendChild(el("div", "alert-warning preview-alert-box", "미리보기가 만료되었습니다. 다시 검사해 주세요."));
         return;
       }
       clearTimeout(this.expiryTimer);
@@ -397,7 +397,7 @@ export class OperationsBackupRunner {
       loading.remove();
       this.previewResult = null;
       this.state = "CHECKED";
-      this.flowContainerEl?.appendChild(el("div", "alert-danger", `미리보기 오류: ${String(e)}`));
+      this.flowContainerEl?.appendChild(el("div", "alert-danger preview-alert-box", `미리보기 오류: ${String(e)}`));
     } finally {
       loading.remove();
       if (previewButton) previewButton.disabled = false;
@@ -605,6 +605,19 @@ export class OperationsBackupRunner {
       );
     }
     wrap.appendChild(alert);
+
+    if ((this.restoreResult.pendingLegacyIdentityCount ?? 0) > 0) {
+      const legacyWarn = el("div", "alert-warning");
+      legacyWarn.id = "restore-result-legacy-warning";
+      legacyWarn.appendChild(
+        el(
+          "p",
+          "",
+          `사번 미확인 과거 실적 ${this.restoreResult.pendingLegacyIdentityCount!.toLocaleString("ko-KR")}건이 임시 사번 상태로 남아 있습니다. 관리 > 과거 사번 연결에서 실제 사번을 연결해 주세요.`
+        )
+      );
+      wrap.appendChild(legacyWarn);
+    }
 
     wrap.appendChild(createImportedHireDateReview(this.restoreResult.employeeHireDateReview,"result"));
     this.flowContainerEl.appendChild(wrap);

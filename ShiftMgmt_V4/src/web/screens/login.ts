@@ -123,6 +123,12 @@ export class LoginScreen {
       const help = document.createElement("p");
       help.textContent = "새 설치 후 설정한 비밀번호나 초기 비밀번호는 적용되지 않습니다. 백업 당시의 비밀번호를 모르면 관리자에게 계정 복구를 요청해 주세요.";
       notice.append(title, message, help);
+      if ((restored.pendingLegacyIdentityCount ?? 0) > 0) {
+        const legacyWarning = document.createElement("p");
+        legacyWarning.id = "login-restore-legacy-warning";
+        legacyWarning.textContent = `사번 미확인 과거 실적 ${restored.pendingLegacyIdentityCount!.toLocaleString("ko-KR")}건이 임시 사번 상태로 남아 있습니다. 로그인 후 운영·설정 > 과거 사번 연결에서 실제 사번을 연결해 주세요.`;
+        notice.appendChild(legacyWarning);
+      }
       card.appendChild(notice);
     }
 

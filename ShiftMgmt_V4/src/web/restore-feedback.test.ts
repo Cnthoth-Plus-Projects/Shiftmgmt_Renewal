@@ -47,4 +47,36 @@ describe("restore completion feedback", () => {
     feedback.clearRestoreCompletion();
     expect(feedback.getRestoreCompletion()).toBeNull();
   });
+
+  it("carries pendingLegacyIdentityCount without persisting sensitive details", async () => {
+    const first = await import("./restore-feedback");
+    const noisySummary = {
+      ...summary,
+      pendingLegacyIdentityCount: 1293,
+      employeeName: "민감이름",
+      employeeCode: "LEGACY-UNKNOWN-1234567890AB",
+      backupFilePath: "C:\\secret\\backup.json",
+      totalAllowanceAmount: 999999
+    } as typeof summary & Record<string, unknown>;
+    first.rememberRestoreCompletion(noisySummary);
+    const storedRaw = saved.get("shiftmgmt.restore-completed") ?? "";
+    expect(storedRaw).toContain("1293");
+    expect(storedRaw).not.toContain("민감이름");
+    expect(storedRaw).not.toContain("LEGACY-UNKNOWN");
+    expect(storedRaw).not.toContain("secret");
+    expect(storedRaw).not.toContain("999999");
+
+    vi.resetModules();
+    const reloaded = await import("./restore-feedback");
+    expect(reloaded.getRestoreCompletion()).toEqual({
+      completedAt: summary.completedAt,
+      tableCount: 1,
+      pendingLegacyIdentityCount: 1293
+    });
+
+    reloaded.rememberRestoreCompletion({ ...summary, pendingLegacyIdentityCount: 0 });
+    expect(reloaded.getRestoreCompletion()).toEqual({ completedAt: summary.completedAt, tableCount: 1 });
+    reloaded.rememberRestoreCompletion({ ...summary, pendingLegacyIdentityCount: -3 });
+    expect(reloaded.getRestoreCompletion()).toEqual({ completedAt: summary.completedAt, tableCount: 1 });
+  });
 });

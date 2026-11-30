@@ -564,5 +564,53 @@ describe("approved-allowance-calculation-service", () => {
       // 건수와 내역이 증가하거나 재계산되지 않고 보존됨
       expect(listApprovedAllowanceCalculationResults()).toHaveLength(existingCalculations.length);
     });
+
+    it("R4/N3: rejects creating new allowance calculation for unlinked LEGACY-UNKNOWN- approval without existing calculation, while preserving pre-calculated legacy record", async () => {
+      const legacyCode = "LEGACY-UNKNOWN-ABCDEF123456";
+      const legacyApproval = buildApprovalSnapshotFixture({
+        id: "legacy-only-entry-1",
+        employeeName: "과거임시",
+        employeeCode: legacyCode
+      });
+
+      const blocked = await runApprovedAllowanceCalculationForApproval(legacyApproval);
+      expect(blocked.ok).toBe(false);
+      if (!blocked.ok) {
+        expect(blocked.errorCode).toBe("ALLOWANCE_EXCLUDED_ENTRY");
+        expect(blocked.message).toContain("LEGACY-UNKNOWN-");
+        expect(blocked.message).toContain("과거 사번 연결");
+      }
+      expect(listApprovedAllowanceCalculationResults()).toHaveLength(0);
+
+      // Simulate an already-calculated legacy record (e.g. migrated from V1 history): retrieval must preserve it intact.
+      const fixture = await prepareReturnedScheduleFixture({ rootDir: createTestRoot(), templateVariant: "sample1" });
+      const detail = await syncPreparedReturnedSchedule(fixture);
+      const overtimeEntry = detail.entries.find((e) => e.section === "overtime")!;
+      const approved = await approvePerformanceFile({ fileId: detail.id, entryId: overtimeEntry.id }, testAdminSession, { userDataPath: fixture.userDataPath });
+      expect(approved.ok).toBe(true);
+      const existing = listApprovedAllowanceCalculationResults().find((c) => c.entryId === overtimeEntry.id)!;
+      const database = getSqliteDatabase()!;
+      database.prepare("UPDATE allowance_calculations SET employee_code=? WHERE id=?").run(legacyCode, existing.id);
+      const approvalRow = database.prepare("SELECT id, file_id, decision, processed_at, processed_by, snapshot_json FROM performance_approvals WHERE entry_id=? ORDER BY processed_at DESC LIMIT 1").get(overtimeEntry.id) as {
+        id: string; file_id: string; decision: string; processed_at: string; processed_by: string; snapshot_json: string;
+      };
+      const snap = JSON.parse(approvalRow.snapshot_json);
+      snap.entry.employeeCode = legacyCode;
+
+      const preserved = await runApprovedAllowanceCalculationForApproval({
+        id: approvalRow.id,
+        fileId: approvalRow.file_id,
+        decision: approvalRow.decision,
+        processedAt: approvalRow.processed_at,
+        processedBy: approvalRow.processed_by,
+        snapshotJson: JSON.stringify(snap)
+      });
+      expect(preserved.ok).toBe(true);
+      if (preserved.ok) {
+        expect(preserved.data.id).toBe(existing.id);
+        expect(preserved.data.snapshot.totalAllowanceAmount).toBe(existing.snapshot.totalAllowanceAmount);
+      }
+      expect(listApprovedAllowanceCalculationResults().find((c) => c.id === existing.id)?.employeeCode).toBe(legacyCode);
+    });
   });
 });

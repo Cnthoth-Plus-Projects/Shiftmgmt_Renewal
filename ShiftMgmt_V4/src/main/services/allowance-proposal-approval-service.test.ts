@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,7 +18,11 @@ import {
   previewAllowanceProposalApproval,
   resetAllowanceProposalApprovalStateForTest
 } from "./allowance-proposal-approval-service";
-import { resetAllowanceDocumentExportHistoryForTest } from "./allowance-document-export-history-service";
+import {
+  listStoredAllowanceDocumentExports,
+  resetAllowanceDocumentExportHistoryForTest
+} from "./allowance-document-export-history-service";
+import { getStoredAppSettingsSnapshot } from "./app-settings-storage-service";
 import { approvePerformanceFile } from "./performance-approval-flow-service";
 import { resetPerformanceApprovalStateForTest } from "./performance-approval-service";
 import {
@@ -249,5 +253,69 @@ describe("allowance-proposal-approval-service", () => {
       .map((record) => record.status);
 
     expect(latestStatuses).toEqual(Array.from({ length: calculatedIds.length }, () => "approved"));
+  });
+
+  it("R4/N3: blocks proposal preview and approval on mixed LEGACY-UNKNOWN- batches with zero export, backup, or DB side effects", async () => {
+    const fixture = await prepareReturnedScheduleFixture({ rootDir: path.join(testRoot, `mixed-legacy-${Date.now()}`), templateVariant: "sample1" });
+    registerDefaultTemplates();
+    const detail = await syncPreparedReturnedSchedule(fixture);
+
+    for (const entry of detail.entries) {
+      expect((await approvePerformanceFile({ fileId: detail.id, entryId: entry.id }, testAdminSession, { userDataPath: fixture.userDataPath })).ok).toBe(true);
+    }
+
+    const calculations = listApprovedAllowanceCalculationResults();
+    expect(calculations.length).toBeGreaterThanOrEqual(2);
+    const approveResult = await reviewAllowanceCalculations(
+      {
+        calculationIds: calculations.map((record) => record.id),
+        decision: "approved"
+      },
+      testAdminSession,
+      { userDataPath: fixture.userDataPath }
+    );
+    expect(approveResult.ok).toBe(true);
+
+    const legacyTarget = calculations[0]!;
+    const normalTarget = calculations[1]!;
+    const database = getSqliteDatabase()!;
+    database
+      .prepare("UPDATE allowance_calculations SET employee_code = ? WHERE id = ?")
+      .run("LEGACY-UNKNOWN-DEAD1234BEEF", legacyTarget.id);
+
+    const settings = getStoredAppSettingsSnapshot({ userDataPath: fixture.userDataPath });
+    const beforeBackupFiles = existsSync(settings.databaseBackupDir) ? readdirSync(settings.databaseBackupDir) : [];
+    const beforeExportFiles = existsSync(settings.allowanceProposalExportDir) ? readdirSync(settings.allowanceProposalExportDir) : [];
+
+    const previewResult = previewAllowanceProposalApproval({
+      calculationIds: [normalTarget.id, legacyTarget.id]
+    });
+    expect(previewResult.ok).toBe(false);
+    if (!previewResult.ok) {
+      expect(previewResult.errorCode).toBe("ALLOWANCE_PROPOSAL_PREVIEW_FAILED");
+      expect(previewResult.message).toContain("LEGACY-UNKNOWN-");
+    }
+
+    const proposalResult = await approveAllowanceProposal(
+      {
+        calculationIds: [normalTarget.id, legacyTarget.id],
+        outputFormat: "pdf",
+        comment: "미해결 임시번호 혼합 차단 검증"
+      },
+      testAdminSession,
+      { userDataPath: fixture.userDataPath }
+    );
+    expect(proposalResult.ok).toBe(false);
+    if (!proposalResult.ok) {
+      expect(proposalResult.errorCode).toBe("ALLOWANCE_PROPOSAL_APPROVAL_FAILED");
+      expect(proposalResult.message).toContain("LEGACY-UNKNOWN-");
+    }
+
+    expect(listStoredAllowanceDocumentExports()).toHaveLength(0);
+    expect(listAllowanceProposalApprovalHistory()).toHaveLength(0);
+    expect(existsSync(settings.databaseBackupDir) ? readdirSync(settings.databaseBackupDir) : []).toEqual(beforeBackupFiles);
+    expect(existsSync(settings.allowanceProposalExportDir) ? readdirSync(settings.allowanceProposalExportDir) : []).toEqual(beforeExportFiles);
+    expect(listApprovedAllowanceCalculationResults().find((r) => r.id === normalTarget.id)?.status).toBe("approved");
+    expect(listApprovedAllowanceCalculationResults().find((r) => r.id === legacyTarget.id)?.status).toBe("approved");
   });
 });

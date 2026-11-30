@@ -7,7 +7,11 @@ import type {
   AllowanceProposalApprovalRecord,
   AllowanceProposalPreview
 } from "../../shared/domain/allowance-workflow";
-import { updateAllowanceCalculationStatus } from "./approved-allowance-calculation-service";
+import { isLegacyUnknownCode } from "../../shared/domain/legacy-identity";
+import {
+  listAllowanceCalculationsByIds,
+  updateAllowanceCalculationStatus
+} from "./approved-allowance-calculation-service";
 import {
   buildAllowanceProposalPreview,
   exportAllowanceDocuments
@@ -82,6 +86,18 @@ export const previewAllowanceProposalApproval = (input: {
   calculationIds: string[];
 }): BridgeResult<AllowanceProposalPreview> => {
   try {
+    const calculationIds = [...new Set(input.calculationIds)];
+    const unresolvedLegacy = listAllowanceCalculationsByIds(calculationIds).some((record) =>
+      isLegacyUnknownCode(record.employeeCode)
+    );
+    if (unresolvedLegacy) {
+      return {
+        ok: false,
+        errorCode: "ALLOWANCE_PROPOSAL_PREVIEW_FAILED",
+        message:
+          "실제 사번이 연결되지 않은 과거 임시 번호(LEGACY-UNKNOWN-...)가 포함되어 있어 품의 승인을 미리 볼 수 없습니다. 관리 > 과거 사번 연결에서 실제 사번을 연결해 주세요."
+      };
+    }
     return {
       ok: true,
       data: buildAllowanceProposalPreview(input)
@@ -256,6 +272,18 @@ export const approveAllowanceProposal = async (
         ok: false,
         errorCode: "ALLOWANCE_PROPOSAL_TARGET_REQUIRED",
         message: "품의 승인할 수당 산출 결과를 선택해 주세요."
+      };
+    }
+
+    const unresolvedLegacy = listAllowanceCalculationsByIds(calculationIds).some((record) =>
+      isLegacyUnknownCode(record.employeeCode)
+    );
+    if (unresolvedLegacy) {
+      return {
+        ok: false,
+        errorCode: "ALLOWANCE_PROPOSAL_APPROVAL_FAILED",
+        message:
+          "실제 사번이 연결되지 않은 과거 임시 번호(LEGACY-UNKNOWN-...)가 포함되어 있어 품의 승인을 진행할 수 없습니다. 관리 > 과거 사번 연결에서 실제 사번을 연결해 주세요."
       };
     }
 
