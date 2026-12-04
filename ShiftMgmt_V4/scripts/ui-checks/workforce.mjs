@@ -239,12 +239,21 @@ async function main() {
   page.on("request", request => { const channel = request.url().split("/api/")[1]; if (channel?.startsWith("employees:")) writes.push(channel); });
   const writeCount = channel => writes.filter(x => x === channel).length;
   const flush = () => page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+  const closeEmployeeDetails = async () => {
+    const dialog = page.getByRole("dialog", { name: "인력 상세 정보" });
+    if (await dialog.isVisible()) {
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+    }
+  };
   const openEmployee = async code => {
+    await closeEmployeeDetails();
     await page.getByRole("button", { name: "인력 관리", exact: true }).click();
     await page.locator("#filter-status-select").selectOption("all");
     await page.locator("#filter-keyword-input").fill(code);
     const row = page.locator(`tr[data-employee-code="${code}"]`);
     await row.waitFor(); await row.click();
+    if (await page.evaluate(() => matchMedia("(max-width: 1800px)").matches)) await page.locator("#workforce-detail-dialog[open]").waitFor();
     await page.waitForFunction(code => document.querySelector("#e2-detail-title")?.textContent.includes(code), code);
     await page.locator("#btn-detail-retry").waitFor({ state: "detached" });
     return row;
@@ -320,7 +329,7 @@ const excelSamplePath = path.join(outDir, "workforce-sample.xlsx");
     await takeCapture("s02-filter-search");
 
     for (let i=0;i<21;i++) ok(await api("saveEmployee", { employeeCode:`SOL-PAGE-${i}`,name:`페이지 검증 ${String(i).padStart(2,"0")}`,employmentType:i%2?"계약":"정규",status:"active",rank:"사원",hireDate:"2026-01-01" }));
-    await openEmployee("EMP-001"); await page.locator("#filter-keyword-input").fill("페이지 검증"); await page.waitForFunction(() => document.querySelector("#workforce-pagination")?.textContent.includes("21명"));
+    await openEmployee("EMP-001"); await closeEmployeeDetails(); await page.locator("#filter-keyword-input").fill("페이지 검증"); await page.waitForFunction(() => document.querySelector("#workforce-pagination")?.textContent.includes("21명"));
     assert.equal(await page.locator("#btn-employees-prev").isDisabled(),true);
     const pageCodes = [];
     for (let pageIndex = 0; pageIndex < 21; pageIndex++) {
@@ -362,10 +371,12 @@ const excelSamplePath = path.join(outDir, "workforce-sample.xlsx");
     const createdRow = page.locator(`#table-emp-e1 tbody tr[data-employee-code='${newEmpCode}']`);
     await createdRow.waitFor({ state: "visible", timeout: 5000 });
     await createdRow.click();
+    if (await page.evaluate(() => matchMedia("(max-width: 1800px)").matches)) await page.locator("#workforce-detail-dialog[open]").waitFor();
     await page.waitForFunction((c) => document.querySelector("#e2-detail-title")?.textContent?.includes(c), newEmpCode, { timeout: 5000 });
     const emailCreated = await employeeByCode(newEmpCode);
     assert.equal(emailCreated.email, "created@example.invalid"); assert.equal(emailCreated.contact, "010-0000-5678");
     await takeCapture("s03-new-employee");
+    await closeEmployeeDetails();
     completedScenarios.push("S03");
   } catch (err) {
     const errTexts = await page.locator(".workforce-form-error").allTextContents().catch(() => []);

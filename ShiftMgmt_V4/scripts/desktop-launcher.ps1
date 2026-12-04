@@ -5,6 +5,8 @@ param(
     [switch]$RefreshOnly
 )
 
+# A caller running PowerShell 7 can pass its module directories to Windows PowerShell 5.1.
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules') + [IO.Path]::PathSeparator + $env:PSModulePath
 $ErrorActionPreference = 'Stop'
 $base = [IO.Path]::GetFullPath($InstallRoot)
 $wrapperRoot = Split-Path -Parent $PSScriptRoot

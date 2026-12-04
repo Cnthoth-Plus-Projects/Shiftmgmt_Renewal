@@ -4,6 +4,8 @@ param(
     [string]$DesktopDirectory = [Environment]::GetFolderPath('Desktop'),
     [switch]$Launch
 )
+# A caller running PowerShell 7 can pass its module directories to Windows PowerShell 5.1.
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules') + [IO.Path]::PathSeparator + $env:PSModulePath
 $ErrorActionPreference = 'Stop'
 $stage = $null
 $committed = $false
