@@ -1971,6 +1971,8 @@ const markMissingScheduleRows = (
 export const parseReturnedSchedulePerformanceFile = async (input: {
   filePath: string;
   fileId: string;
+  approvedMonth?: string;
+  folderMonth?: string;
 }): Promise<SchedulePerformanceParseResult> => {
   // 비동기 파일 읽기 전에 정책을 고정한다. 읽는 중 바뀐 기준은 intake에서 다시 확인한다.
   const subTimeline = getActivePolicyTimeline("substitute-eligibility");
@@ -2027,6 +2029,12 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
 
   const worksheet = workbook.getWorksheet(layout.sheetName) ?? workbook.worksheets[0];
   const identity = resolveFileIdentityFromWorksheet(worksheet, layout, path.basename(input.filePath));
+  if (input.approvedMonth && input.approvedMonth !== identity.scheduleMonth) {
+    throw new Error(`기존 승인 기록의 근무월(${input.approvedMonth})과 엑셀 본문 근무월(${identity.scheduleMonth})이 다릅니다. 승인에 사용한 원본 파일을 다시 넣어 주세요.`);
+  }
+  if (input.folderMonth && input.folderMonth !== identity.scheduleMonth) {
+    throw new Error(`폴더 근무월(${input.folderMonth})과 엑셀 본문 근무월(${identity.scheduleMonth})이 다릅니다. 엑셀의 근무월을 확인하고 해당 월 폴더에 넣어 주세요.`);
+  }
   const scheduleContext = resolveScheduleContext(identity.scheduleMonth, identity.siteName);
   const employeeResolvers = resolveEmployeeContexts();
   const resolvedSiteName = scheduleContext.schedule?.siteName ?? identity.siteName;

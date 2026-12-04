@@ -249,12 +249,15 @@ describe("performance-file-intake-service", () => {
     expect(getSqliteDatabase()!.prepare("SELECT COUNT(*) AS n FROM allowance_calculations").get()?.n).toBe(0);
   });
 
-  it("FLOW-03: a renamed month is reported as an intake error with zero stored work", async () => {
+  it.each(["파일명", "폴더"])("FLOW-03: detects a mismatched %s 근무월 with zero stored work", async source => {
     const fixture = await prepareReturnedScheduleFixture({rootDir: testRoot});
-    const renamed = path.join(fixture.pendingDir, `2026_04_${fixture.siteName}.xlsx`);
+    const renamed = source === "폴더"
+      ? path.join(fixture.pendingDir, "2026년", "04월", fixture.fileName)
+      : path.join(fixture.pendingDir, `2026_04_${fixture.siteName}.xlsx`);
+    mkdirSync(path.dirname(renamed), {recursive: true});
     renameSync(fixture.filePath, renamed);
     const issues = await syncPendingPerformanceFilesToStorage({settings: {pendingDir: fixture.pendingDir, approvedDir: fixture.approvedDir}, scheduleMonth: "2026-04"});
-    expect(issues.some(issue => issue.message.includes("파일명 근무월"))).toBe(true);
+    expect(issues.map(issue => issue.message)).toContainEqual(expect.stringContaining(`${source} 근무월(2026-04)과 엑셀 본문 근무월(2026-03)`));
     expect(getSqliteDatabase()!.prepare("SELECT COUNT(*) AS n FROM performance_entries").get()?.n).toBe(0);
     expect(getSqliteDatabase()!.prepare("SELECT COUNT(*) AS n FROM performance_approvals").get()?.n).toBe(0);
     expect(getSqliteDatabase()!.prepare("SELECT COUNT(*) AS n FROM allowance_calculations").get()?.n).toBe(0);

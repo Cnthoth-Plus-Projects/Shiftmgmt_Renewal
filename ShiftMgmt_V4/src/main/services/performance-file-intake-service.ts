@@ -510,7 +510,10 @@ export const buildPerformanceFileDetailFromPath = async (input: {
     if (inspection.templateKind === "schedule-plan") {
       const parsed = await parseReturnedSchedulePerformanceFile({
         filePath: input.filePath,
-        fileId
+        fileId,
+        approvedMonth: existingDetail?.latestApproval ? existingDetail.scheduleMonth : undefined,
+        folderMonth: monthlyScheduleFileSiteName(watchEvent.fileName)
+          ? inferScheduleMonthFromPath(input.filePath, rootDir) : undefined
       });
       if (wageRevision !== performanceWageRevision) {
         return input.wageRevisionRetried ? null : buildPerformanceFileDetailFromPath({

@@ -6,7 +6,7 @@ import type { PerformanceFileDetail } from "../../shared/domain/performance-file
 import { getStoredAppSettingsSnapshot } from "./app-settings-storage-service";
 
 const sanitizeFileSegment = (value: string) =>
-  value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").replace(/\s+/g, "_");
+  value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-");
 
 const normalizeMonthLabel = (month: number) => `${month}월`;
 

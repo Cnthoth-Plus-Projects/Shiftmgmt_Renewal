@@ -84,7 +84,7 @@ describe("performance-approval-flow-service", () => {
     workbook.worksheets[0].getCell("W6").value = new Date(2026, 3, 1);
     await workbook.xlsx.writeFile(fixture.filePath);
     const issues = await intake.syncPendingPerformanceFilesToStorage({settings: {pendingDir: fixture.pendingDir, approvedDir: fixture.approvedDir}, forceReparse: true, scheduleMonth: "2026-03"});
-    expect(issues.some(issue => issue.message.includes("파일명 근무월"))).toBe(true);
+    expect(issues.map(issue => issue.message)).toContainEqual(expect.stringContaining("기존 승인 기록의 근무월(2026-03)과 엑셀 본문 근무월(2026-04)"));
     expect(getStoredPerformanceFileDetail(detail.id)?.entries.some(row => row.id === entry.id)).toBe(true);
     expect(listPerformanceApprovalHistory()).toEqual(beforeApprovals);
     expect(listApprovedAllowanceCalculationResults()).toEqual(beforeCalculations);
