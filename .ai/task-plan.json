@@ -6980,6 +6980,53 @@
         "bytes": 104956,
         "sha256": "DC6B52A0D38F0F01D691524289EC01B17C9EB9876638A3C9695A4884E80CBDA3"
       }
+    },
+    {
+      "id": "REL-INSTALL-UPDATE-01",
+      "status": "DONE",
+      "title": "Windows 설치 배포·시작 시 자동 업데이트·활동 이력 패치노트",
+      "owner": "Sol",
+      "gemini": {
+        "initial": 0,
+        "retry": 0,
+        "total": 0
+      },
+      "allowlist": [
+        "README.md, TODO.md, HANDOFF.md, .ai/task-plan.json 및 설치·배포 규칙",
+        "ShiftMgmt_V4 Windows 설치/업데이트·빌드 및 해당 테스트, 버전·릴리스 문서와 기록",
+        "ShiftMgmt_V4 활동 이력·릴리스 내역 화면과 브리지/API·시험",
+        "이전 승인된 사용자 테스트 수정 사항을 이번 배포에 포함"
+      ],
+      "checks": [
+        "실제 GitHub 배포물·새 설치 재현",
+        "기존 DB 유지·오프라인·업데이트·재실행 및 복구 경로",
+        "패치노트 권한·조회·기록 보존",
+        "빌드·릴리스 검사 및 실제 EXE/ZIP 검증"
+      ],
+      "stage": "PUBLIC_RELEASE_AND_LIVE_UPDATE_VERIFIED",
+      "completedAt": "2026-12-04T08:35:01Z",
+      "verification": {
+        "release": "https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.10",
+        "sourceCommit": "94de5fb5cea3197751fee848bfc87bd9ec4d57ac",
+        "windowsToolingCommit": "b246d6bd4c9f63fab1e14b060ac1454a930f223e",
+        "testFiles": 164,
+        "tests": 1693,
+        "zipInstallChecks": 20,
+        "exeInstallChecks": 21,
+        "anonymousDownloadsVerified": 11,
+        "publicUpdate": {
+          "candidate": "public GitHub 1.0.10",
+          "sameIsolatedDataRoot": true,
+          "networkSubstitution": false,
+          "sourceCommit": "94de5fb5cea3197751fee848bfc87bd9ec4d57ac",
+          "qExitCode": 0,
+          "integrity": "ok",
+          "baseline": "official 1.0.9",
+          "healthClosed": true,
+          "canaryRowPreserved": true,
+          "healthVersion": "1.0.10"
+        }
+      }
     }
   ],
   "policy": {
@@ -7103,8 +7150,8 @@
   },
   "todo": {
     "path": "TODO.md",
-    "bytes": 115082,
-    "sha256": "72DD928D6EE6B6928EF771D07819550015E6675C35FF9D664887A35F833AF282"
+    "bytes": 115570,
+    "sha256": "07A1AD1306CFC7C9EBFED5FFE710584EDD79D522D8054F7A60947CD40E5DB316"
   },
   "statusHistory": [
     {
@@ -9471,7 +9518,7 @@
     232,
     408
   ],
-  "lastUpdatedAt": "2026-11-05T00:50:09.077Z",
+  "lastUpdatedAt": "2026-12-04T08:35:01Z",
   "tableMenuLayoutStandard": {
     "path": "C:\\Projects\\Active\\교대근무관리 시스템\\.ai\\UI_ACCEPTANCE_STANDARD.md",
     "userApprovedAt": "2026-10-28",
@@ -9508,7 +9555,7 @@
       "application": "Current holiday leaf first, other management menus sequential"
     }
   },
-  "updatedAt": "2026-11-30T05:42:06.647Z",
+  "updatedAt": "2026-12-04T08:35:01Z",
   "implementationWorkflow": {
     "at": "2026-11-01T23:57:11.191355+09:00",
     "owner": "Gemini",
@@ -9612,19 +9659,34 @@
     "previewLogin": "Every local development preview must enable existing autofill flag, use matching test credentials and verify fresh-context + logout login"
   },
   "lastPublicRelease": {
-    "version": "1.0.9",
-    "url": "https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.9",
-    "publishedAt": "2026-11-30T06:35:26Z",
-    "sourceCommit": "ca4d3fb38450da9161a0ef88047eae936e40063d",
-    "zipSha256": "d6df5275c83946001600ab397b77e335d310e82a776a750cb6b9edd315cc70fa",
+    "version": "1.0.10",
+    "url": "https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.10",
+    "publishedAt": "2026-12-04T08:32:29Z",
+    "sourceCommit": "94de5fb5cea3197751fee848bfc87bd9ec4d57ac",
+    "zipSha256": "f1b4d0b85da949ccf685e837a50b9bf14ca3813d6f1beae1ec7ed93438157e58",
+    "installerUrl": "https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/download/v1.0.10/ShiftMgmt-1.0.10-Setup-x64.exe",
+    "installerSha256": "8a2df454e17de598112e2ea6741a2e8868ceb764fd16bc5353664942401510a3",
     "githubAssetDigestVerified": true,
     "anonymousDownloadVerified": true,
-    "targetPcInstalled": true,
-    "installedFilesVerified": 2693,
-    "verifiedOn": "2026-11-30"
+    "installerAnonymousDownloadVerified": true,
+    "publicUpgradeFrom": "1.0.9",
+    "isolatedInstallFilesVerified": 2700,
+    "verifiedOn": "2026-12-04"
   },
-  "nextAction": "REL-03 운영 관리자 미리보기 확인 및 별도 승인 후 실제 JSON 교체와 후속 경고 검증",
+  "nextAction": "REL-03 운영 관리자가 복원 미리보기와 경고를 확인한 후 실제 운영 자료 교체 여부를 결정한다.",
   "lastPublicReleaseHistory": [
+    {
+      "version": "1.0.9",
+      "url": "https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.9",
+      "publishedAt": "2026-11-30T06:35:26Z",
+      "sourceCommit": "ca4d3fb38450da9161a0ef88047eae936e40063d",
+      "zipSha256": "d6df5275c83946001600ab397b77e335d310e82a776a750cb6b9edd315cc70fa",
+      "githubAssetDigestVerified": true,
+      "anonymousDownloadVerified": true,
+      "targetPcInstalled": true,
+      "installedFilesVerified": 2693,
+      "verifiedOn": "2026-11-30"
+    },
     {
       "version": "1.0.8",
       "url": "https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.8",

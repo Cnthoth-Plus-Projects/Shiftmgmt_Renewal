@@ -45,3 +45,12 @@
 - ShiftMgmt_V4/src/main/services/legacy-identity-service.ts feefbc1db18b6b05e356417f287afdef5545cd48ec3c3946aa2cb860af3b23a1
 - ShiftMgmt_V4/src/shared/domain/legacy-identity.ts 1b4ba1b37f4789bf92a881b722da54597382a74f04bccf732440936c9468680c
 - ShiftMgmt_V4/src/web/screens/operations-legacy-identities.ts 40bdf27bf9749b70411719d15f058c6e0a88ec9f832d9a036140c0c3d240f6a9
+
+## 2026-12-04 Windows 설치, 자동 업데이트 및 패치노트 · REL-INSTALL-UPDATE-01
+
+- 1.0.9 공식 ZIP의 INSTALL.cmd는 첫 검사 결과를 표시한 뒤 다음 출력까지 약 56초가 걸렸고, 설치 완료 후 앱을 자동으로 열지 않았다. 1.0.10 ZIP은 검사·복사 진행률을 보여 주고 완료하면 앱을 연다. 새 PC에는 Windows x64용 설치 마법사도 제공한다.
+- 바탕 화면 바로가기로 시작할 때 최신 정식판을 확인한다. 새 버전의 무결성과 자료 호환성을 확인하고, 실행 상태가 정상일 때 새 프로그램을 활성화한다. 연결에 실패하면 이전에 검증한 설치본을 사용한다.
+- 활동 이력의 패치노트에서 정식 변경 사항을 검색하고 관리자가 버전별 현장 메모를 저장할 수 있다. 사번 명부 연결, 첫 근무표와 실적·수당 안내, 인력 상세 창 중앙 배치, 대시보드 카드 글자 잘림 수정을 포함했다.
+- 전체 시험 164개 파일 1,693개, ZIP 설치 점검 20개, EXE 설치 점검 21개가 통과했다. 실제 Chrome에서 첫 로그인과 패치노트 기록 보존을 확인했다. 공개한 11개 파일을 비로그인 상태로 내려받아 크기와 SHA-256을 대조했다.
+- 별도 데이터 폴더에서 공식 1.0.9 실행기가 실제 GitHub 정식판을 받아 1.0.10으로 실행했다. 같은 경로의 시험 직원 행 전체가 유지됐고 SQLite 무결성 검사와 정상 종료를 확인했다. 운영 자료 복원은 REL-03에서 별도로 진행한다.
+- [GitHub 정식판과 설치 파일](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.10). 배포 태그의 소스는 `94de5fb5cea3197751fee848bfc87bd9ec4d57ac`이며 후속 Windows 빌드 도구 수정은 `b246d6bd4c9f63fab1e14b060ac1454a930f223e`다. Sol 직접 구현, Gemini 최초 0회·재시도 0회·누적 0회.

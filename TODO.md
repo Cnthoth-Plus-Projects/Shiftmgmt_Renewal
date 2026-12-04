@@ -1,5 +1,9 @@
 # TODO — 현재 실행 계획
 
+## Windows 설치와 실행 시 업데이트
+
+- [x] REL-INSTALL-UPDATE-01 [1.0.10 정식판](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.10)을 공개했다. 새 PC용 EXE와 ZIP을 검증하고, 기존 1.0.9에서 공개 GitHub를 통해 1.0.10으로 업데이트해 같은 자료 폴더와 시험 직원 기록이 유지되는 것을 확인했다. 활동 이력에 패치노트를 추가하고 이전 사용자 테스트 수정 사항을 포함했다.
+
 ## 다음 작업 — REL-03 운영 자료 이관 확인
 
 - [x] 사용자 진행 승인에 따라 v1.0.9를 GitHub에 공개하고 현재 PC에 적용했습니다. 배포 ZIP 해시, 설치 파일 2,693개, 같은 운영 DB 경로, 실제 브라우저에 제공되는 번들을 대조했습니다.
