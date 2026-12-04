@@ -21,6 +21,7 @@ import {
 import {
   calculatePerformanceKpi,
   comparePerformanceRows,
+  findRereadPerformanceRow,
   matchPerformanceRow,
   type PerformanceFilterState,
   type PerformanceDutyContext
@@ -32,7 +33,11 @@ import {
   renderPerformanceToolbar
 } from "./performance-view";
 
+import { guideButton, guidePanel, type OpenWorkflow, type WorkflowTarget } from "./workflow-guide";
+
 export interface PerformanceScreenOptions {
+  guide?: Extract<WorkflowTarget, {menu: "performance-intake"}>;
+  onOpenWorkflow?: OpenWorkflow;
   container: HTMLElement;
   session: AuthSession;
   onSessionExpired?: () => void;
@@ -42,6 +47,13 @@ export class PerformanceScreen {
   private container: HTMLElement;
   private session: AuthSession;
   private onSessionExpired?: () => void;
+  private guide: PerformanceScreenOptions["guide"];
+  private openWorkflow?: OpenWorkflow;
+  private proposalEntryPending: boolean;
+  private approvedMonth = "";
+  private selectionMessage = "";
+  private dataReady = false;
+  private unmatchedCorrection = false;
 
   private bridge: BrowserAppBridge;
   private actionManager: PerformanceActionManager;
@@ -93,6 +105,10 @@ export class PerformanceScreen {
     this.container = options.container;
     this.session = options.session;
     this.onSessionExpired = options.onSessionExpired;
+    this.guide = options.guide;
+    this.proposalEntryPending = Boolean(this.guide?.fromProposal);
+    this.openWorkflow = options.onOpenWorkflow;
+    if (this.guide) this.filter.scheduleMonth = this.guide.month;
     const source = window.appBridge as BrowserAppBridge;
     this.bridge = new Proxy(source, { get: (target, key) => {
       const member = Reflect.get(target, key);
@@ -115,6 +131,7 @@ export class PerformanceScreen {
       <div class="performance-screen" id="perf-screen-root">
         <div class="perf-kpi-bar" id="perf-kpi-container"></div>
         <div class="perf-toolbar" id="perf-toolbar-container"></div>
+        <div id="perf-workflow-guide" aria-live="polite"></div>
         <div class="perf-content-grid" id="perf-content-grid">
           <div class="perf-table-card" id="perf-table-container"></div>
           <div class="perf-detail-card" id="perf-detail-container"></div>
@@ -142,22 +159,45 @@ export class PerformanceScreen {
       onHistory: row => this.handleHistory(row),
       onHideRow: row => this.handleHideRow(row),
       onOpenSourceFile: row => this.handleOpenSourceFile(row),
+      onReadCorrectedFile: row => this.readCorrectedFile(row),
       onFinalizeFile: fileId => this.handleFinalizeFile(fileId),
       onReturnToPending: fileId => this.handleReturnToPending(fileId)
     });
 
+    if (this.guide?.fromHome && this.openWorkflow) {
+      kpiEl.before(guideButton("홈의 할 일로 돌아가기", () => this.openWorkflow?.({menu: "home"})));
+    }
+    if (this.guide?.fromProposal && this.openWorkflow) {
+      kpiEl.before(guideButton("품의 준비로 돌아가기", () => this.openWorkflow?.({menu: "proposal-export"})));
+    }
     this.isInitialRendered = true;
-    this.poll = setInterval(() => { if (!this.loading && !this.actionManager.getBusy() && !document.querySelector(".perf-modal-backdrop")) void this.loadData(); }, 5000);
+    if (this.guide?.fromAllowance && this.openWorkflow) {
+      const month = this.guide.month;
+      kpiEl.before(guideButton("같은 달 수당 목록으로 돌아가기", () => this.openWorkflow?.({menu: "allowance-calc", month, status: "all"})));
+    }
+    this.poll = setInterval(() => { if (!document.activeElement?.closest(".workflow-guide, #btn-perf-intake-status") && !this.loading && !this.actionManager.getBusy() && !document.querySelector(".perf-modal-backdrop")) void this.loadData(); }, 5000);
   }
 
   public async loadData(forceReparse = false): Promise<void> {
     if (this.isDestroyed) return;
     this.container.querySelector(".performance-screen")?.setAttribute("aria-busy", "true");
-    if (this.loading) { this.generationId++; this.queued = true; this.queuedForce ||= forceReparse; await this.loading; return; }
-    this.loading = this.readData(forceReparse);
+    if (this.loading) {
+      this.generationId++;
+      this.queued = true;
+      this.queuedForce ||= forceReparse;
+      return this.loading;
+    }
+    this.loading = (async () => {
+      let force = forceReparse;
+      do {
+        this.queued = false;
+        this.queuedForce = false;
+        await this.readData(force);
+        force = this.queuedForce;
+      } while (this.queued && !this.isDestroyed);
+    })();
     try { await this.loading; } finally {
       this.loading = null;
-      if (this.queued && !this.isDestroyed) { const force = this.queuedForce; this.queued = false; this.queuedForce = false; await this.loadData(force); }
       if (!this.isDestroyed) this.container.querySelector(".performance-screen")?.setAttribute("aria-busy", "false");
     }
   }
@@ -183,6 +223,8 @@ export class PerformanceScreen {
       if (this.isDestroyed || currentGen !== this.generationId) return;
 
       if (!overviewRes.ok) {
+        this.dataReady = false;
+        this.container.querySelector("#perf-workflow-guide")?.replaceChildren();
         this.allRows = []; this.filteredRows = []; this.selectedRowId = null;
         this.detailPanel?.setData(null, null, false);
         if (tableCard) {
@@ -249,10 +291,22 @@ export class PerformanceScreen {
         }
       }
 
+      this.dataReady = true;
       // 4. 필터링 및 뷰 업데이트 (단순 재조회 시 페이지 보존)
       this.applyFilterAndRender(true);
+      if (this.proposalEntryPending) {
+        this.proposalEntryPending = false;
+        const month = this.guide?.month;
+        const hasApproved = this.approvalHistory.some(row => row.decision === "approved" && row.workDate.slice(0, 7) === month);
+        if (!this.filteredRows.length && !hasApproved) {
+          this.container.querySelector<HTMLElement>("#btn-perf-intake-status")?.focus();
+          this.openIntake(this.hasIntakeIssue() || this.filesInScope().length > 0);
+        }
+      }
     } catch (err: unknown) {
       if (this.isDestroyed || currentGen !== this.generationId) return;
+      this.dataReady = false;
+      this.container.querySelector("#perf-workflow-guide")?.replaceChildren();
       this.allRows = []; this.filteredRows = []; this.selectedRowId = null;
       this.detailPanel?.setData(null, null, false);
       if (tableCard) {
@@ -286,11 +340,15 @@ export class PerformanceScreen {
 
     renderPerformanceToolbar(toolbarEl, this.filter, this.availableSites, syncText, {
       onTabChange: sec => {
+        this.unmatchedCorrection = false;
+        this.selectionMessage = ""; this.approvedMonth = "";
         this.filter.section = sec;
         this.applyFilterAndRender(false);
         this.voidSafeLoadData();
       },
       onFilterChange: changed => {
+        this.unmatchedCorrection = false;
+        this.selectionMessage = ""; this.approvedMonth = "";
         const previousMonth = this.filter.scheduleMonth;
         if (changed.workDate) changed.scheduleMonth = changed.workDate.slice(0, 7);
         if (changed.scheduleMonth !== undefined && (changed.workDate ?? this.filter.workDate)?.slice(0, 7) !== changed.scheduleMonth) {
@@ -307,29 +365,55 @@ export class PerformanceScreen {
       onForceReparse: () => {
         void this.loadData(true);
       },
-      onOpenIntakeModal: () => {
-        this.intakeModal.show(
-          this.syncState,
-          this.recoveryStatus,
-          this.pendingFiles,
-          this.watchStatus,
-          {
-            onRetryRecovery: async () => {
-              const gen = this.generationId;
-              const res = await this.bridge.retryPerformanceStartupRecovery();
-              if (this.isDestroyed || gen !== this.generationId) return;
-              if (!res.ok) { await this.actionManager.promptNotice("복구 실패",res.message); return; }
-              await this.loadData(true);
-            },
-            onSelectFile: file => { void this.selectFile(file); }
-          }
-        );
-      }
+      onOpenIntakeModal: () => this.openIntake(this.hasIntakeIssue() || this.filesInScope().length > 0),
     });
   }
 
+  private filesInScope(): PerformanceQueueItem[] {
+    const month = this.filter.scheduleMonth;
+    return this.pendingFiles.filter(file => !month || !file.scheduleMonth || file.scheduleMonth === month);
+  }
+
+  private hasIntakeIssue(): boolean {
+    return Boolean(this.watchStatus?.issues?.length || this.recoveryStatus?.issues?.length || this.syncState?.issueCount || this.syncState?.status === "error" || this.watchStatus?.isWatching === false);
+  }
+
+  private openIntake(showStatus = false): void {
+    if (!this.dataReady) {
+      void this.actionManager.promptNotice("실적 접수 현황", "조회를 마친 뒤 접수 현황을 열 수 있습니다. 조회 오류가 표시된 경우 ‘다시 조회’를 눌러 주세요.");
+      return;
+    }
+    this.intakeModal.show(this.syncState, this.recoveryStatus, this.filesInScope(), this.watchStatus, {
+      onRetryRecovery: async () => {
+        const gen = this.generationId;
+        const result = await this.bridge.retryPerformanceStartupRecovery();
+        if (this.isDestroyed || gen !== this.generationId) return;
+        if (!result.ok) { await this.actionManager.promptNotice("복구 실패", result.message); return; }
+        await this.loadData(true);
+      },
+      onSelectFile: file => { void this.selectFile(file); },
+      onReadFiles: () => { void this.readIntakeFiles(); },
+    }, showStatus);
+  }
+
+  private async readIntakeFiles(): Promise<void> {
+    this.selectionMessage = "";
+    const scope = JSON.stringify(this.filter);
+    await this.loadData(true);
+    if (this.isDestroyed || !this.dataReady || JSON.stringify(this.filter) !== scope) return;
+    const count = this.filteredRows.length;
+    const issue = this.hasIntakeIssue();
+    this.selectionMessage = count
+      ? `파일을 다시 읽었습니다. 현재 목록에 실적 ${count}건이 있습니다. 행을 눌러 이름·근무일·시간을 확인하세요.${issue ? " 접수 현황에 확인할 사항도 있습니다." : ""}`
+      : issue ? "파일을 읽는 중 확인할 사항이 있습니다. 접수 현황을 열어 파일 이름과 사유를 확인하세요."
+      : this.filesInScope().length ? "파일을 확인했습니다. 현재 목록에 표시할 실적이 없습니다. 접수 현황에서 파일의 근무월과 행 수를 확인하세요."
+      : "현재 목록에서 실적을 찾지 못했습니다. 파일을 넣은 폴더와 엑셀의 근무월을 확인한 뒤 다시 읽어 주세요.";
+    this.renderGuide();
+    this.container.querySelector<HTMLElement>("#perf-workflow-guide button")?.focus();
+  }
+
   private applyFilterAndRender(preservePage = false): void {
-    if (!this.isInitialRendered || this.isDestroyed) return;
+    if (!this.isInitialRendered || this.isDestroyed || !this.dataReady) return;
 
     const focused = document.activeElement as HTMLInputElement | null;
     const caret = focused?.id === "perf-filter-search" ? focused.selectionStart : null;
@@ -351,7 +435,7 @@ export class PerformanceScreen {
 
     // 선택 행 보정
     let selected = this.filteredRows.find(r => r.rowId === this.selectedRowId);
-    if (!selected && this.filteredRows.length > 0) {
+    if (!this.unmatchedCorrection && !selected && this.filteredRows.length > 0) {
       selected = this.filteredRows[0];
       this.selectedRowId = selected.rowId;
     } else if (this.filteredRows.length === 0) {
@@ -367,13 +451,91 @@ export class PerformanceScreen {
       this.selectedRowId,
       this.filter.density,
       targetPage ?? 1,
-      this.dutyContext
+      this.dutyContext, false, this.unmatchedCorrection
     );
 
     // 상세 패널 갱신
     this.selectedRowId = this.table?.getSelectedRowId() || null;
     this.updateDetailPanel(this.filteredRows.find(row => row.rowId === this.selectedRowId) || null);
+    this.renderGuide();
     if (caret !== null) { const input = this.container.querySelector<HTMLInputElement>("#perf-filter-search"); input?.focus(); input?.setSelectionRange(caret,caret); }
+  }
+
+  private renderGuide(): void {
+    const mount = this.container.querySelector("#perf-workflow-guide");
+    if (!mount) return;
+    mount.replaceChildren();
+    if (!this.dataReady) return;
+    if (this.selectionMessage && this.filteredRows.length) {
+      guidePanel(mount, this.selectionMessage, guideButton("접수 현황 열기", () => this.openIntake(this.hasIntakeIssue() || this.filesInScope().length > 0)));
+    }
+    if (this.approvedMonth && this.openWorkflow) {
+      const month = this.approvedMonth;
+      guidePanel(mount, `${month} 실적을 승인했습니다. 수당 관리에서 대상자와 계산 금액을 확인하세요.`,
+        guideButton("이 근무월의 수당 확인", () => this.openWorkflow?.({menu: "allowance-calc", month, status: "all"})));
+    }
+    if (this.filteredRows.length) {
+      if (this.guide?.fromProposal && !this.selectionMessage && !this.approvedMonth) {
+        guidePanel(mount, "접수한 실적이 있습니다. 아래 목록에서 직원을 눌러 근무일과 시간을 확인하세요. 승인 담당자가 실적을 승인하면 수당을 검토할 수 있습니다.");
+      }
+      return;
+    }
+    const f = this.filter;
+    const narrowed = Boolean(f.searchQuery || f.workDate || f.siteName !== "all" || f.statusFilter !== "all" || f.section !== "all");
+    if (narrowed) {
+      guidePanel(mount, this.selectionMessage || "선택한 검색 조건에 맞는 실적이 없습니다. 근무월과 승인 범위를 유지하고 다른 조건을 지울 수 있습니다.",
+        guideButton("검색 조건 지우기", () => {
+          Object.assign(f, {workDate: "", siteName: "all", section: "all", statusFilter: "all", searchQuery: ""});
+          this.selectionMessage = "";
+          void this.loadData();
+        }));
+      return;
+    }
+    const hasFilesInMonth = this.filesInScope().length > 0;
+    const hasRecords = this.pendingFiles.length > 0 || this.approvalHistory.length > 0 || this.calculationsMap.size > 0;
+    const hasFileIssue = this.hasIntakeIssue();
+    const intakeLabel = this.selectionMessage ? "접수 현황 열기" : hasFileIssue || hasFilesInMonth ? "접수한 파일 상태 확인" : hasRecords ? "접수 파일과 폴더 확인" : "첫 실적 파일 넣는 방법";
+    const intake = guideButton(intakeLabel, () => this.openIntake(hasFileIssue || hasFilesInMonth));
+    const buttons = [intake];
+    if (f.approvalScope === "approved") buttons.unshift(guideButton("같은 달 대기 실적 보기", () => {
+      f.approvalScope = "pending";
+      void this.loadData();
+    }));
+    if (f.approvalScope === "pending" && this.approvalHistory.some(record => record.decision === "approved" && (!f.scheduleMonth || record.workDate.startsWith(f.scheduleMonth)))) {
+      buttons.push(guideButton("같은 달 승인 실적 보기", () => {
+        f.approvalScope = "approved";
+        void this.loadData();
+      }));
+    }
+    const scope = f.approvalScope === "approved" ? "승인된" : "승인 대기 중인";
+    const description = hasFileIssue ? "엑셀을 읽는 중 확인할 문제가 있습니다. 접수 현황에서 파일 이름과 사유를 확인해 주세요." : hasFilesInMonth ? "접수된 파일은 있지만 이 범위에 표시할 실적 행이 없습니다. 파일 상태와 읽기 오류를 확인해 주세요."
+      : `${f.scheduleMonth || "선택한 범위"}에 ${scope} 실적이 없습니다. 실적 엑셀을 접수하거나 다른 근무월을 선택해 주세요.`;
+    guidePanel(mount, this.selectionMessage || description, ...buttons);
+  }
+
+  private async readCorrectedFile(previous: PerformanceOverviewRow): Promise<void> {
+    if (this.isDestroyed) return;
+    const filters = JSON.stringify(this.filter);
+    const before = this.fileRows;
+    this.selectionMessage = "";
+    await this.loadData(true);
+    if (this.isDestroyed || !this.dataReady || JSON.stringify(this.filter) !== filters) return;
+    const candidate = findRereadPerformanceRow(previous, before, this.fileRows);
+    const row = candidate && this.filteredRows.find(item => item.rowId === candidate.rowId);
+    this.selectionMessage = row ? `${row.sourceFileName}에서 ${row.entry.employeeName} · ${row.entry.workDate} 실적을 다시 읽었습니다. 시간과 금액을 확인하세요.`
+      : `${previous.sourceFileName}에서 수정 전과 같은 실적을 확인하지 못했습니다. 접수 현황에서 원본 파일을 찾아 이름과 근무일을 확인하세요.`;
+    this.unmatchedCorrection = !row;
+    if (row) this.showFileRow(row);
+    else { this.selectedRowId = null; this.applyFilterAndRender(true); }
+    this.renderGuide();
+  }
+
+  private showFileRow(row: PerformanceOverviewRow): void {
+    this.unmatchedCorrection = false;
+    this.collapsedSites.delete(row.entry.siteName || "미지정 근무지");
+    this.selectedRowId = row.rowId;
+    this.table?.setData(this.filteredRows, this.collapsedSites, row.rowId, this.filter.density, 1, this.dutyContext, true);
+    this.updateDetailPanel(row);
   }
 
   private voidSafeLoadData(): void {
@@ -398,6 +560,9 @@ export class PerformanceScreen {
   }
 
   private handleRowSelect(row: PerformanceOverviewRow): void {
+    this.unmatchedCorrection = false;
+    this.selectionMessage = "";
+    this.renderGuide();
     if (this.isDestroyed) return;
     if (this.selectedRowId !== row.rowId) { this.actionManager.closeAll(); this.comparisonModal.close(); this.historyModal.close(); }
     this.selectedRowId = row.rowId;
@@ -435,6 +600,7 @@ export class PerformanceScreen {
     if (this.isDestroyed) return;
     await this.actionManager.promptApprove(row, async () => {
       if (this.isDestroyed) return;
+      this.approvedMonth = row.entry.workDate.slice(0, 7);
       await this.loadData(false);
     });
   }
@@ -501,7 +667,7 @@ export class PerformanceScreen {
     await this.loadData();
     if(this.isDestroyed)return;
     const row=this.filteredRows.find(r=>r.fileId===file.id);
-    if(row){this.selectedRowId=row.rowId;this.updateDetailPanel(row);}else{await this.actionManager.promptNotice("실적 확인",res.data.errorMessage || "해석된 실적이 없습니다. 원본과 접수 오류를 확인해 주세요.");}
+    if(row){this.showFileRow(row);}else{await this.actionManager.promptNotice("실적 확인",res.data.errorMessage || "해석된 실적이 없습니다. 원본과 접수 오류를 확인해 주세요.");}
   }
 
   private async handleFinalizeFile(fileId: string): Promise<void> {

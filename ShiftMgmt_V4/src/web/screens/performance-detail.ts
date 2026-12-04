@@ -15,6 +15,7 @@ export interface PerformanceDetailCallbacks {
   onCompare: (row: PerformanceOverviewRow) => void;
   onHistory: (row: PerformanceOverviewRow) => void;
   onHideRow: (row: PerformanceOverviewRow) => void;
+  onReadCorrectedFile: (row: PerformanceOverviewRow) => void;
   onOpenSourceFile: (row: PerformanceOverviewRow) => void;
   onFinalizeFile: (fileId: string) => void;
   onReturnToPending: (fileId: string) => void;
@@ -270,7 +271,8 @@ export class PerformanceDetailPanel {
         </div>
 
         ${(row.canApprove || row.approvalStatus === "pending" || row.reapprovalStatus === "pending") && !row.isChangeLocked ? `
-          <p class="perf-correction-help" id="perf-correction-help">실적에 오류가 있으면 원본 엑셀을 수정해 저장한 뒤, 상단의 ‘다시 읽기’를 눌러 주세요. 변경된 시간과 금액을 확인한 후 승인합니다.</p>
+          <p class="perf-correction-help" id="perf-correction-help">아래 ‘원본 열기’를 누르세요. 원본 엑셀에서 해당 직원의 날짜와 근무시간을 고쳐 저장한 뒤 여기로 돌아오세요. ‘수정한 실적 다시 읽기’를 누르고 시간과 금액을 확인한 후 승인하세요.</p>
+          <button type="button" class="perf-btn-secondary" id="btn-perf-read-corrected">수정한 실적 다시 읽기</button>
         ` : ""}
 
         <!-- 차이 비교 및 이력 -->
@@ -359,6 +361,7 @@ export class PerformanceDetailPanel {
       this.callbacks.onHistory(row);
     });
 
+    this.container.querySelector("#btn-perf-read-corrected")?.addEventListener("click", () => this.callbacks.onReadCorrectedFile(row));
     this.container.querySelector("#btn-perf-open-file")?.addEventListener("click", () => {
       this.callbacks.onOpenSourceFile(row);
     });

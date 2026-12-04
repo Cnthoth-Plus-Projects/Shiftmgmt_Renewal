@@ -450,6 +450,15 @@ export const CHANNEL_CONTRACTS = [
     usesDataDir: false,
   },
   {
+    method: "selectLegacyEmployeeNumberFile",
+    channel: "operations:select-legacy-employee-number-file",
+    group: "operations",
+    guard: "admin",
+    recordsActivity: false,
+    dialog: "openFile",
+    usesDataDir: false,
+  },
+  {
     method: "resolveLegacyIdentity",
     channel: "operations:resolve-legacy-identity",
     group: "operations",
@@ -578,12 +587,20 @@ export const CHANNEL_CONTRACTS = [
     usesDataDir: false,
   },
   {
+    method: "saveReleaseNote",
+    channel: "operations:save-release-note",
+    group: "operations",
+    guard: "admin",
+    recordsActivity: false,
+    usesDataDir: true,
+  },
+  {
     method: "listReleaseHistory",
     channel: "operations:list-release-history",
     group: "operations",
     guard: "admin",
     recordsActivity: false,
-    usesDataDir: false,
+    usesDataDir: true,
   },
   {
     method: "listSiteNameOptions",

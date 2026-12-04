@@ -60,6 +60,8 @@ export function renderPerformanceToolbar(
   syncStatusText: string,
   callbacks: PerformanceViewCallbacks
 ): void {
+  const detailsOpen = container.querySelector<HTMLDetailsElement>(".workspace-more-filters")?.open === true;
+  const extraCount = Number(Boolean(filter.workDate)) + Number(filter.density !== "normal");
   const sitesOptions = [
     `<option value="all" ${filter.siteName === "all" ? "selected" : ""}>근무지 전체</option>`,
     ...availableSites.map(
@@ -116,11 +118,6 @@ export function renderPerformanceToolbar(
       </div>
 
       <div class="perf-control-group">
-        <label for="perf-filter-date" class="perf-control-label">근무일</label>
-        <input type="date" id="perf-filter-date" class="perf-input" value="${escapeHtml(filter.workDate ?? "")}" aria-label="근무일 선택">
-      </div>
-
-      <div class="perf-control-group">
         <label for="perf-filter-site" class="perf-control-label">근무지</label>
         <select id="perf-filter-site" class="perf-select" aria-label="근무지 필터">
           ${sitesOptions}
@@ -152,14 +149,23 @@ export function renderPerformanceToolbar(
         )}" aria-label="실적 검색">
       </div>
 
-      <div class="perf-control-group">
-        <label for="perf-filter-density" class="perf-control-label">밀도</label>
-        <select id="perf-filter-density" class="perf-select" aria-label="행 밀도">
-          <option value="compact" ${filter.density === "compact" ? "selected" : ""}>조밀</option>
-          <option value="normal" ${filter.density === "normal" ? "selected" : ""}>기본</option>
-          <option value="spacious" ${filter.density === "spacious" ? "selected" : ""}>넓게</option>
-        </select>
-      </div>
+      <details class="workspace-more-filters"${detailsOpen ? " open" : ""}>
+        <summary>상세 조건${extraCount ? ` · ${extraCount}개 적용` : ""}</summary>
+        <div class="workspace-more-fields">
+          <div class="perf-control-group">
+            <label for="perf-filter-date" class="perf-control-label">근무일</label>
+            <input type="date" id="perf-filter-date" class="perf-input" value="${escapeHtml(filter.workDate ?? "")}" aria-label="근무일 선택">
+          </div>
+          <div class="perf-control-group">
+            <label for="perf-filter-density" class="perf-control-label">밀도</label>
+            <select id="perf-filter-density" class="perf-select" aria-label="행 밀도">
+              <option value="compact" ${filter.density === "compact" ? "selected" : ""}>조밀</option>
+              <option value="normal" ${filter.density === "normal" ? "selected" : ""}>기본</option>
+              <option value="spacious" ${filter.density === "spacious" ? "selected" : ""}>넓게</option>
+            </select>
+          </div>
+        </div>
+      </details>
     </div>
   `;
 

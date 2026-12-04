@@ -19,8 +19,13 @@ import { createImportedHireDateReview } from "./employee-hire-date-review";
 import { OperationsLegacyIdentities } from "./operations-legacy-identities";
 import { rememberRestoreCompletion } from "../restore-feedback";
 
-export function mountOperationsBackup(container: HTMLElement, onSessionExpired?: () => void): OperationsBackupRunner {
-  const runner = new OperationsBackupRunner(container, onSessionExpired);
+interface BackupGuideOptions {
+  initialLegacyReview?: boolean;
+  onOpenWorkFolders?: () => void;
+}
+
+export function mountOperationsBackup(container: HTMLElement, onSessionExpired?: () => void, guide?: BackupGuideOptions): OperationsBackupRunner {
+  const runner = new OperationsBackupRunner(container, onSessionExpired, guide);
   runner.init();
   return runner;
 }
@@ -52,12 +57,13 @@ export class OperationsBackupRunner {
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private legacyIdentities?: OperationsLegacyIdentities;
   private restoreDialogToken: number | null = null;
+  private restoreGuideStep = 0;
 
   private pathInputEl?: HTMLInputElement;
   private flowContainerEl?: HTMLElement;
   private backupInfoEl?: HTMLElement;
 
-  constructor(container: HTMLElement, private onSessionExpired?: () => void) {
+  constructor(container: HTMLElement, private onSessionExpired?: () => void, private guide?: BackupGuideOptions) {
     this.container = container;
   }
 
@@ -124,7 +130,7 @@ export class OperationsBackupRunner {
     const legacyBox = el("div", "backup-card");
     this.container.appendChild(legacyBox);
     this.legacyIdentities = new OperationsLegacyIdentities(legacyBox, this.onSessionExpired);
-    void this.legacyIdentities.refresh();
+    void this.legacyIdentities.refresh(this.guide?.initialLegacyReview);
 
     // 2. JSON 복원/교체 카드
     const restoreBox = el("div", "restore-card");
@@ -171,6 +177,17 @@ export class OperationsBackupRunner {
     btnBrowse.id = "btn-browse-db-backup";
     pathGroup.appendChild(btnBrowse);
     restoreBox.appendChild(pathGroup);
+
+    const fileHelp = el("details", "restore-file-help");
+    fileHelp.append(el("summary", "", "백업 파일을 고르는 방법"));
+    const fileSteps = el("ol");
+    fileSteps.append(
+      el("li", "", "‘파일 선택...’을 누릅니다. 파일 창이 열리면 백업이 저장된 폴더(예: 다운로드)를 찾아 엽니다."),
+      el("li", "", "사용할 JSON 백업 파일을 한 번 누르고 ‘열기’를 누릅니다. 파일 이름과 백업 날짜가 맞는지 확인하세요."),
+      el("li", "", "‘1단계: 백업 파일 요구조건 검사’를 누릅니다. 검사가 끝나면 ‘2단계: 변경 영향도 미리보기 생성’을 눌러 가져올 내용을 확인합니다.")
+    );
+    fileHelp.append(fileSteps, el("p", "", "파일을 못 찾았거나 어떤 백업을 골라야 할지 모르겠다면 파일 창에서 ‘취소’를 누르세요. 파일을 고르고 미리보기를 여는 동안 기존 자료는 그대로입니다."));
+    restoreBox.appendChild(fileHelp);
 
     // 단계별 진행 컨테이너
     const flowContainer = el("div", "restore-flow-container");
@@ -379,6 +396,7 @@ export class OperationsBackupRunner {
       }
 
       this.previewResult = res.data;
+      this.restoreGuideStep = 0;
       const remaining = Date.parse(res.data.expiresAt) - Date.now();
       if (!Number.isFinite(remaining) || remaining <= 0) {
         this.resetFlowToPath();
@@ -437,6 +455,7 @@ export class OperationsBackupRunner {
       const ul = el("ul", "");
       this.previewResult.warningMessages.forEach((w) => ul.appendChild(el("li", "", w)));
       warnBox.appendChild(ul);
+      this.appendRestoreActionGuide(warnBox, (this.previewResult.pendingLegacyIdentityCount ?? 0) > 0);
       wrap.appendChild(warnBox);
     }
 
@@ -482,6 +501,86 @@ export class OperationsBackupRunner {
       onClose: () => { this.restoreDialogToken = null; }
     });
     this.restoreDialogToken = sharedDialog.captureToken();
+  }
+
+  private appendRestoreActionGuide(container: HTMLElement, hasPendingIdentities: boolean): void {
+    const steps = [
+      {
+        title: "복원 후 사용할 계정 준비",
+        instructions: [
+          "이 백업을 만들 당시 사용한 관리자 아이디와 비밀번호를 준비하세요. 복원이 끝나면 로그인 화면이 다시 나타납니다.",
+          "백업 계정의 비밀번호를 모른다면 먼저 관리자에게 확인하세요. 백업 당시의 계정 복구키가 있는 경우 복원 후 ‘백업 계정 복구하기’를 사용할 수 있습니다."
+        ]
+      },
+      {
+        title: "원본 Excel 보관 위치 확인",
+        instructions: [
+          "JSON에는 실적 기록이 들어 있습니다. 실적을 접수할 때 사용한 Excel 파일은 별도로 보관되어 있을 수 있습니다. 예전 PC나 사내 보관 폴더에서 찾아보세요.",
+          "‘실적 폴더 위치 확인’을 누르면 이 PC의 실적 대기 폴더와 승인 실적 보관 폴더 경로를 볼 수 있습니다. 확인한 뒤 ‘백업·복원’과 ‘미리보기 다시 열기’를 차례로 누르세요."
+        ]
+      },
+      {
+        title: "가져올 자료를 비교하고 교체 여부 결정",
+        instructions: [
+          "미리보기 표의 ‘현재 행 수’와 ‘교체 후 행 수’를 비교하세요. 가져올 파일이나 숫자가 예상과 다르면 ‘닫기’를 누르고 백업 파일을 다시 확인하세요.",
+          "교체하기로 결정한 경우에만 ‘최종 교체 실행 (확인 필요)’을 누르세요. 다음 창에 한글로 교체 두 글자를 입력하고 ‘교체 실행’을 누르면 기존 자료를 먼저 백업한 뒤 복원합니다."
+        ]
+      }
+    ];
+    if (hasPendingIdentities) {
+      steps.push({
+        title: "실제 사번이 적힌 별도 명부 준비",
+        instructions: [
+          "사번이 비어 있던 기록은 임시 번호로 보관합니다. 실제 사번은 인사팀이나 기존 담당자가 보관하는 별도 자료에서 확인하세요. 이름과 사번이 적힌 Excel 명부를 준비하면 화면에서 열어볼 수 있습니다.",
+          "복원 완료 화면에서 ‘로그인 후 임시 사번 확인’을 누르고 백업 당시의 관리자 계정으로 로그인하세요. 사번 확인 화면이 바로 열립니다.",
+          "‘사번 명부 파일 선택’을 눌러 명부를 열고, 같은 직원이 맞는지 확인하세요. 확인한 번호를 직접 입력하거나 ‘이 사번 입력’을 눌러 옮긴 다음 ‘실제 사번 연결’을 누릅니다.",
+          "실제 사번을 찾지 못했거나 동일인인지 확실하지 않으면 ‘다음 미확인 항목’을 누르세요. 자료를 찾은 뒤 이어서 확인할 수 있습니다."
+        ]
+      });
+    }
+
+    const guide = el("section", "restore-action-guide");
+    guide.id = "db-restore-action-guide";
+    guide.hidden = true;
+    const heading = el("h6", "restore-guide-heading");
+    heading.id = "db-restore-guide-step";
+    heading.tabIndex = -1;
+    guide.setAttribute("aria-labelledby", heading.id);
+    const instructions = el("ol");
+    const actions = el("div", "restore-guide-actions");
+    const toggle = createButton("조치 방법 보기", "secondary", () => setGuideOpen(guide.hidden));
+    toggle.setAttribute("aria-controls", guide.id);
+    toggle.setAttribute("aria-expanded", "false");
+    const previous = createButton("이전 단계", "secondary", () => showStep(this.restoreGuideStep - 1));
+    const next = createButton("다음 단계", "primary", () => {
+      if (this.restoreGuideStep === steps.length - 1) setGuideOpen(false);
+      else showStep(this.restoreGuideStep + 1);
+    });
+    const showFolders = this.guide?.onOpenWorkFolders ? createButton("실적 폴더 위치 확인", "secondary", () => {
+      this.closeRestoreDialog();
+      this.guide?.onOpenWorkFolders?.();
+    }) : null;
+    if (showFolders) actions.append(showFolders);
+    actions.append(previous, next);
+    guide.append(heading, instructions, actions);
+    container.append(toggle, guide);
+
+    const showStep = (index: number) => {
+      this.restoreGuideStep = index;
+      const step = steps[index];
+      heading.textContent = `${index + 1} / ${steps.length} 단계 · ${step.title}`;
+      instructions.replaceChildren(...step.instructions.map(text => el("li", "", text)));
+      previous.disabled = index === 0;
+      next.textContent = index === steps.length - 1 ? "미리보기로 돌아가기" : "다음 단계";
+      if (showFolders) showFolders.hidden = index !== 1;
+      heading.focus();
+    };
+    const setGuideOpen = (open: boolean) => {
+      guide.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      if (open) showStep(Math.min(this.restoreGuideStep, steps.length - 1));
+      else toggle.focus();
+    };
   }
 
   private handleConfirmExecute(): void {
@@ -616,6 +715,9 @@ export class OperationsBackupRunner {
           `사번 미확인 과거 실적 ${this.restoreResult.pendingLegacyIdentityCount!.toLocaleString("ko-KR")}건이 임시 사번 상태로 남아 있습니다. 관리 > 과거 사번 연결에서 실제 사번을 연결해 주세요.`
         )
       );
+      legacyWarn.append(createButton("임시 사번 확인·연결", "secondary", () => {
+        void this.legacyIdentities?.refresh(true);
+      }));
       wrap.appendChild(legacyWarn);
     }
 

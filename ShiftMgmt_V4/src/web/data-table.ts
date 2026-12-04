@@ -25,6 +25,7 @@ export interface DataTableOptions<T> {
   onRowSelect?: (row: T | null) => void;
   searchPlaceholder?: string;
   emptyText?: string;
+  toolbarAction?: HTMLButtonElement;
 }
 
 export type SortDirection = "asc" | "desc" | "none";
@@ -38,6 +39,7 @@ export class DataTable<T> {
   private onRowSelect?: (row: T | null) => void;
   private searchPlaceholder: string;
   private emptyText: string;
+  private readonly toolbarAction?: HTMLButtonElement;
 
   private allRows: T[] = [];
   private filteredRows: T[] = [];
@@ -55,6 +57,7 @@ export class DataTable<T> {
     this.getRowId = options.getRowId;
     this.pageSize = options.pageSize || 10;
     this.groupBy = options.groupBy;
+    this.toolbarAction = options.toolbarAction;
     this.onRowSelect = options.onRowSelect;
     this.searchPlaceholder = options.searchPlaceholder || "목록 검색...";
     this.emptyText = options.emptyText || "조회된 데이터가 없습니다.";
@@ -175,6 +178,7 @@ export class DataTable<T> {
     countBadge.innerHTML = `전체 <strong>${this.allRows.length}</strong>건 (조회 ${this.filteredRows.length}건)`;
     left.appendChild(countBadge);
     toolbar.appendChild(left);
+    if (this.toolbarAction) toolbar.append(this.toolbarAction);
 
     card.appendChild(toolbar);
 

@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\fresh-install.ps1"
-set "INSTALL_RESULT=%ERRORLEVEL%"
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\fresh-install.ps1" -Launch
+if not errorlevel 1 exit /b 0
 pause
-exit /b %INSTALL_RESULT%
+exit /b 1

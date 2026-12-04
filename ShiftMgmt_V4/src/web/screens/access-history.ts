@@ -15,6 +15,8 @@ import {
   validateDateRange,
 } from "./access-history-model";
 
+import { OperationsReleasesTab } from "./operations-releases";
+
 export interface AccessHistoryScreenOptions {
   container: HTMLElement;
   session: AuthSession;
@@ -27,6 +29,7 @@ export class AccessHistoryScreen {
   private onSessionExpired?: () => void;
   private destroyed = false;
   private loadGeneration = 0;
+  private releaseTab?: OperationsReleasesTab;
   private sessionExpiredTriggered = false;
 
   // 필터 상태
@@ -83,9 +86,36 @@ export class AccessHistoryScreen {
     wrapper.className = "access-history-container";
     wrapper.id = "access-history-screen";
     this.rootElement = wrapper;
+    const tabs = document.createElement("div");
+    tabs.className = "access-history-tabs";
+    tabs.setAttribute("role", "group");
+    tabs.setAttribute("aria-label", "활동 이력 보기");
+    const notesPanel = document.createElement("section");
+    notesPanel.className = "access-history-notes";
+    notesPanel.setAttribute("aria-label", "패치노트");
+    notesPanel.hidden = true;
+    for (const [view, title] of [["log", "활동 기록"], ["notes", "패치노트"]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "tab-btn";
+      button.textContent = title;
+      button.setAttribute("aria-pressed", String(view === "log"));
+      button.onclick = () => {
+        wrapper.dataset.view = view;
+        tabs.querySelectorAll("button").forEach(tab => tab.setAttribute("aria-pressed", String(tab === button)));
+        notesPanel.hidden = view !== "notes";
+        if (view === "notes" && !this.releaseTab) {
+          this.releaseTab = new OperationsReleasesTab(notesPanel, this.onSessionExpired, true);
+          void this.releaseTab.init();
+        }
+      };
+      tabs.append(button);
+    }
+    wrapper.append(tabs, notesPanel);
 
     const desc = document.createElement("div");
     desc.className = "access-history-desc";
+    desc.id = "access-history-summary";
     desc.textContent =
       "로그인, 화면 이동, 주요 업무 처리 기록을 날짜와 사용자 기준으로 조회합니다.";
     wrapper.appendChild(desc);
@@ -106,6 +136,7 @@ export class AccessHistoryScreen {
   }
 
   public destroy(): void {
+    this.releaseTab?.destroy();
     this.destroyed = true;
     this.loadGeneration++;
     this.clearDebounceTimer();
@@ -136,6 +167,7 @@ export class AccessHistoryScreen {
   private createFilterBar(parent: HTMLElement): void {
     const card = document.createElement("div");
     card.className = "access-history-filter-card";
+    card.id = "access-history-filters";
     this.filterCardElement = card;
 
     const left = document.createElement("div");

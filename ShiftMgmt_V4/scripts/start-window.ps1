@@ -85,6 +85,7 @@ $timer.Add_Tick({
       if ($packet.version) { $ui.Version.Text = 'v' + $packet.version }
       if ($packet.url) { $state.url=$packet.url }
       if ($packet.status -eq 'error') { $state.failed=$true; $ui.Progress.Foreground=[Windows.Media.Brushes]::IndianRed; $ui.OpenLog.Visibility='Visible'; $ui.Hint.Text='안내 보기에서 실행 기록을 확인할 수 있습니다.' }
+      if ($packet.status -eq 'restarting') { $state.closing=$true; return }
       if ($packet.status -eq 'existing') { $state.closing=$true; if ($state.process.HasExited) { $timer.Stop(); $window.Close() }; return }
       if ($packet.status -eq 'ready' -and -not $state.ready) {
         $state.ready=$true; $state.hideAt=[DateTime]::UtcNow.AddMilliseconds(900); $tray.Visible=$true

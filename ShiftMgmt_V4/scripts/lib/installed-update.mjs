@@ -1,6 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { sha256, verifyPackage } from "../verify-windows-package.mjs";
 
 export const releaseRepository = "Cnthoth-Plus-Projects/Shiftmgmt_Renewal";
@@ -78,6 +81,68 @@ function packageDescriptor(paths, version, manifestHash, dataRoot, compatibility
   return { root, version, manifestHash, cache: paths.cache, baseRoot: paths.root, sourceCommit: manifest.sourceCommit };
 }
 
+function activeInstalledPackage(paths, dataRoot, manifest, expectedVersion) {
+  const file = path.join(paths.cache, "active.json");
+  if (!owner(paths) || !existsSync(file)) return null;
+  noLinks(file);
+  const active = JSON.parse(readFileSync(file, "utf8"));
+  if (active?.schema !== 1 || !/^[a-f0-9]{40}$/.test(active.sourceCommit ?? "") ||
+      !isNewerVersion(active.version, manifest.version) ||
+      (expectedVersion !== undefined && active.version !== expectedVersion)) return null;
+  const descriptor = packageDescriptor(paths, active.version, active.manifestHash, dataRoot, manifest.autoUpdate.dataCompatibility);
+  return descriptor?.sourceCommit === active.sourceCommit ? descriptor : null;
+}
+
+// Keep the original installation as the anchor for all cached versions.
+export function updateBaseContext(root, config, manifest) {
+  const current = { root, config, manifest };
+  const versions = path.dirname(root), cache = path.dirname(versions);
+  if (path.basename(versions) !== "versions" || path.basename(root) !== manifest.version || !cache.endsWith("-updates")) return current;
+  const base = cache.slice(0, -"-updates".length);
+  const paths = cachePaths(base, config.dataRoot);
+  if (!owner(paths) || paths.cache !== cache) throw new Error("원래 설치 위치를 확인할 수 없습니다.");
+  const baseConfig = JSON.parse(readFileSync(path.join(base, "installation.json"), "utf8"));
+  const baseManifest = JSON.parse(readFileSync(path.join(base, "PACKAGE_MANIFEST.json"), "utf8"));
+  if (baseManifest.version !== baseConfig.version || path.resolve(baseConfig.dataRoot) !== path.resolve(config.dataRoot) ||
+      baseManifest.autoUpdate?.dataCompatibility !== manifest.autoUpdate?.dataCompatibility) throw new Error("업데이트의 자료 위치가 다릅니다.");
+  return { root: base, config: baseConfig, manifest: baseManifest };
+}
+
+export const newRestartId = () => randomUUID();
+export function restartFile(id) {
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)) return null;
+  return path.join(os.tmpdir(), "shiftmgmt-restart-" + id + ".request");
+}
+
+// Only the cooperating launcher consumes its own request and performs normal shutdown.
+export async function stopForUpdate(dataRoot, timeoutMs = 20000) {
+  const lockPath = path.join(dataRoot, "launcher.lock");
+  const owner = JSON.parse(readFileSync(lockPath, "utf8"));
+  const file = restartFile(owner.restartId);
+  if (!file || !Number.isSafeInteger(owner.pid) || owner.pid <= 0) return false;
+  try { writeFileSync(file, "", { flag: "wx" }); }
+  catch (e) { if (e.code !== "EEXIST") throw e; }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const lock = JSON.parse(readFileSync(lockPath, "utf8"));
+      if (lock.pid !== owner.pid || lock.restartId !== owner.restartId) return false;
+    } catch (e) { if (e.code === "ENOENT") return true; throw e; }
+    await delay(150);
+  }
+  if (existsSync(file)) rmSync(file, { force: true });
+  return false;
+}
+
+export function matchesRunningInstallation({ root, config, manifest, health }) {
+  if (!health || typeof health.dataDir !== "string" || !path.isAbsolute(health.dataDir) ||
+      path.resolve(health.dataDir) !== path.resolve(config.dataRoot)) return false;
+  if (health.version === manifest.version) return true;
+  if (manifest.autoUpdate?.protocolVersion !== 1 || !/^[a-f0-9]{64}$/.test(manifest.autoUpdate.dataCompatibility ?? "") ||
+      !isNewerVersion(health.version, manifest.version)) return false;
+  return activeInstalledPackage(cachePaths(root, config.dataRoot), config.dataRoot, manifest, health.version) !== null;
+}
+
 async function readBounded(response, limit) {
   if (!response.ok || !response.body) throw new Error("업데이트 자료를 받지 못했습니다.");
   const reader = response.body.getReader(), chunks = []; let size = 0;
@@ -125,12 +190,18 @@ export async function resolveInstalledUpdate({ root, config, manifest, log = con
   try {
     if (manifest.autoUpdate?.protocolVersion !== 1 || !/^[a-f0-9]{64}$/.test(manifest.autoUpdate.dataCompatibility ?? "")) return null;
     paths = cachePaths(root, config.dataRoot);
-    if (owner(paths) && existsSync(path.join(paths.cache, "active.json"))) {
-      const active = JSON.parse(readFileSync(path.join(paths.cache, "active.json"), "utf8"));
-      if (isNewerVersion(active.version, manifest.version)) fallback = packageDescriptor(paths, active.version, active.manifestHash, config.dataRoot, manifest.autoUpdate.dataCompatibility);
-    }
+    fallback = activeInstalledPackage(paths, config.dataRoot, manifest);
     const response = await fetchImpl(latestReleaseUrl, { headers: { "User-Agent": "ShiftMgmt-Update", Accept: "application/vnd.github+json" }, redirect: "error", signal: AbortSignal.timeout(3500) });
-    const candidate = selectReleaseUpdate(JSON.parse((await readBounded(response, 1024 * 1024)).toString("utf8")), fallback?.version ?? manifest.version);
+    const release = JSON.parse((await readBounded(response, 1024 * 1024)).toString("utf8"));
+    const currentVersion = fallback?.version ?? manifest.version;
+    if (release?.draft === false && release.prerelease === false && typeof release.tag_name === "string" &&
+        release.tag_name.startsWith("v") && isNewerVersion(release.tag_name.slice(1), currentVersion) &&
+        !/^[a-f0-9]{40}$/.test(release.target_commitish ?? "")) {
+      const tagUrl = `https://api.github.com/repos/${releaseRepository}/commits/${release.tag_name}`;
+      const tagResponse = await fetchImpl(tagUrl, { headers: { "User-Agent": "ShiftMgmt-Update", Accept: "application/vnd.github.sha" }, redirect: "error", signal: AbortSignal.timeout(3500) });
+      release.target_commitish = (await readBounded(tagResponse, 128)).toString("utf8").trim();
+    }
+    const candidate = selectReleaseUpdate(release, currentVersion);
     if (!candidate) return fallback;
     if (!owner(paths, true)) return fallback;
     noLinks(paths.versions); mkdirSync(paths.versions, { recursive: true });
@@ -184,7 +255,7 @@ export function rejectInstalledUpdate(update) {
 
 // Run the replacement with its bundled Node. Activation requires a healthy startup;
 // a later application failure never triggers a database rollback.
-export function runUpdatedLauncher(update, { args = [], log = console.log, timeoutMs = 25_000 } = {}) {
+export function runUpdatedLauncher(update, { args = [], log = console.log, timeoutMs = 120_000 } = {}) {
   const forwarded = [];
   for (let index = 0; index < args.length; index++) {
     if (args[index] === "--no-browser") forwarded.push(args[index]);

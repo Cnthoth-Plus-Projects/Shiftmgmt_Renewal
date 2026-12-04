@@ -1179,6 +1179,7 @@ export interface PolicyChangeApplyResult {
 
 export interface OperationsBridge {
   listLegacyIdentities: () => Promise<BridgeResult<import("../domain/legacy-identity").LegacyIdentitySummary[]>>;
+  selectLegacyEmployeeNumberFile: () => Promise<BridgeResult<import("../domain/legacy-identity").LegacyEmployeeNumberFile | null>>;
   resolveLegacyIdentity: (input: import("../domain/legacy-identity").LegacyIdentityResolveInput) => Promise<BridgeResult<import("../domain/legacy-identity").LegacyIdentitySummary[]>>;
   getAppSettings: () => Promise<BridgeResult<AppSettingsSnapshot>>;
   saveAppSettings: (
@@ -1228,6 +1229,7 @@ export interface OperationsBridge {
     year?: number
   ) => Promise<BridgeResult<AllowanceRateVersion[]>>;
   listAllowanceRateHistory: () => Promise<BridgeResult<AllowanceRateHistoryRecord[]>>;
+  saveReleaseNote: (input: { version: string; text: string; previousText: string }) => Promise<BridgeResult<string>>;
   listReleaseHistory: (
     query?: ReleaseHistoryListQuery
   ) => Promise<BridgeResult<ReleaseManifest[]>>;

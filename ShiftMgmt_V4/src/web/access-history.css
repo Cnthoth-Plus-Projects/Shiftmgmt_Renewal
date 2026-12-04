@@ -1,4 +1,14 @@
 /* 활동 이력 (Access History) 전용 스타일 */
+.access-history-tabs { display: flex; gap: 4px; flex: none; }
+.access-history-tabs button { padding: 5px 14px; border-radius: 6px; }
+.access-history-tabs button[aria-pressed="true"] { background: var(--accent); color: white; }
+#access-history-screen[data-view="notes"] > :not(.access-history-tabs):not(.access-history-notes) { display: none; }
+.access-history-notes { min-height: 0; overflow: auto; flex: 1; }
+.access-history-notes .ops-releases-panel { min-width: 0; }
+.release-local-note { display: grid; gap: 6px; }
+.release-local-note textarea { width: 100%; resize: vertical; font: inherit; }
+.release-local-note button { justify-self: start; }
+.release-local-note .local-note-status:empty { display: none; }
 .access-history-container {
   display: flex;
   flex-direction: column;

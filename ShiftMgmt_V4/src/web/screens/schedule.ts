@@ -7,7 +7,11 @@ import { ScheduleHistory } from "./schedule-history";
 import { buildRosterFromStoredSchedule, filterScheduleHistory, generateSchedulePreview, isValidYearMonth, joinSchedulePlanExports, labelSchedulePreview, prepareRosterEmployees, type ScheduleHistoryRow, type SchedulePreviewResult } from "./schedule-model";
 import { ScheduleView, type ScheduleToolbarState } from "./schedule-view";
 
+import { guideButton, guidePanel, requestHelp, type OpenWorkflow, type ScheduleTarget } from "./workflow-guide";
+
 export interface ScheduleScreenOptions {
+  target?: ScheduleTarget;
+  onOpenWorkflow?: OpenWorkflow;
   container: HTMLElement;
   session: AuthSession | null;
   onSessionExpired?: () => void;
@@ -22,6 +26,7 @@ export class ScheduleScreen {
   private onSessionExpired?: () => void;
   private onTabChange?: ScheduleScreenOptions["onTabChange"];
   private currentTab: "calendar" | "history";
+  private focusFirstGuide: boolean;
   private isDestroyed = false;
   private sessionEnded = false;
   private generationId = 0;
@@ -37,6 +42,8 @@ export class ScheduleScreen {
   private storedSchedules: MonthlyScheduleRecord[] = [];
   private exportsList: SchedulePlanExportRecord[] = [];
   private prepContext: SchedulePreparationContext | null = null;
+  private target?: ScheduleTarget;
+  private openWorkflow?: OpenWorkflow;
   private selectedSiteId = "";
   private selectedYear = new Date().getFullYear();
   private selectedMonth = new Date().getMonth() + 1;
@@ -59,6 +66,14 @@ export class ScheduleScreen {
     this.container = options.container; this.session = options.session;
     this.onSessionExpired = options.onSessionExpired; this.currentTab = options.initialTab || "calendar";
     this.onTabChange = options.onTabChange;
+    this.target = options.target;
+    this.focusFirstGuide = Boolean(options.target?.fromHome && !options.target.scheduleId);
+    this.openWorkflow = options.onOpenWorkflow;
+    if (options.target && isValidYearMonth(options.target.month)) {
+      [this.selectedYear, this.selectedMonth] = options.target.month.split("-").map(Number);
+      this.selectedSiteId = options.target.siteId;
+      this.selectedScheduleId = options.target.scheduleId || "new";
+    }
   }
   public isBusy(): boolean { return this.busy; }
   public isDirty(): boolean { return this.busy; }
@@ -86,6 +101,12 @@ export class ScheduleScreen {
       onSelectHistoryRow: id => { this.selectedExportId = id; },
       onNavigateToStoredSchedule: (id, site, month) => { void this.navigateToStoredSchedule(id, site, month); },
     });
+    if (this.target?.fromHome && this.openWorkflow) {
+      const header = this.container.querySelector("#schedule-kpi-container")!;
+      const back = guideButton("홈의 할 일로 돌아가기", () => this.openWorkflow?.({menu: "home", scheduleSelection: {siteId: this.selectedSiteId, month: this.getTargetMonthStr()}}));
+      back.classList.add("schedule-home-return");
+      header.before(back);
+    }
     this.updateView(); return this.container;
   }
   private current(generation: number): boolean { return !this.isDestroyed && !this.sessionEnded && this.generationId === generation; }
@@ -125,8 +146,14 @@ export class ScheduleScreen {
       const nextSites = this.readArray(sites, "근무지 조회"), nextPatterns = this.readArray(patterns, "패턴 조회"), nextPeople = this.readArray(people, "인력 조회"), nextSchedules = this.readArray(schedules, "저장본 조회"), nextExports = this.readArray(exports, "이력 조회");
       this.sites = nextSites; this.shiftPatterns = nextPatterns; this.employees = nextPeople;
       this.storedSchedules = nextSchedules; this.exportsList = nextExports; this.initialDataLoaded = true;
+      if (this.selectedSiteId && !this.sites.some(s => s.id === this.selectedSiteId) && this.target?.siteId === this.selectedSiteId) {
+        throw new Error("선택한 근무지를 찾을 수 없습니다. 근무지 목록에서 다시 선택해 주세요.");
+      }
       if (!this.sites.some(s => s.id === this.selectedSiteId)) this.selectedSiteId = this.sites.find(s => s.status === "active")?.id || this.sites[0]?.id || "";
-      if (this.selectedScheduleId !== "new" && !this.storedSchedules.some(s => s.id === this.selectedScheduleId && s.siteId === this.selectedSiteId && s.scheduleMonth === this.getTargetMonthStr())) this.selectedScheduleId = "new";
+      if (this.selectedScheduleId !== "new" && !this.storedSchedules.some(s => s.id === this.selectedScheduleId && s.siteId === this.selectedSiteId && s.scheduleMonth === this.getTargetMonthStr())) {
+        if (this.selectedScheduleId === this.target?.scheduleId) throw new Error("홈에서 선택한 저장본을 찾을 수 없습니다. 홈의 할 일로 돌아가 목록을 다시 확인해 주세요.");
+        this.selectedScheduleId = "new";
+      }
       this.updateHistoryList(); await this.loadScheduleData();
     } catch (error) {
       if (this.current(generation)) { this.loadError = error instanceof Error ? error.message : "자료 조회에 실패했습니다. 다시 조회해 주세요."; this.calendarPreviewData = this.failure(this.loadError); }
@@ -182,6 +209,38 @@ export class ScheduleScreen {
     };
     this.view.renderKpi(state, this.calendarPreviewData, this.filteredHistoryRows, site?.name || "", month);
     if (this.session) this.view.renderToolbar(state, this.sites, this.storedSchedules.filter(s => s.siteId === this.selectedSiteId && s.scheduleMonth === month), this.session, [...new Set(this.historyRows.map(h => h.scheduleMonth))].sort().reverse());
+    if (this.currentTab === "calendar" && this.target?.fromHome && !this.target.scheduleId && this.target.siteId === site?.id &&
+        this.target.month === month && site && usable && (state.hasValidPreview || state.hasStoredSchedule)) {
+      const toolbar = this.container.querySelector<HTMLElement>("#schedule-toolbar-container")!;
+      const note = document.createElement("section");
+      note.className = "schedule-preview-next";
+      note.setAttribute("aria-labelledby", "schedule-guide-next-title");
+      const text = document.createElement("div");
+      const heading = document.createElement("h3");
+      heading.id = "schedule-guide-next-title";
+      const hint = document.createElement("p");
+      hint.id = "schedule-guide-next-hint";
+      if (saved) {
+        heading.textContent = "이 근무표가 저장되었습니다";
+        hint.textContent = canWrite
+          ? `${site.name} · ${month} 저장본입니다. 필요하면 ‘엑셀 생성’에서 파일을 만드세요.`
+          : `${site.name} · ${month} 저장본입니다. 엑셀 파일이 필요하면 계획 담당자에게 요청하세요.`;
+      } else {
+        heading.textContent = "달력에서 직원 이름과 근무일을 확인하세요";
+        hint.textContent = canWrite
+          ? `${site.name} · ${month} 미리보기입니다. 내용이 맞으면 ‘근무표 생성’을 누르고 확인 창에서 ‘저장’을 누르세요.`
+          : `${site.name} · ${month} 미리보기입니다. 저장이 필요하면 계획 담당자나 관리자에게 요청하세요.`;
+      }
+      text.append(heading, hint);
+      note.append(text);
+      if (!saved && canWrite) {
+        const create = toolbar.querySelector<HTMLButtonElement>("#btn-schedule-create")!;
+        create.className = "btn-primary";
+        create.setAttribute("aria-describedby", hint.id);
+        note.append(create);
+      }
+      toolbar.append(note);
+    }
     const message = this.container.querySelector<HTMLElement>("#schedule-message");
     if (message) {
       message.replaceChildren(); message.hidden = !this.loading && !this.loadError;
@@ -190,8 +249,45 @@ export class ScheduleScreen {
       if (this.loadError) { const retry = document.createElement("button"); retry.id = "btn-schedule-retry"; retry.type = "button"; retry.textContent = "다시 조회"; retry.addEventListener("click", () => { void this.loadData(); }); message.append(retry); }
     }
     this.container.querySelector("#schedule-table-pane")?.setAttribute("aria-busy", String(this.loading));
-    if (this.currentTab === "calendar") this.calendar.setData(this.calendarPreviewData, this.selectedRowKey, this.prepContext?.warningSettings.weeklyMaxMinutes ?? 3120, this.prepContext?.publicHolidayDates || [],this.busy||this.loading);
+    if (this.currentTab === "calendar") {
+      this.calendar.setData(this.calendarPreviewData, this.selectedRowKey, this.prepContext?.warningSettings.weeklyMaxMinutes ?? 3120, this.prepContext?.publicHolidayDates || [],this.busy||this.loading);
+      const empty = this.container.querySelector(".schedule-empty-container");
+      const issue = this.calendarPreviewData?.preparationIssue;
+      if (usable && empty && issue && site && this.openWorkflow) {
+        const target = {siteId: site.id, month, fromHome: this.target?.fromHome};
+        const task = issue === "pattern" ? "근무패턴 설정" : "직원 배정";
+        const instructions = issue === "pattern"
+          ? "근무패턴은 조별로 일하는 시간과 쉬는 날의 순서입니다. 아래 버튼을 눌러 근무시간과 적용 시작일을 확인한 뒤 저장하세요."
+          : "이 근무월에 배정된 직원이 없습니다. 아래 버튼을 눌러 배정 시작일과 직원을 고르고, 근무할 조를 선택해 저장하세요.";
+        empty.replaceChildren();
+        let panel: HTMLElement;
+        if (canWrite) {
+          const fix = guideButton(`이 근무지의 ${task} 열기`, () => this.openWorkflow?.({menu: "sites", target, issue}));
+          fix.className = "btn-primary";
+          panel = guidePanel(empty, instructions, fix);
+        } else {
+          panel = requestHelp(empty, `${site.name}의 ${month} 근무표를 준비하고 있습니다. 계획 담당자나 관리자께서 ${task}을 확인한 뒤 알려 주세요.`);
+        }
+        const heading = document.createElement("h3");
+        heading.textContent = issue === "pattern" ? "근무패턴을 먼저 설정하세요" : "직원을 근무 조에 배정하세요";
+        if (!canWrite) heading.textContent = `담당자에게 ${task}을 요청하세요`;
+        const scope = document.createElement("p");
+        scope.className = "schedule-guide-scope";
+        scope.textContent = `${site.name} · ${month}`;
+        panel.classList.add("schedule-preparation-guide");
+        panel.prepend(scope, heading);
+      }
+    }
     else this.history.setData(this.filteredHistoryRows, this.selectedExportId);
+
+    if (this.focusFirstGuide && usable && this.calendarPreviewData && this.currentTab === "calendar") {
+      this.focusFirstGuide = false;
+      const heading = this.container.querySelector<HTMLElement>(".schedule-preparation-guide h3, .schedule-preview-next h3");
+      if (heading && (document.activeElement === this.container || document.activeElement === document.body)) {
+        heading.tabIndex = -1;
+        heading.focus();
+      }
+    }
   }
   private moveCalendarMonth(delta:number):void {
     if(this.busy||this.loading||this.isDestroyed||this.sessionEnded)return;

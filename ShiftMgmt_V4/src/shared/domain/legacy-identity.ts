@@ -60,6 +60,17 @@ export const countPendingLegacyIdentities = (
     0
   ) ?? 0;
 
+export interface LegacyEmployeeNumberFile {
+  fileName: string;
+  rows: Array<{
+    employeeName: string;
+    employeeCode: string;
+    worksheet: string;
+    rowNumber: number;
+    siteName?: string;
+  }>;
+}
+
 export interface LegacyIdentityResolveInput {
   identityId: string;
   employeeCode: string;

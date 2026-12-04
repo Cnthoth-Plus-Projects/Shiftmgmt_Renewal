@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { listLegacyIdentities, resolveLegacyIdentity } from "../../services/legacy-identity-service";
+import { readLegacyEmployeeNumberFile } from "../../services/legacy-employee-number-file-service";
 import type { LegacyIdentityResolveInput } from "../../../shared/domain/legacy-identity";
 import path from "node:path";
 import type {
@@ -81,7 +82,7 @@ import {
   saveStoredOperationUser,
   saveStoredSiteNameOption,
 } from "../../services/operations-storage-service";
-import { listReleaseHistory } from "../../services/release-history-service";
+import { listReleaseHistory, saveReleaseNote } from "../../services/release-history-service";
 import {
   createIpcFailure,
   createIpcSuccess,
@@ -139,6 +140,19 @@ export const registerOperationsRoutes = (
   sessionManager: SessionManager,
 ): void => {
   registry.register("operations:list-legacy-identities", () => runPolicyAction(listLegacyIdentities, "LEGACY_IDENTITY_LIST_FAILED"));
+  registry.register("operations:select-legacy-employee-number-file", (_args, context) => runIpcAction({
+    action: async () => {
+      const result = await context.dialogBridge.showDialog({
+        operation: "openFile",
+        title: "실제 사번이 적힌 Excel 명부 선택",
+        filters: [{ name: "Excel 사번 명부", extensions: ["xlsx", "xlsm"] }],
+      }, context.signal);
+      if (!result.ok) throw new Error("파일 선택 창을 열지 못했습니다. 다시 시도해 주세요.");
+      return result.cancelled || !result.path ? null : readLegacyEmployeeNumberFile(result.path);
+    },
+    errorCode: "LEGACY_EMPLOYEE_NUMBER_FILE_FAILED",
+    getErrorMessage,
+  }));
   registry.register("operations:resolve-legacy-identity", async (args, context) => {
     const activity = trackSuccess(context, sessionManager, {
       actionType: "employee-save", routeKey: "operations", routeLabel: "운영 관리", details: "과거 인력의 실제 사번 1회 연결"
@@ -520,9 +534,13 @@ export const registerOperationsRoutes = (
   );
 
   // 21. operations:list-release-history
-  registry.register("operations:list-release-history", (args) => {
+  registry.register("operations:save-release-note", (args, context) => runIpcAction({
+    action: () => saveReleaseNote(context.dataDir, args[0] as Parameters<typeof saveReleaseNote>[1]),
+    errorCode: "RELEASE_NOTE_SAVE_FAILED", getErrorMessage,
+  }));
+  registry.register("operations:list-release-history", (args, context) => {
     const query = args[0] as ReleaseHistoryListQuery | undefined;
-    return createIpcSuccess(listReleaseHistory(query));
+    return createIpcSuccess(listReleaseHistory(query, context.dataDir));
   });
 
   // 22. operations:save-allowance-rate-version

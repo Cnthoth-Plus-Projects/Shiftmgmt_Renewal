@@ -1,7 +1,8 @@
 param(
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'Programs\ShiftMgmt_V4'),
     [string]$DataRoot = (Join-Path $env:LOCALAPPDATA 'ShiftMgmt_V4'),
-    [string]$DesktopDirectory = [Environment]::GetFolderPath('Desktop')
+    [string]$DesktopDirectory = [Environment]::GetFolderPath('Desktop'),
+    [switch]$Launch
 )
 $ErrorActionPreference = 'Stop'
 $stage = $null
@@ -12,7 +13,7 @@ try {
     $DataRoot = [IO.Path]::GetFullPath($DataRoot)
     $DesktopDirectory = [IO.Path]::GetFullPath($DesktopDirectory)
     if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64') { throw 'Windows 64비트 PC에서 설치해 주세요.' }
-    if ((Test-Path -LiteralPath $InstallRoot) -or (Test-Path -LiteralPath $DataRoot)) { throw '기존 설치 또는 자료 폴더가 있습니다. 덮어쓰지 않았습니다. 기존 프로그램과 자료를 먼저 확인해 주세요.' }
+    if ((Test-Path -LiteralPath $InstallRoot) -or (Test-Path -LiteralPath $DataRoot)) { throw '기존 프로그램 또는 자료 폴더가 있습니다. 바탕 화면의 교대근무관리 시스템을 종료한 뒤 바로가기를 다시 열면 업데이트합니다. 자료 폴더는 그대로 보관해 주세요.' }
     if ($InstallRoot.StartsWith($packageRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $packageRoot.StartsWith($InstallRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $InstallRoot -eq $packageRoot) { throw '압축을 푼 폴더와 설치 폴더는 서로 다른 위치여야 합니다.' }
     if ($DataRoot -eq $InstallRoot -or $DataRoot.StartsWith($InstallRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $InstallRoot.StartsWith($DataRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '프로그램과 자료 폴더는 분리해 주세요.' }
     if (!(Test-Path -LiteralPath $DesktopDirectory -PathType Container)) { throw '바로가기를 만들 바탕 화면 폴더가 없습니다.' }
@@ -22,12 +23,24 @@ try {
     $manifest = Get-Content -LiteralPath (Join-Path $packageRoot 'PACKAGE_MANIFEST.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $nodeEntries = @($manifest.files | Where-Object { $_.path -ceq 'runtime/node.exe' })
     if ($nodeEntries.Count -ne 1 -or (Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -ine $nodeEntries[0].sha256) { throw '포함된 실행 파일이 손상되었습니다. ZIP을 다시 받아 주세요.' }
+    Write-Host ('[1/3] 버전 ' + $manifest.version + ' 설치 파일을 확인하고 있습니다.')
     & $node (Join-Path $packageRoot 'scripts\verify-windows-package.mjs') $packageRoot
     if ($LASTEXITCODE -ne 0) { throw '설치 파일 검사에 실패했습니다. ZIP을 다시 받아 주세요.' }
     New-Item -ItemType Directory -Path (Split-Path -Parent $InstallRoot) -Force | Out-Null
     $stage = $InstallRoot + '.installing-' + [Guid]::NewGuid().ToString('N')
     New-Item -ItemType Directory -Path $stage | Out-Null
-    Get-ChildItem -LiteralPath $packageRoot -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $stage -Recurse }
+    $total = $manifest.files.Count
+    Write-Host ("[2/3] 프로그램 파일 $total 개를 복사합니다. 이 창을 열어 두세요.")
+    $copied = 0
+    foreach ($item in $manifest.files) {
+        $destination = [IO.Path]::Combine($stage, $item.path)
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+        [IO.File]::Copy([IO.Path]::Combine($packageRoot, $item.path), $destination)
+        $copied++
+        if ($copied % 200 -eq 0 -or $copied -eq $total) { Write-Host ("  {0}% ({1}/{2})" -f [int](100 * $copied / $total),$copied,$total) }
+    }
+    [IO.File]::Copy((Join-Path $packageRoot 'PACKAGE_MANIFEST.json'), (Join-Path $stage 'PACKAGE_MANIFEST.json'))
+    Write-Host '[3/3] 복사한 파일을 검사하고 바탕 화면 바로가기를 만듭니다.'
     & (Join-Path $stage 'runtime\node.exe') (Join-Path $stage 'scripts\verify-windows-package.mjs') $stage
     if ($LASTEXITCODE -ne 0) { throw '복사한 설치 파일 검사에 실패했습니다.' }
     @{ version = $manifest.version; dataRoot = $DataRoot } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'installation.json') -Encoding UTF8
@@ -49,6 +62,10 @@ try {
     Write-Host '바탕 화면의 교대근무관리 시스템 바로가기를 실행해 주세요.'
     Write-Host '최초 로그인 정보가 있으면 시작 창의 안내 버튼에서 확인할 수 있습니다. 로그인 후 비밀번호를 변경해 주세요.'
     Write-Host ('자료는 처음 실행할 때 생성됩니다: ' + $DataRoot)
+    if ($Launch) {
+        Write-Host '설치가 완료되어 교대근무관리 시스템을 엽니다.'
+        Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList ('"' + (Join-Path $InstallRoot 'START.vbs') + '"') -WorkingDirectory $InstallRoot -WindowStyle Hidden
+    }
     exit 0
 } catch {
     Write-Host ('설치하지 못했습니다. ' + $_.Exception.Message)

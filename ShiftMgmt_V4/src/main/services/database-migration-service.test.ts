@@ -6,6 +6,7 @@ import { approvePerformanceFile } from "./performance-approval-flow-service";
 import { createPerformanceApprovalRecord, getLatestPerformanceApprovalByLogicalKey, resetPerformanceApprovalStateForTest } from "./performance-approval-service";
 import { resolvePerformanceEntryApprovalState } from "./performance-approval-resolution-service";
 import { getStoredPerformanceFileDetail, resetPerformanceFileStorageForTest } from "./performance-file-storage-service";
+import { applyPerformanceFileWatchEventToStorage, syncPendingPerformanceFilesToStorage } from "./performance-file-intake-service";
 import { listStoredPatternPresets, saveStoredPatternPreset, deleteStoredPatternPreset } from "./pattern-preset-storage-service";
 import { create4Team3ShiftTemplate } from "../../web/screens/sites-pattern-model";
 import { makePatternPreset } from "../../web/screens/sites-team-pattern";
@@ -230,6 +231,43 @@ describe("database-migration-service", () => {
     expect(restored.tableResults).toHaveLength(43);
     expect(getSqliteDatabase()!.prepare("SELECT COUNT(*) n FROM shift_pattern_duty_types").get()).toMatchObject({ n: 0 });
     expect(readFileSync(source.filePath).equals(bytes)).toBe(true);
+  });
+
+  it("REL-03: keeps restored pending rows and approval links through cleanup and a JSON round trip", async () => {
+    const pendingPath = path.resolve(dataDir, "pending", "old-return.xlsx");
+    const source = await createNativeLegacyV1Backup("restored-pending.json", tables => {
+      tables.performance_files = [createValidPerformanceFile({
+        file_path: pendingPath, status: "pending", directory_type: "pending", entry_count: 2, approved_entry_count: 1
+      })];
+      tables.performance_entries = [
+        createValidPerformanceEntry({ id: "approved-entry", employee_code: "EMP-001" }),
+        createValidPerformanceEntry({ id: "pending-entry", employee_code: "EMP-001", logical_key: "key-2", source_row_number: 2 })
+      ];
+      tables.performance_approvals = [createValidPerformanceApproval({ entry_id: "approved-entry", employee_code: "EMP-001" })];
+    });
+    const restore = async (filePath: string) => {
+      const preview = previewDatabaseMigrationUpdate({ userDataPath, backupFilePath: filePath, env });
+      expect(preview.tableImpacts.find(row => row.tableName === "performance_entries")?.nextRowCount).toBe(2);
+      await runDatabaseMigrationUpdate({ userDataPath, env, backupFilePath: filePath, backupSha256: preview.backupSha256,
+        previewToken: preview.previewToken, confirmationText: "교체" });
+    };
+
+    await restore(source.filePath);
+    const backup = await runDatabaseBackupNow({ userDataPath, env });
+    expect(checkDatabaseMigrationRequirements({ backupFilePath: backup.jsonBackupPath }).isReady).toBe(true);
+    await restore(backup.jsonBackupPath);
+    closeSqliteStorage();
+    initializeSqliteStorage({ dbPath, userDataPath, env });
+    const settings = getStoredAppSettingsSnapshot({ userDataPath, env });
+    expect(existsSync(pendingPath)).toBe(false);
+    await syncPendingPerformanceFilesToStorage({ settings });
+    await applyPerformanceFileWatchEventToStorage({ type: "file-removed", filePath: pendingPath, settings });
+
+    const db = getSqliteDatabase()!;
+    expect(db.prepare("SELECT id FROM performance_entries ORDER BY id").all()).toEqual([{ id: "approved-entry" }, { id: "pending-entry" }]);
+    expect(db.prepare(`SELECT a.id FROM performance_approvals a
+      JOIN performance_entries e ON e.id = a.entry_id
+      JOIN performance_files f ON f.id = e.performance_file_id`).all()).toEqual([{ id: "approval-1" }]);
   });
 
   it("MIG-02: all five legacy marker/progress pairs become a fresh pending-only reparse request", async () => {

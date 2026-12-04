@@ -45,15 +45,21 @@ try {
   copy("src/renderer/assets/brand-logo-clean.png", "dist/assets/brand-logo-clean.png");
   copy("build/start.cmd", "START.cmd");
   copy("build/start.vbs", "START.vbs");
-  copy("scripts/start-window.ps1");
-  const windowScript = path.join(stage, "scripts/start-window.ps1");
-  writeFileSync(windowScript, "\uFEFF" + readFileSync(windowScript, "utf8").replace(/^\uFEFF/, ""));
+  for (const file of ["scripts/start-window.ps1", "scripts/desktop-launcher.ps1"]) {
+    copy(file);
+    const scriptPath = path.join(stage, file);
+    writeFileSync(scriptPath, "\uFEFF" + readFileSync(scriptPath, "utf8").replace(/^\uFEFF/, ""));
+  }
   copy("build/fresh-install.ps1", "scripts/fresh-install.ps1");
   // Windows PowerShell 5.1에서 한글이 깨지지 않게 한다.
   const installScript = path.join(stage, "scripts/fresh-install.ps1");
   writeFileSync(installScript, "\uFEFF" + readFileSync(installScript, "utf8").replace(/^\uFEFF/, ""));
   copy("docs/fresh-install.md", "설치안내.txt");
-  copy(`docs/release-${version}.md`, "RELEASE_NOTES.md");
+  copy("release-history");
+  const currentNote = JSON.parse(readFileSync(path.join(stage, "release-history", "v" + version, "RELEASE_MANIFEST.json"), "utf8"));
+  if (currentNote.version !== version || !currentNote.headline || !currentNote.publishedAt || !currentNote.notes?.length) throw new Error("이번 버전의 패치노트가 필요합니다.");
+  const releaseMarkdown = [`# ${version} — ${currentNote.headline}`, "", currentNote.summary, "", ...currentNote.notes.map(note => "- " + note), ""].join("\n");
+  writeFileSync(path.join(stage, "RELEASE_NOTES.md"), releaseMarkdown);
   console.log("2/5 고정된 실행 의존성 설치(브라우저 다운로드 없음)");
   run(process.execPath, [npmCli, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], stage, { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" });
   console.log("3/5 Node 실행 파일·공식 해시·라이선스 확인");
@@ -88,7 +94,7 @@ try {
   const zipPath = path.join(output, `${name}.zip`);
   run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Compress-Archive -LiteralPath $env:SHIFTMGMT_ZIP_SOURCE -DestinationPath $env:SHIFTMGMT_ZIP_DEST -CompressionLevel Optimal"], work, { ...process.env, SHIFTMGMT_ZIP_SOURCE: stage, SHIFTMGMT_ZIP_DEST: zipPath });
   const zipBytes = readFileSync(zipPath);
-  const releaseManifest = { version, headline: `교대근무관리 시스템 ${version}`, summary: "JSON 이관 및 실행 시 자동업데이트", required: false, requiresDbBackup: true, autoUpdate, publishedAt: new Date().toISOString(), notes: ["Node 실행 환경 포함. Google Chrome은 별도 설치가 필요합니다.", "기존 프로그램이나 데이터가 있으면 덮어쓰지 않습니다.", "품의서·별첨1·별첨2는 A4 출력, 근무표는 Excel 파일로 생성합니다.", "바로가기 실행 시 호환되는 새 정식 버전을 자동으로 확인·검증해 적용합니다. 구판 자료는 JSON 복원으로 이관합니다."] };
+  const releaseManifest = { ...currentNote, autoUpdate };
   writeFileSync(path.join(output, "RELEASE_MANIFEST.json"), JSON.stringify(releaseManifest, null, 2) + "\n");
   writeFileSync(path.join(output, "SHA256SUMS.txt"), `${sha256(zipBytes)}  ${path.basename(zipPath)}\n`);
   writeFileSync(path.join(output, "BUILD_RECEIPT.json"), JSON.stringify({ version, sourceCommit, productTree: git(["rev-parse", "HEAD:ShiftMgmt_V4"]), nodeVersion: process.version, nodeSha256: official, lockSha256: sha256(readFileSync(path.join(root, "package-lock.json"))), files: files.length, zip: path.basename(zipPath), zipBytes: zipBytes.length, zipSha256: sha256(zipBytes), builtAt: new Date().toISOString() }, null, 2) + "\n");

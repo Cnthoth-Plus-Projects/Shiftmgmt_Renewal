@@ -5,6 +5,7 @@ export interface RestoreCompletionNotice {
   completedAt: string;
   tableCount: number;
   pendingLegacyIdentityCount?: number;
+  reviewRequested?: true;
 }
 let pendingNotice: RestoreCompletionNotice | null = null;
 
@@ -21,7 +22,18 @@ export function rememberRestoreCompletion(
     tableCount: summary.tableResults.length,
     ...(pendingLegacyIdentityCount !== undefined ? { pendingLegacyIdentityCount } : {})
   };
-  try { window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(pendingNotice)); } catch { /* 저장소가 막힌 경우 현재 화면의 안내는 유지한다. */ }
+  persistNotice(pendingNotice);
+}
+
+function persistNotice(notice: RestoreCompletionNotice): void {
+  try { window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(notice)); } catch { /* 저장소가 막힌 경우 현재 화면의 안내는 유지한다. */ }
+}
+
+export function requestRestoreIdentityReview(): void {
+  const notice = getRestoreCompletion();
+  if (!notice?.pendingLegacyIdentityCount) return;
+  pendingNotice = { ...notice, reviewRequested: true };
+  persistNotice(pendingNotice);
 }
 
 export function getRestoreCompletion(): RestoreCompletionNotice | null {
@@ -40,7 +52,8 @@ export function getRestoreCompletion(): RestoreCompletionNotice | null {
       return pendingNotice = {
         completedAt: value.completedAt,
         tableCount: value.tableCount,
-        ...(pendingLegacyIdentityCount !== undefined ? { pendingLegacyIdentityCount } : {})
+        ...(pendingLegacyIdentityCount !== undefined ? { pendingLegacyIdentityCount } : {}),
+        ...(pendingLegacyIdentityCount !== undefined && "reviewRequested" in value && value.reviewRequested === true ? { reviewRequested: true } : {})
       };
     }
     clearRestoreCompletion();

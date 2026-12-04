@@ -82,7 +82,18 @@ describe("Installed startup automatic updates", () => {
     if (reason === "branch") f.release.target_commitish = "main";
     if (reason === "downgrade") f.release.tag_name = "v1.0.3";
     expect(await u.resolveInstalledUpdate(f.input)).toBeNull();
-    expect(f.fetchImpl).toHaveBeenCalledTimes(1); expect(f.unpack).not.toHaveBeenCalled(); expect(existsSync(f.cache)).toBe(false);
+    expect(f.fetchImpl).toHaveBeenCalledTimes(reason === "branch" ? 2 : 1); expect(f.unpack).not.toHaveBeenCalled(); expect(existsSync(f.cache)).toBe(false);
+  });
+
+  it("resolves a published GitHub tag to its immutable commit when a branch is displayed", async () => {
+    const u = await loadUpdater(), f = updateFixture();
+    f.release.target_commitish = "main";
+    f.fetchImpl.mockImplementation(async (url: string) => {
+      if (url.endsWith("/commits/v1.0.5")) return new Response(f.next.sourceCommit);
+      if (url.includes("api.github.com")) return new Response(JSON.stringify(f.release));
+      return new Response(f.archiveBytes);
+    });
+    expect((await u.resolveInstalledUpdate(f.input))?.version).toBe("1.0.5");
   });
 
   it("keeps the current executable and data when offline", async () => {
@@ -121,7 +132,13 @@ describe("Installed startup automatic updates", () => {
     expect(update?.version).toBe("1.0.5"); expect(f.unpack).toHaveBeenCalledTimes(1);
     expect(existsSync(path.join(f.cache, "active.json"))).toBe(false);
     expect(JSON.parse(readFileSync(path.join(update.root, "installation.json"), "utf8"))).toEqual({ version: "1.0.5", dataRoot: f.dataRoot });
+    const health = { version: "1.0.5", dataDir: f.dataRoot };
+    expect(u.matchesRunningInstallation({ ...f.input, health })).toBe(false);
     u.activateInstalledUpdate(update);
+    expect(u.matchesRunningInstallation({ ...f.input, health })).toBe(true);
+    expect(u.matchesRunningInstallation({ ...f.input, health: { ...health, version: "1.0.4" } })).toBe(true);
+    expect(u.matchesRunningInstallation({ ...f.input, health: { ...health, version: "1.0.6" } })).toBe(false);
+    expect(u.matchesRunningInstallation({ ...f.input, health: { ...health, dataDir: f.future.root } })).toBe(false);
     f.fetchImpl.mockRejectedValue(new Error("offline"));
     expect((await u.resolveInstalledUpdate(f.input))?.root).toBe(update.root);
     expect(readFileSync(path.join(f.dataRoot, "preserve.txt"), "utf8")).toBe("existing approved data");
@@ -139,6 +156,16 @@ describe("Installed startup automatic updates", () => {
     u.activateInstalledUpdate(update); writeFileSync(path.join(update.root, "START.cmd"), "corrupted");
     f.fetchImpl.mockRejectedValue(new Error("offline"));
     expect(await u.resolveInstalledUpdate(f.input)).toBeNull();
+  });
+
+  it("does not reuse a running update recorded against a different commit", async () => {
+    const u = await loadUpdater(), f = updateFixture(), update = await u.resolveInstalledUpdate(f.input);
+    u.activateInstalledUpdate({ ...update, sourceCommit: "b".repeat(40) });
+    const health = { version: "1.0.5", dataDir: f.dataRoot };
+    expect(u.matchesRunningInstallation({ ...f.input, health })).toBe(false);
+    u.activateInstalledUpdate(update);
+    writeFileSync(path.join(update.root, "START.cmd"), "corrupted");
+    expect(() => u.matchesRunningInstallation({ ...f.input, health })).toThrow();
   });
 
   it("does not follow an update cache junction outside the installation", async () => {

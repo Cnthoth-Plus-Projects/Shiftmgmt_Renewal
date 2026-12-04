@@ -9,6 +9,8 @@ import { getSqliteDatabase, isSqliteStorageReady } from "./sqlite-storage-servic
 import { resolveAppSettings } from "./app-settings-service";
 import { isPolicyHistoryInitialized } from "./policy-history-service";
 
+export const RESTORED_PENDING_FILE_IDS_SETTING_KEY = "restored_pending_performance_file_ids";
+
 type PersistedAppSettingKey =
   | "holiday_api_base_url"
   | "pending_dir"

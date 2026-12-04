@@ -7,6 +7,7 @@ import net from "node:net";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, execSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import ExcelJS from "exceljs";
 import { chromium } from "playwright";
 import { checkServerHealth } from "../lib/ui-check.mjs";
 import { findChrome } from "../lib/find-chrome.mjs";
@@ -175,7 +176,34 @@ async function main() {
   for(let i=1;i<=55;i++)artifactRegistry.register(`Password${String(i).padStart(2,'0')}!@#`);
   for(const folder of ['pending','approved','export'])fs.mkdirSync(path.join(userDataDir,folder),{recursive:true});
 
-  const entry = `const realNow=Date.now;let offset=0;Date.now=()=>realNow()+offset;process.on('message',message=>{offset=message.clockOffsetMs;process.send({clockOffsetMs:offset});});require(${JSON.stringify(serverScript)} ).startServer(${JSON.stringify(staticRoot ? {staticRoot} : {})});`;
+  const serverOptions = staticRoot ? { staticRoot } : {};
+  let selectRosterFixture = "";
+  if (!isPreview && (!focusIDs.size || focusIDs.has("S18"))) {
+    const roster = new ExcelJS.Workbook();
+    const sheet = roster.addWorksheet("사원 명부");
+    sheet.addRow(["2024 직원 목록"]);
+    sheet.addRow(["성명", "직원 번호", "근무지"]);
+    sheet.addRow(["김동명", "EMP-UI-900", "본사"]);
+    sheet.addRow(["김동명", 112, "유성"]).getCell(2).numFmt = "00000";
+    sheet.addRow(["김동명", { formula: '"UNVERIFIED"', result: "UNVERIFIED" }]);
+    sheet.addRow(["다른직원", "EMP-UI-901", "타 지점"]);
+    const validRoster = path.join(userDataDir, "사원 명부.xlsx");
+    const invalidRoster = path.join(userDataDir, "사원 명부 누락.xlsx");
+    await roster.xlsx.writeFile(validRoster);
+    fs.writeFileSync(invalidRoster, "Not a workbook");
+    const dialogModule = path.join(path.dirname(serverScript), "http", "dialog-bridge.js");
+    const dialogScript = path.join(repoRoot, "scripts", "windows-dialog.ps1");
+    selectRosterFixture = `
+      const {WindowsDialogBridge,createDefaultDialogRunner}=require(${JSON.stringify(dialogModule)});
+      const nativeDialog=createDefaultDialogRunner(${JSON.stringify(dialogScript)});
+      const rosterSelections=${JSON.stringify([null, invalidRoster, validRoster])};
+      options.dialogBridge=new WindowsDialogBridge((request,signal)=>{
+        if (request.title !== '실제 사번이 적힌 Excel 명부 선택') return nativeDialog(request,signal);
+        const path=rosterSelections.shift();
+        return Promise.resolve(path ? {ok:true,path} : {ok:true,cancelled:true});
+      });`;
+  }
+  const entry = `const realNow=Date.now;let offset=0;Date.now=()=>realNow()+offset;process.on('message',message=>{offset=message.clockOffsetMs;process.send({clockOffsetMs:offset});});const options=${JSON.stringify(serverOptions)};${selectRosterFixture}require(${JSON.stringify(serverScript)}).startServer(options);`;
   serverProcess = spawn(process.execPath, ['-e',entry], { cwd: repoRoot, env, windowsHide:true, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   for(const stream of ['stdout','stderr']) {
     const masker=artifactRegistry.stream(),file=path.join(resolvedOut,`server.${stream}.log`);
@@ -1885,6 +1913,33 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await page.locator('#btn-execute-db-restore').focus();await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'닫기','Tab stays in the modal');
     await page.keyboard.press('Shift+Tab');assert.equal(await page.evaluate(()=>document.activeElement?.id),'btn-execute-db-restore');
+    const execute = page.locator('#btn-execute-db-restore');
+    const initialTheme = await page.locator('html').getAttribute('data-theme');
+    const buttonStyle = () => execute.evaluate(button => {
+      const style = getComputedStyle(button);
+      const luminance = value => value.match(/\d+/g).slice(0, 3).map(Number).reduce((total, color, index) => {
+        const proportion = color / 255;
+        const linear = proportion <= 0.04045 ? proportion / 12.92 : ((proportion + 0.055) / 1.055) ** 2.4;
+        return total + linear * [0.2126, 0.7152, 0.0722][index];
+      }, 0);
+      const levels = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => b - a);
+      return { ratio: (levels[0] + 0.05) / (levels[1] + 0.05), background: style.backgroundColor, outline: style.outlineWidth, focused: button.matches(':focus-visible') };
+    });
+    const buttonColors = {};
+    for (const theme of ['light', 'dark']) {
+      await page.locator('html').evaluate((node, value) => node.setAttribute('data-theme', value), theme);
+      await page.mouse.move(2, 2);
+      await page.waitForFunction(() => getComputedStyle(document.getElementById('btn-execute-db-restore')).backgroundColor === 'rgb(171, 35, 49)');
+      const keyboard = await buttonStyle();
+      assert(keyboard.focused && parseFloat(keyboard.outline) >= 2 && keyboard.ratio >= 4.5, `${theme} keyboard focus must have a visible outline and readable text`);
+      await execute.hover();
+      await page.waitForFunction(() => getComputedStyle(document.getElementById('btn-execute-db-restore')).backgroundColor === 'rgb(132, 30, 43)');
+      const hover = await buttonStyle();
+      assert(hover.ratio >= 4.5, `${theme} hover must keep the button text readable`);
+      buttonColors[theme] = { focusedContrast: keyboard.ratio, hoveredContrast: hover.ratio };
+    }
+    await page.locator('html').evaluate((node, value) => value === null ? node.removeAttribute('data-theme') : node.setAttribute('data-theme', value), initialTheme);
+    extraEvidence[id].restoreButtonColors = buttonColors;
     const originalViewport=page.viewportSize();
     for(const size of [{width:1440,height:900},{width:1024,height:600},{width:390,height:844}]) {
       await page.setViewportSize(size);
@@ -2025,7 +2080,11 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await page.locator('#btn-check-db-requirements').click();await page.locator('#btn-generate-db-preview').click();
     await page.locator('.restore-flow-container .preview-alert-box.alert-danger').waitFor();
     assert.equal(await page.locator('.restore-flow-container .preview-alert-box').count(),1);
-    await page.locator('#btn-generate-db-preview').click();await sleep(300);
+    const retryResponse = page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/api/operations:preview-database-migration-update" && response.request().method() === "POST");
+    await page.locator('#btn-generate-db-preview').click();
+    assert.equal((await (await retryResponse).json()).ok, false, 'conflicting preview is rejected again');
+    await page.locator('.restore-flow-container .preview-alert-box.alert-danger').waitFor();
     assert.equal(await page.locator('.restore-flow-container .preview-alert-box').count(),1,'Retry preview clears prior preview error cleanly');
 
     await prepareRestore(page,v1ValidFile);
@@ -2033,6 +2092,40 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     const previewWarnText=await page.locator('#operations-db-preview-modal .alert-warning').innerText();
     assert.match(previewWarnText,/3건.*LEGACY-UNKNOWN-/s);
     await page.screenshot({path:path.join(capturesDir,'v1-legacy-preview-modal.png')});
+
+    const actionGuide=page.locator('#db-restore-action-guide');
+    const toggleGuide=page.getByRole('button',{name:'조치 방법 보기',exact:true});
+    const guideHeading=actionGuide.locator('#db-restore-guide-step');
+    const nextStep=actionGuide.getByRole('button',{name:'다음 단계',exact:true});
+    const previousStep=actionGuide.getByRole('button',{name:'이전 단계',exact:true});
+    assert.equal(await actionGuide.isHidden(),true);
+    await toggleGuide.click();
+    assert.equal(await toggleGuide.getAttribute('aria-expanded'),'true');
+    assert.match(await guideHeading.innerText(),/1 \/ 4 단계.*계정 준비/);
+    assert.match(await actionGuide.innerText(),/관리자 아이디와 비밀번호/);
+    assert.equal(await previousStep.isDisabled(),true);
+    assert.equal(await page.evaluate(()=>document.activeElement?.id),'db-restore-guide-step');
+    await nextStep.click();
+    assert.match(await guideHeading.innerText(),/2 \/ 4 단계.*Excel/);
+    await previousStep.click();
+    assert.match(await guideHeading.innerText(),/1 \/ 4 단계/);
+    await nextStep.click();
+    await actionGuide.getByRole('button',{name:'실적 폴더 위치 확인'}).click();
+    await page.locator('#input-pendingDir').waitFor({state:'visible'});
+    assert.equal(await page.evaluate(()=>document.activeElement?.id),'input-pendingDir');
+    await selectSettingsArea(page,'backup');
+    await page.locator('#btn-open-db-preview').click();
+    await toggleGuide.click();
+    assert.match(await guideHeading.innerText(),/2 \/ 4 단계/);
+    await nextStep.click();
+    assert.match(await guideHeading.innerText(),/3 \/ 4 단계/);
+    assert.match(await actionGuide.innerText(),/교체 두 글자/);
+    await nextStep.click();
+    assert.match(await guideHeading.innerText(),/4 \/ 4 단계.*별도 명부/);
+    assert.match(await actionGuide.innerText(),/사번 명부 파일 선택.*다음 미확인 항목/s);
+    await actionGuide.getByRole('button',{name:'미리보기로 돌아가기',exact:true}).click();
+    assert.equal(await actionGuide.isHidden(),true);
+    assert.equal(await toggleGuide.evaluate(button=>button===document.activeElement),true);
 
     await page.locator('#btn-execute-db-restore').click();await page.locator('.prompt-input').fill('교체');await page.locator('#btn-prompt-ok').click();
     await page.locator('#login-restore-completed').waitFor();
@@ -2044,16 +2137,21 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await page.reload();await page.locator('#login-restore-legacy-warning').waitFor();
     assert.equal(await page.locator('#login-restore-legacy-warning').count(),1,'Login legacy warning survives reload');
 
+    await page.getByRole('button',{name:'로그인 후 임시 사번 확인',exact:true}).click();
+    assert.equal(await page.evaluate(()=>document.activeElement?.id),'login-id');
+    assert.match(await page.locator('#login-restore-review-instructions').innerText(),/로그인 ID.*비밀번호.*로그인/s);
     await performNormalLogin(page,targetUrl,adminCreds,null,value=>artifactRegistry.register(value));await installCalls(page);
-    await page.locator('button[data-id="operations"]').click();await page.locator('.operations-settings-wrap').waitFor();
-    await selectSettingsArea(page,'backup');
+    await page.locator('#operations-legacy-identities-modal').waitFor();
+    assert.equal(await page.locator('button[data-id="operations"]').getAttribute('aria-current'),'page');
+    await page.locator('#settings-area-backup').waitFor({state:'visible'});
     await page.locator('.legacy-identity-alert.has-pending').waitFor();
     const cardText=await page.locator('.legacy-identity-alert').innerText();
     assert.match(cardText,/3건/);assert(!cardText.includes('3명'),'Summary must not confuse entries with person count');
-    await page.locator('#btn-open-legacy-identities').click();
     await page.locator('#operations-legacy-identities-modal').waitFor();
     const modalListTitle=await page.locator('.legacy-list-title').innerText();
     assert.match(modalListTitle,/미해결 3건.*전체 3건/);assert(!modalListTitle.includes('3명'));
+    await page.getByText('사번을 찾고 연결하는 방법',{exact:true}).click();
+    assert.match(await page.locator('.legacy-identity-help ol').innerText(),/예전 근무표.*연결 사유.*연결 두 글자.*나중에 이어서/s);
     const homonym1Btn=page.locator('.legacy-identity-option[data-work-dates="2024-08-11"]');
     const homonym2Btn=page.locator('.legacy-identity-option[data-work-dates="2024-08-12"]');
     assert.match(await homonym1Btn.innerText(),/2024-08-11.*본사/);
@@ -2066,16 +2164,40 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await homonym1Btn.click();
     const h1Id=await homonym1Btn.getAttribute('data-legacy-select');
     await page.waitForFunction(id=>document.activeElement?.id===`legacy-code-${id}`,h1Id);
-    await page.keyboard.type('EMP-UI-900');
+    const rosterButton = page.locator('#btn-select-legacy-employee-number-file');
+    const codeInput = page.getByPlaceholder('인력 관리에 등록된 실제 사번');
+    const resolutionCalls = await count('resolveLegacyIdentity');
+    await rosterButton.click();
+    await page.waitForFunction(() => !document.getElementById('btn-select-legacy-employee-number-file')?.disabled);
+    assert.equal(await codeInput.inputValue(), '', 'Cancelling must leave the input alone');
+    await rosterButton.click();
+    await page.locator('.legacy-employee-number-file .legacy-identity-error').waitFor();
+    assert.match(await page.locator('.legacy-employee-number-file .legacy-identity-error').innerText(), /사번 명부를 읽지 못했습니다/);
+    await rosterButton.click();
+    const sameNames = page.locator('.legacy-employee-number-matches li');
+    await sameNames.last().waitFor();
+    assert.equal(await sameNames.count(), 2, 'Only the same name and literal Excel values are shown');
+    assert.match(await sameNames.nth(0).innerText(), /EMP-UI-900.*사원 명부 시트 3행.*본사/);
+    assert.match(await sameNames.nth(1).innerText(), /00112.*사원 명부 시트 4행.*유성/);
+    assert.equal(await codeInput.inputValue(), '', 'Opening a roster must leave the input alone');
+    await page.getByRole('button', { name: /이 사번 입력 · EMP-UI-900/ }).click();
+    assert.equal(await codeInput.inputValue(), 'EMP-UI-900');
+    assert.equal(await count('resolveLegacyIdentity'), resolutionCalls, 'Selecting a row must not resolve the identity');
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(id=>document.activeElement?.id===`legacy-reason-${id}`,h1Id),true,'Tab moves to reason textarea');
     await page.keyboard.type('본사 8월 11일 확인');
     await page.locator('#btn-resolve-legacy-identity').click();
+    assert.equal(await count('resolveLegacyIdentity'), resolutionCalls, 'Confirmation must precede the write');
     await page.locator('.prompt-input').fill('연결');await page.locator('#btn-prompt-ok').click();
     await page.waitForFunction(()=>document.querySelector('.legacy-list-title')?.textContent?.includes('미해결 2건'));
     assert.equal(await page.locator('#btn-resolve-legacy-identity').isDisabled(),true);
     assert.match(await page.locator('.legacy-resolution-result').innerText(),/본사 8월 11일 확인/);
     assert.match(await page.locator('.legacy-identity-option[data-work-dates="2024-08-12"]').innerText(),/확인 필요/);
+    await page.getByRole('button',{name:'다음 미확인 항목',exact:true}).click();
+    await page.getByPlaceholder('인력 관리에 등록된 실제 사번').waitFor({state:'visible'});
+    assert.equal(await codeInput.inputValue(), '', 'The previous selection must not fill another identity');
+    assert.equal(await page.locator('#btn-resolve-legacy-identity').isEnabled(),true);
+    assert.match(await page.locator('.legacy-list-title').innerText(),/미해결 2건/);
     await page.keyboard.press('Escape');
     await page.locator('#operations-legacy-identities-modal').waitFor({state:'detached',timeout:5000});
 

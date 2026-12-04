@@ -293,9 +293,29 @@
 .db-restore-preview-content { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .db-restore-preview-summary { margin: 0; color: var(--text-sub, #64748b); line-height: 1.6; }
 #operations-db-preview-modal .preview-table-container { min-width: 0; }
-#operations-db-preview-modal .workforce-btn-danger { color: #fff; }
+#operations-db-preview-modal #btn-execute-db-restore {
+  color: #fff;
+  background: #ab2331;
+  border-color: #ab2331;
+}
+#operations-db-preview-modal #btn-execute-db-restore:not(:disabled):is(:hover, :active) {
+  background: #841e2b;
+  border-color: #841e2b;
+}
+#operations-db-preview-modal #btn-execute-db-restore:focus-visible {
+  outline: 2px solid var(--danger, #a12632);
+  outline-offset: 3px;
+}
 .check-details-list,
 .db-restore-preview-content ul { margin: 8px 0; padding-inline-start: 24px; }
+.restore-file-help { color: var(--text, #263c58); line-height: 1.6; }
+.restore-file-help summary { cursor: pointer; font-weight: 600; }
+.restore-action-guide { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line, #dce5f2); }
+.restore-guide-heading { margin: 0; font-size: 1em; }
+.restore-guide-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.restore-guide-actions [hidden] { display: none; }
+.restore-action-guide ol, .restore-file-help ol { margin: 8px 0; padding-inline-start: 24px; }
+.restore-action-guide li + li, .restore-file-help li + li { margin-top: 4px; }
 .db-restore-preview-content .alert-warning { padding: 12px 14px; border: 1px solid #e6cb93; border-radius: 8px; background: #fff8e9; line-height: 1.6; }
 
 /* 과거 인력은 경고 요약에서 별도 연결 창으로 이동한다. */
@@ -325,6 +345,10 @@
 .legacy-identity-status.is-pending { background:var(--theme-warning-bg,#fff1d5); color:var(--theme-warning,#96630d); }
 .legacy-identity-status.is-resolved { background:var(--success-bg,#edf8f1); color:var(--success,#238554); }
 .legacy-identity-detail { display:flex; flex-direction:column; gap:14px; min-width:0; padding:18px; border:1px solid var(--line,#dce5f2); border-radius:11px; background:var(--surface,#fff); }
+.legacy-employee-number-file { display:grid; justify-items:start; gap:8px; padding:12px 14px; border:1px solid var(--line,#dce5f2); border-radius:9px; overflow-wrap:anywhere; line-height:1.5; }
+.legacy-employee-number-file h4, .legacy-employee-number-file p { margin:0; }
+.legacy-employee-number-matches { display:grid; gap:8px; width:100%; max-height:180px; overflow:auto; padding:4px; margin:0; list-style:none; }
+.legacy-employee-number-matches li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
 .legacy-detail-heading h3 { margin:0; font-size:18px; }
 .legacy-current-code { margin:0; overflow-wrap:anywhere; color:var(--text-sub,#64748b); font-size:11px; line-height:1.5; }
 .legacy-identity-metrics { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
@@ -1558,20 +1582,6 @@ textarea.legacy-identity-input { min-height:84px; resize:vertical; }
   font: inherit;
 }
 .workforce-modal-overlay .modal-form .form-group { margin-bottom: 12px; }
-.operations-context-summary {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  height: 44px;
-  margin-bottom: 12px;
-  padding: 0 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--text-sub);
-  font-size: 13px;
-}
 
 .ops-holidays-workspace .ops-holidays-body > .ops-holiday-import-panel {
   box-sizing:border-box; flex:0 0 48%; min-width:0; padding:10px; border:1px solid var(--line); border-radius:10px;

@@ -14,6 +14,7 @@ import { SessionManager } from "../session";
 
 const mocks = vi.hoisted(() => ({
   listLegacyIdentities: vi.fn(() => []),
+  readLegacyEmployeeNumberFile: vi.fn(() => ({ fileName: "template.xlsx", rows: [] })),
   resolveLegacyIdentity: vi.fn(() => []),
   // app-settings-storage-service
   getStoredAppSettingsSnapshot: vi.fn(() => ({
@@ -102,6 +103,7 @@ const mocks = vi.hoisted(() => ({
 
   // release-history-service
   listReleaseHistory: vi.fn(() => []),
+  saveReleaseNote: vi.fn(() => "점검 완료"),
 
   // policy-history-service
   listPolicyHistory: vi.fn(() => ({
@@ -210,6 +212,7 @@ vi.mock("../../services/operations-storage-service", () => ({
 
 vi.mock("../../services/release-history-service", () => ({
   listReleaseHistory: mocks.listReleaseHistory,
+  saveReleaseNote: mocks.saveReleaseNote,
 }));
 
 const mockAdminSession: AuthSession = {
@@ -321,9 +324,11 @@ const dispatchAsAdmin = async (
 };
 
 vi.mock("../../services/legacy-identity-service", () => ({ listLegacyIdentities: mocks.listLegacyIdentities, resolveLegacyIdentity: mocks.resolveLegacyIdentity }));
+vi.mock("../../services/legacy-employee-number-file-service", () => ({ readLegacyEmployeeNumberFile: mocks.readLegacyEmployeeNumberFile }));
 
 const validArgsMap: Record<string, unknown[]> = {
   "operations:list-legacy-identities": [],
+  "operations:select-legacy-employee-number-file": [],
   "operations:resolve-legacy-identity": [{ identityId: "legacy-one", employeeCode: "1001", reason: "원부 확인", confirmationText: "연결" }],
   "operations:get-app-settings": [],
   "operations:save-app-settings": [{ autoBackupEnabled: true }],
@@ -345,6 +350,7 @@ const validArgsMap: Record<string, unknown[]> = {
   "operations:replace-holiday-calendar": [{ year: 2026, items: [] }],
   "operations:list-allowance-rate-versions": [2026],
   "operations:list-allowance-rate-history": [],
+  "operations:save-release-note": [{ version: "1.0.10", text: "점검 완료", previousText: "" }],
   "operations:list-release-history": [{ page: 1, pageSize: 10 }],
   "operations:save-allowance-rate-version": [{ versionLabel: "2026v1", changeReason: "정기조정" }],
   "operations:delete-allowance-rate-version": [{ rateVersionId: "rate-1" }],
@@ -405,6 +411,18 @@ type ChannelEffectDescriptor = {
 const channelEffectDescriptors: Record<string, ChannelEffectDescriptor> = {
   "operations:list-legacy-identities": {
     args: [], assertEffects: () => { expect(mocks.listLegacyIdentities).toHaveBeenCalledTimes(1); }
+  },
+  "operations:select-legacy-employee-number-file": {
+    args: [],
+    assertEffects: (env, _args, signal, body) => {
+      expect(env.dialogBridge.showDialog).toHaveBeenCalledExactlyOnceWith({
+        operation: "openFile", title: "실제 사번이 적힌 Excel 명부 선택",
+        filters: [{ name: "Excel 사번 명부", extensions: ["xlsx", "xlsm"] }],
+      }, signal);
+      expect(mocks.readLegacyEmployeeNumberFile).toHaveBeenCalledExactlyOnceWith("C:/selected/template.xlsx");
+      expect(body.data).toEqual({ fileName: "template.xlsx", rows: [] });
+      expect(mocks.resolveLegacyIdentity).not.toHaveBeenCalled();
+    },
   },
   "operations:resolve-legacy-identity": {
     args: validArgsMap["operations:resolve-legacy-identity"],
@@ -603,11 +621,15 @@ const channelEffectDescriptors: Record<string, ChannelEffectDescriptor> = {
       expect(mocks.listStoredAllowanceRateHistory).toHaveBeenCalledWith();
     },
   },
+  "operations:save-release-note": {
+    args: [{ version: "1.0.10", text: "점검 완료", previousText: "" }],
+    assertEffects: (env, args) => { expect(mocks.saveReleaseNote).toHaveBeenCalledWith(env.dataDir, args[0]); },
+  },
   "operations:list-release-history": {
     args: [{ page: 1, pageSize: 10 }],
-    assertEffects: (_env, args) => {
+    assertEffects: (env, args) => {
       expect(mocks.listReleaseHistory).toHaveBeenCalledTimes(1);
-      expect(mocks.listReleaseHistory).toHaveBeenCalledWith(args[0]);
+      expect(mocks.listReleaseHistory).toHaveBeenCalledWith(args[0], env.dataDir);
     },
   },
   "operations:save-allowance-rate-version": {
@@ -765,6 +787,8 @@ const channelEffectDescriptors: Record<string, ChannelEffectDescriptor> = {
 };
 
 const expectedDataDirChannels = [
+  "operations:list-release-history",
+  "operations:save-release-note",
   "operations:get-app-settings",
   "operations:save-app-settings",
   "operations:preview-database-migration-update",
@@ -782,17 +806,17 @@ describe("operations-routes", () => {
   });
 
   describe("C2 & RN1/RN2 contract counts (CN1, CN2)", () => {
-    it("verifies the final 117-contract aggregate registration accurately", () => {
+    it("verifies the 119-contract aggregate registration", () => {
       const { sessionManager } = setupTestEnv();
       const registry = assembleRoutes(sessionManager);
 
-      expect(CHANNEL_CONTRACTS).toHaveLength(117);
+      expect(CHANNEL_CONTRACTS).toHaveLength(119);
       expect(CORE_CHANNELS).toHaveLength(17);
-      expect(OPERATIONS_CHANNELS).toHaveLength(41);
+      expect(OPERATIONS_CHANNELS).toHaveLength(43);
 
       const registered = registry.getRegisteredChannels();
-      expect(registered).toHaveLength(117);
-      expect(new Set(registered).size).toBe(117);
+      expect(registered).toHaveLength(119);
+      expect(new Set(registered).size).toBe(119);
       expect(registry.has("allowance:open-document-folder")).toBe(true);
 
       for (const channel of CORE_CHANNELS) {
@@ -807,14 +831,14 @@ describe("operations-routes", () => {
       }
     });
 
-    it("verifies registerOperationsRoutes registers exactly 41 channels independently", () => {
+    it("verifies registerOperationsRoutes registers exactly 43 channels independently", () => {
       const { sessionManager } = setupTestEnv();
       const registry = new RouteRegistry(sessionManager);
       registerOperationsRoutes(registry, sessionManager);
 
       const registered = registry.getRegisteredChannels();
-      expect(registered).toHaveLength(41);
-      expect(new Set(registered).size).toBe(41);
+      expect(registered).toHaveLength(43);
+      expect(new Set(registered).size).toBe(43);
       for (const channel of OPERATIONS_CHANNELS) {
         expect(registry.has(channel)).toBe(true);
       }
@@ -878,7 +902,7 @@ describe("operations-routes", () => {
       expect(literalActivityKeys).toEqual(manifestActivityKeys);
     });
 
-    it("dispatches all 41 operations channels independently, verifying exact service effects and activity logs (23 tracked, 18 untracked)", async () => {
+    it("dispatches all 43 operations channels independently, verifying exact service effects and activity logs (23 tracked, 20 untracked)", async () => {
       for (const channel of OPERATIONS_CHANNELS) {
         vi.clearAllMocks();
         const env = setupTestEnv();
@@ -1015,6 +1039,14 @@ describe("operations-routes", () => {
       expect(mocks.getStoredAppSettingsSnapshot).toHaveBeenCalledTimes(0);
       expect(env.dialogBridge.showDialog).toHaveBeenCalledTimes(0);
       expect(env.accessLogSpy).toHaveBeenCalledTimes(0);
+    });
+
+    it("blocks a non-admin from opening the reference file picker", async () => {
+      const env = setupTestEnv(mockUserSession);
+      const { result } = await dispatchAsAdmin(assembleRoutes(env.sessionManager), "operations:select-legacy-employee-number-file", [], env);
+      expect(result?.body).toMatchObject({ ok: false, errorCode: "AUTH_FORBIDDEN" });
+      expect(env.dialogBridge.showDialog).not.toHaveBeenCalled();
+      expect(mocks.readLegacyEmployeeNumberFile).not.toHaveBeenCalled();
     });
   });
 
@@ -1218,17 +1250,17 @@ describe("operations-routes", () => {
     });
   });
 
-  describe("R2-4. dataDir 9 channels isolated propagation verification (RN5, CN9)", () => {
+  describe("R2-4. dataDir 11 channels isolated propagation verification (RN5, CN9)", () => {
     it("matches dataDir literal channels with manifest usesDataDir channels exactly", () => {
       const dataDirContracts = CHANNEL_CONTRACTS.filter(
         (c) => c.group === "operations" && c.usesDataDir,
       );
-      expect(dataDirContracts).toHaveLength(9);
+      expect(dataDirContracts).toHaveLength(11);
       const manifestDataDirKeys = dataDirContracts.map((c) => c.channel).sort();
       expect(expectedDataDirChannels).toEqual(manifestDataDirKeys);
     });
 
-    it("verifies sentinel dataDir is passed to all 9 usesDataDir channels in isolated runs", async () => {
+    it("verifies sentinel dataDir is passed to all 11 usesDataDir channels in isolated runs", async () => {
       for (const channel of expectedDataDirChannels) {
         vi.clearAllMocks();
         const env = setupTestEnv();
@@ -1241,6 +1273,12 @@ describe("operations-routes", () => {
 
         // Check channel-specific isolated service invocation with sentinel dataDir
         switch (channel) {
+          case "operations:list-release-history":
+            expect(mocks.listReleaseHistory).toHaveBeenCalledWith(args[0], env.dataDir);
+            break;
+          case "operations:save-release-note":
+            expect(mocks.saveReleaseNote).toHaveBeenCalledWith(env.dataDir, args[0]);
+            break;
           case "operations:get-app-settings":
             expect(mocks.getStoredAppSettingsSnapshot).toHaveBeenCalledTimes(1);
             expect(mocks.getStoredAppSettingsSnapshot).toHaveBeenCalledWith({ userDataPath: env.dataDir });

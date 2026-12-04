@@ -26,6 +26,7 @@ export interface ReleaseManifestSection {
 
 export interface ReleaseManifest {
   version: string;
+  localNote?: string;
   required: boolean;
   headline: string;
   summary?: string;
@@ -43,6 +44,7 @@ export interface ReleaseNotesBundle {
 
 export interface UpdateStateSnapshot {
   enabled: boolean;
+  checksOnLaunch?: boolean;
   status: AppUpdateStatus;
   currentVersion: string;
   targetVersion?: string;

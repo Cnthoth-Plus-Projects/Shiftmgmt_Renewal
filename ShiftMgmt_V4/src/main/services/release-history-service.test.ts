@@ -1,12 +1,29 @@
 import { describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import {
   listReleaseHistory,
   listReleaseNotesBetweenVersions,
-  parseReleaseManifest
+  parseReleaseManifest,
+  saveReleaseNote
 } from "./release-history-service";
 
 describe("release-history-service", () => {
+  it("persists version notes separately, rejects stale edits and clears a saved note", () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-notes-"));
+    try {
+      const version = "1.0.10";
+      expect(saveReleaseNote(root, { version, text: "설치 확인", previousText: "" })).toBe("설치 확인");
+      expect(listReleaseHistory({ keyword: "설치 확인" }, root).find(item => item.version === version)?.localNote).toBe("설치 확인");
+      expect(() => saveReleaseNote(root, { version, text: "이전 창", previousText: "" })).toThrow("다른 창");
+      expect(() => saveReleaseNote(root, { version: "999.0.0", text: "x", previousText: "" })).toThrow("버전을");
+      expect(saveReleaseNote(root, { version, text: "", previousText: "설치 확인" })).toBe("");
+      expect(JSON.parse(readFileSync(path.join(root, "release-notes.json"), "utf8"))).toEqual({});
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("parses the extended release manifest shape", () => {
     const parsed = parseReleaseManifest({
       version: "0.4.6",

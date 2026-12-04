@@ -163,7 +163,8 @@ export interface OperationsProgress {
   ratioPercent: number;
   isEmpty: boolean;
   label: string;
-  unassignedSites: Array<{ siteId: string; siteName: string }>;
+  unassignedSites: Array<{ siteId: string; siteName: string; scheduleId: string }>;
+  unscheduledSites: Array<{ siteId: string; siteName: string }>;
 }
 
 export function calculateOperationsProgress(params: {
@@ -205,18 +206,20 @@ export function calculateOperationsProgress(params: {
       isEmpty: true,
       label: "운영 0/0 단계",
       unassignedSites: [],
+      unscheduledSites: [],
     };
   }
 
   let completedSteps = 0;
-  const unassignedSites: Array<{ siteId: string; siteName: string }> = [];
+  const unassignedSites: OperationsProgress["unassignedSites"] = [];
+  const unscheduledSites: OperationsProgress["unscheduledSites"] = [];
 
   for (const siteId of targetSiteIds) {
     const siteSchedules = currentMonthSchedules.filter((sch) => sch.siteId === siteId);
     const hasSchedule = siteSchedules.length > 0;
 
     if (!hasSchedule) {
-      // 단계 ① 미완료 -> 단계 ②도 불가
+      unscheduledSites.push({siteId, siteName: siteNameMap.get(siteId) || siteId});
       continue;
     }
 
@@ -235,6 +238,7 @@ export function calculateOperationsProgress(params: {
       unassignedSites.push({
         siteId,
         siteName: siteNameMap.get(siteId) || siteId,
+        scheduleId: [...siteSchedules].sort((a, b) => b.generatedAt.localeCompare(a.generatedAt) || b.id.localeCompare(a.id))[0].id,
       });
     }
   }
@@ -248,6 +252,7 @@ export function calculateOperationsProgress(params: {
     isEmpty: false,
     label: `운영 ${completedSteps}/${totalSteps} 단계`,
     unassignedSites,
+    unscheduledSites,
   };
 }
 
@@ -421,7 +426,10 @@ export function calculateSettlementProgress(params: {
   };
 }
 
+import type { WorkflowTarget } from "./workflow-guide";
+
 export interface HomeTodoItem {
+  destination?: WorkflowTarget;
   id: string;
   type:
     | "pending-performance"
@@ -467,6 +475,8 @@ export function determineHomeTodos(params: {
   if (kpis && kpis.pendingCount > 0) {
     todos.push({
       id: "todo-pending-perf",
+      destination: {menu: "performance-intake", month: scheduleMonth, fromHome: true},
+      actionLabel: "대기 실적 보기",
       type: "pending-performance",
       title: `대기 실적 ${kpis.pendingCount}건`,
       icon: "fact_check",
@@ -480,6 +490,8 @@ export function determineHomeTodos(params: {
     for (const site of operations.unassignedSites) {
       todos.push({
         id: `todo-unreleased-${site.siteId}`,
+        destination: {menu: "schedule-create", target: {siteId: site.siteId, month: scheduleMonth, scheduleId: site.scheduleId, fromHome: true}},
+        actionLabel: "해당 근무표 열기",
         type: "unreleased-schedule",
         title: `${monthNum}월 근무표 미배포 — ${site.siteName}`,
         icon: "calendar_month",
@@ -530,6 +542,8 @@ export function determineHomeTodos(params: {
   if (settlement && settlement.unapprovedCount > 0) {
     todos.push({
       id: "todo-unapproved-calc",
+      destination: {menu: "allowance-calc", month: scheduleMonth, status: "pending", fromHome: true},
+      actionLabel: "검토할 수당 열기",
       type: "unapproved-calculation",
       title: `대기 수당 ${settlement.unapprovedCount}건`,
       icon: "payments",
@@ -541,6 +555,8 @@ export function determineHomeTodos(params: {
   if (settlement && settlement.step1Passed && !settlement.step2Passed) {
     todos.push({
       id: "todo-unapproved-proposal",
+      destination: {menu: "allowance-calc", month: scheduleMonth, status: "approved", fromHome: true},
+      actionLabel: "이 달 품의 대상 열기",
       type: "unapproved-proposal",
       title: "품의 미승인",
       icon: "description",

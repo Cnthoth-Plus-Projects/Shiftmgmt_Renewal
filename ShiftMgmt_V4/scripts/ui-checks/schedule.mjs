@@ -14,6 +14,7 @@ import { checkServerHealth } from "../lib/ui-check.mjs";
 import { findChrome } from "../lib/find-chrome.mjs";
 import { seedBootstrapSecrets } from "../lib/artifact-privacy.mjs";
 import { performNormalLogin } from "./access-history-negative.mjs";
+import { verifyScheduleGuidance } from "./workflow-guidance.mjs";
 import { seedScheduleFixtures } from "./schedule-fixtures.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -47,7 +48,7 @@ fs.mkdirSync(userDataDir, { recursive: true });
 const resourcesDir = path.join(os.tmpdir(), "shiftmgmt-sched-res-" + crypto.randomUUID().replace(/-/g, "").slice(0, 10));
 fs.mkdirSync(resourcesDir, { recursive: true });
 
-const plannedScenarios = Array.from({ length: 17 }, (_, i) => `S${String(i + 1).padStart(2, "0")}`).filter(
+const plannedScenarios = Array.from({ length: 18 }, (_, i) => `S${String(i + 1).padStart(2, "0")}`).filter(
   (id) => !focusIDs.size || focusIDs.has(id),
 );
 const completedScenarios = [];
@@ -193,6 +194,8 @@ async function main() {
     // 메뉴 클릭하여 근무표 화면 진입
     await page.click("button[data-id=\"schedule-create\"]");
     await page.waitForSelector("#schedule-screen", { timeout: 10000 });
+    const summaryToggle = page.getByRole("button", {name: "근무표 요약 보기", exact: true});
+    if (await summaryToggle.isVisible()) await summaryToggle.click();
     await page.waitForSelector(".schedule-kpi-card", { timeout: 15000 });
 
     proof = { controlled: {}, files: representativeFiles, layouts: [], roles: [], pages: {} };
@@ -447,6 +450,7 @@ async function main() {
     for (let i = 0; i < sourceMap.sources.length; i++) assert.equal(fs.readFileSync(path.resolve(path.dirname(sourceMapPath), sourceMap.sources[i]),'utf8'), sourceMap.sourcesContent[i], `sourceMap ${sourceMap.sources[i]}`);
     const actualExports = take(await api('listSchedulePlanExports'), 'all real files'); for (const record of actualExports) { assert(fs.existsSync(record.outputPath)); if (record.publishedPath) assert(fs.existsSync(record.publishedPath)); }
     proof.sourceBinding = { servedSha256: hash(await response.body()), sourceMapSources: sourceMap.sources.length, actualFiles: actualExports.length };
+    await run("S18", () => verifyScheduleGuidance({page, browser, targetUrl, capturesDir}));
     assert.equal(unexpectedErrors.length, 0, JSON.stringify(unexpectedErrors));
     if (!focusIDs.size) assert(Object.values(expectedRejections).every(Boolean), 'all N01–N12 must have actual assertions');
     const summary = { completedScenarios, failedScenarios, unexpectedErrors, expectedRejections, totalPassed: completedScenarios.length, allPlannedPassed: completedScenarios.length === plannedScenarios.length && !failedScenarios.length, unexpectedErrorsCount: unexpectedErrors.length, url: targetUrl, fixture: seedResult, proof };

@@ -13,6 +13,7 @@ import { checkServerHealth } from "../lib/ui-check.mjs";
 import { findChrome } from "../lib/find-chrome.mjs";
 import { seedBootstrapSecrets } from "../lib/artifact-privacy.mjs";
 import { seedAllowanceFixtures } from "./allowance-fixtures.mjs";
+import { setAdditionalFiltersOpen, verifyFirstProposalReview } from "./workflow-guidance.mjs";
 
 const startTime = new Date().toISOString();
 const startMs = Date.now();
@@ -361,8 +362,10 @@ async function run() {
       await page.locator("#sel-allowance-month").selectOption(month);
       await page.locator("#sel-allowance-site").selectOption("all");
       await page.locator("#sel-allowance-status").selectOption("all");
+      await setAdditionalFiltersOpen(page, true);
       await page.locator("#sel-allowance-worktype").selectOption("all");
       await page.locator("#sel-allowance-payout").selectOption("all");
+      await setAdditionalFiltersOpen(page, false);
       if ((await page.locator("#inp-allowance-search").inputValue()) !== "") {
         await page.locator("#inp-allowance-search").fill("");
         await page.locator("#inp-allowance-search").press("Enter");
@@ -620,6 +623,7 @@ async function run() {
       assert.equal(await page.locator("#btn-allowance-number-1").getAttribute("aria-current"), "page");
 
       await page.locator("#sel-allowance-site").selectOption("all");
+      await setAdditionalFiltersOpen(page, true);
       await page.locator("#sel-allowance-worktype").selectOption("overtime");
       assert.ok((await page.locator(".allowance-data-row").count()) > 0);
 
@@ -756,6 +760,7 @@ async function run() {
     });
 
     await step("S07", async () => {
+      await verifyFirstProposalReview(page);
       await resetFilters("2026-05");
       await page.locator("#sel-allowance-status").selectOption("pending");
       const beforeApprovals = take(await api("listAllowanceApprovalHistory")).length;
@@ -775,6 +780,10 @@ async function run() {
       assert.equal(afterCalcs.find(c => c.id === targetId)?.status, "approved");
       assert.equal(afterApprovals, beforeApprovals + 1, "Single review creates exactly 1 history row");
       if (!expectedRejections.N02) neg("N02", { singleApprovalHistoryIncrement: 1 });
+      await page.getByRole("button", { name: "이 달 품의 대상 보기" }).click();
+      assert.equal(await page.locator("#sel-allowance-month").inputValue(), "2026-05");
+      assert.equal(await page.locator("#sel-allowance-status").inputValue(), "approved");
+      assert.equal(await page.locator(".chk-allowance-row:checked").count(), 0);
 
       await resetFilters("2026-05");
       return { targetId, historyBefore: beforeApprovals, historyAfter: afterApprovals };

@@ -846,3 +846,39 @@
 .schedule-month-pane .schedule-day-team[data-duty="O"],
 .schedule-month-pane .schedule-day-team[data-duty="OFF"],
 .schedule-month-pane .schedule-day-team[data-duty="X"] { background:#e9edf2; }
+
+/* Guided preparation and the existing save action share the same reading order. */
+#schedule-screen > .schedule-home-return {
+  align-self: flex-start;
+  height: auto;
+  min-height: 32px;
+  padding: .25rem .6rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: .875rem;
+}
+.schedule-empty-container:has(.schedule-preparation-guide) {
+  display: block;
+  padding: clamp(.7rem, 2vw, 1.35rem);
+  text-align: start;
+}
+.schedule-preparation-guide, .schedule-preview-next {
+  padding: .9rem 1.1rem;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 9px;
+  background: var(--accent-subtle);
+  color: var(--text);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.schedule-empty-container .schedule-preparation-guide { display: grid; justify-items: start; gap: .45rem; margin: 0; }
+.schedule-preparation-guide > .schedule-guide-scope { font-size: .875rem; color: var(--accent); font-weight: 650; }
+.schedule-preparation-guide h3, .schedule-preview-next h3 { margin: 0; font-size: 1.0625rem; line-height: 1.45; }
+.schedule-preparation-guide p, .schedule-preview-next p { margin: 0; line-height: 1.6; font-size: .9375rem; color: var(--text-sub); }
+.schedule-preparation-guide textarea { max-width: 40rem; min-width: 0; padding: .5rem .7rem; border: 1px solid var(--line-strong); border-radius: 7px; font: inherit; }
+.schedule-preparation-guide [role="status"]:empty { display: none; }
+.schedule-preview-next { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.25rem; }
+#schedule-screen :is(.schedule-preview-next,.schedule-preparation-guide) button { min-height: 44px; height: auto; padding: .5rem 1rem; border-radius: 8px; font-size: .9375rem; }
+#schedule-screen :is(.schedule-home-return,.schedule-preview-next button,.schedule-preparation-guide button):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }

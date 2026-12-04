@@ -462,3 +462,56 @@
   border-width: 0;
 }
 
+
+/* Keep the first schedule action separate from the three progress indicators. */
+#home-schedule-start {
+  display: grid;
+  grid-template-columns: minmax(15rem, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: .5rem 1rem;
+  padding: .5rem .75rem;
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.home-schedule-intro { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .65rem; }
+#home-schedule-start .home-schedule-month { margin: 0; color: var(--accent); font-size: .8125rem; font-weight: 650; }
+.home-schedule-intro h2 { margin: 0; font-size: 1.125rem; line-height: 1.45; }
+.home-schedule-intro .workflow-details { flex-basis: 100%; }
+.home-schedule-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .25rem .65rem;
+  padding: .35rem .6rem;
+  border-radius: 7px;
+  background: var(--accent-subtle);
+}
+.home-schedule-action :is(label, h3, p) { margin: 0; font-size: .875rem; line-height: 1.45; }
+.home-schedule-action label, .home-schedule-action h3 { font-weight: 650; }
+.home-schedule-action :is(label, p, textarea) { grid-column: 1 / -1; }
+.home-schedule-action :is(select, textarea) {
+  min-width: 0;
+  width: 100%;
+  padding: .35rem .6rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: .875rem;
+}
+.home-schedule-action select { min-height: 36px; }
+.home-schedule-action textarea { resize: vertical; }
+.home-schedule-action button { min-height: 38px; height: auto; padding: .4rem .8rem; border-radius: 7px; font-size: .875rem; }
+.home-schedule-action [role="status"]:empty { display: none; }
+#home-schedule-start :is(select, button, textarea):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) {
+  #home-schedule-start { grid-template-columns: minmax(0, 1fr); }
+  .home-schedule-action { grid-template-columns: minmax(0, 1fr); }
+  .home-schedule-action button { width: 100%; }
+}

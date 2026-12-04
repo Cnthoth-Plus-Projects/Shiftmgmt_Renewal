@@ -30,6 +30,19 @@ function legacyInstaller(root, target, data, desktop) {
   return ps("& (Join-Path $env:SM_PACKAGE 'scripts\\fresh-install.ps1') -InstallRoot $env:SM_TARGET -DataRoot $env:SM_DATA -DesktopDirectory $env:SM_DESKTOP; exit $LASTEXITCODE", { SM_PACKAGE: root, SM_TARGET: target, SM_DATA: data, SM_DESKTOP: desktop });
 }
 let installAttempt = 0;
+const installerOwner = String.raw`HKCU:\Software\ShiftMgmt\Installer\9C321097-0511-4AF6-9E41-AE16F519C703`;
+const uninstallKey = String.raw`HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9C321097-0511-4AF6-9E41-AE16F519C703}_is1`;
+const testDataPath = path.join(work, "사용자 자료");
+function uninstallTestCopy() {
+  const uninstaller = path.join(metadataDir, "unins000.exe");
+  if (!setupExe || !existsSync(uninstaller)) return false;
+  const registered = ps("[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-ItemProperty -LiteralPath $env:SM_OWNER -ErrorAction Stop).DataRoot", { SM_OWNER: installerOwner });
+  assert.equal(registered.status, 0);
+  assert.equal(path.resolve(registered.stdout.trim()), testDataPath, "검증용 설치의 자료 위치 확인");
+  const result = spawnSync(uninstaller, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], { windowsHide: true, timeout: 120_000 });
+  assert.equal(result.status, 0, "검증용 설치 제거");
+  return true;
+}
 const metadataDir = path.join(work, "EXE 제거 정보");
 const startMenuDir = path.join(work, "테스트 시작 메뉴");
 function installer(root, target, data, desktop) {
@@ -76,6 +89,10 @@ async function stop() {
   child = undefined;
 }
 try {
+  if (setupExe) {
+    const clean = ps("if ((Test-Path -LiteralPath $env:SM_OWNER) -or (Test-Path -LiteralPath $env:SM_UNINSTALL)) { exit 1 }", { SM_OWNER: installerOwner, SM_UNINSTALL: uninstallKey });
+    assert.equal(clean.status, 0, "기존 EXE 설치가 있는 Windows 계정에서는 설치 시험을 실행할 수 없습니다.");
+  }
   const expectedZipHash = readFileSync(path.join(path.dirname(zip), "SHA256SUMS.txt"), "utf8").trim().split(/\s+/)[0];
   assert.equal(sha256(readFileSync(zip)), expectedZipHash);
   passed("ZIP SHA256");
@@ -89,7 +106,7 @@ try {
   assert.ok(!existsSync(path.join(packageRoot, "node_modules/typescript")));
   passed("운영 자료·자격정보·개발 의존성 제외");
   const target = path.join(work, "프로그램 설치");
-  const data = path.join(work, "사용자 자료");
+  const data = testDataPath;
   const desktop = path.join(work, "테스트 바탕 화면");
   mkdirSync(desktop);
   const startFile = path.join(packageRoot, "START.cmd");
@@ -137,6 +154,23 @@ try {
   assert.equal(health.node, manifest.nodeVersion);
   assert.ok(!existsSync(path.join(work, "must-not-use.sqlite")));
   passed("포함된 Node·설치 데이터 경로·health 판 번호");
+  const shortcutMessage = ps(`
+    $ErrorActionPreference='Stop'; [Console]::OutputEncoding = New-Object Text.UTF8Encoding
+    $shell=New-Object -ComObject WScript.Shell
+    $link=$shell.CreateShortcut($env:SM_SHORTCUT)
+    $link.Description='outdated version'; $link.Save()
+    $version=& (Join-Path $env:SM_TARGET 'scripts\\desktop-launcher.ps1') -InstallRoot $env:SM_TARGET -DesktopDirectory $env:SM_DESKTOP -RefreshOnly
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $link=$shell.CreateShortcut($env:SM_SHORTCUT)
+    @{version=$version; description=$link.Description; arguments=$link.Arguments} | ConvertTo-Json -Compress
+  `, { SM_SHORTCUT: shortcut, SM_TARGET: target, SM_DESKTOP: desktop, SHIFTMGMT_PORT: String(port) });
+  assert.equal(shortcutMessage.status, 0, shortcutMessage.stderr);
+  assert.deepEqual(JSON.parse(shortcutMessage.stdout.trim()), {
+    version: manifest.version,
+    description: `교대근무관리 시스템 ${manifest.version}`,
+    arguments: shortcutData.arguments,
+  });
+  passed("실행 중인 검증된 버전으로 바탕화면 바로가기 갱신");
   const db = new DatabaseSync(path.join(data, "data/shiftmgmt.sqlite"), { readOnly: true });
   for (const table of ["employees", "performance_files", "performance_entries", "performance_approvals", "allowance_calculations", "performance_return_history"]) assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0, table);
   assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
@@ -175,6 +209,17 @@ try {
   assert.equal(session.ok, true);
   assert.equal(session.data.passwordChangeRequired, false);
   await page.screenshot({ path: path.join(work, "fresh-install-dashboard.png"), fullPage: true });
+  await page.locator('.nav-list button[data-id="access-history"]').click();
+  await page.getByRole("button", { name: "패치노트", exact: true }).click();
+  const notesPanel = page.getByRole("region", { name: "패치노트" });
+  await notesPanel.getByText("버전 " + manifest.version, { exact: true }).waitFor();
+  const noteInput = notesPanel.getByLabel("이 PC의 관리자 패치 기록");
+  await noteInput.fill("새 PC 설치 시험");
+  await notesPanel.getByRole("button", { name: "기록 저장" }).click();
+  await notesPanel.getByText("이 버전의 기록을 저장했습니다.").waitFor();
+  await page.getByRole("button", { name: "활동 기록", exact: true }).click();
+  assert.equal(await notesPanel.isVisible(), false);
+  passed("설치된 패치노트 열기·관리자 기록 저장·활동 기록 복귀");
   assert.deepEqual(errors, []);
   passed("비밀번호 변경 후 화면 진입·초기 관리자 비밀번호 폐기·화면 오류 0");
   await context.close();
@@ -192,8 +237,22 @@ try {
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await page.locator(".app-shell").waitFor({ timeout: 20_000 });
   passed("재실행·변경된 비밀번호 로그인·임시 비밀번호 재노출 없음");
+  await page.locator('.nav-list button[data-id="access-history"]').click();
+  await page.getByRole("button", { name: "패치노트", exact: true }).click();
+  const savedNote = page.getByLabel("이 PC의 관리자 패치 기록");
+  await savedNote.waitFor();
+  assert.equal(await savedNote.inputValue(), "새 PC 설치 시험");
+  passed("재실행 후 버전별 관리자 패치 기록 유지");
   await context.close();
   await stop();
+  if (setupExe) {
+    const databasePath = path.join(data, "data/shiftmgmt.sqlite");
+    const before = sha256(readFileSync(databasePath));
+    assert.ok(uninstallTestCopy());
+    assert.equal(sha256(readFileSync(databasePath)), before);
+    assert.ok(!existsSync(path.join(target, "START.vbs")));
+    passed("EXE 제거 후 DB 원본 해시 보존");
+  }
   const report = { ok: true, version: manifest.version, sourceCommit: manifest.sourceCommit, zip, zipSha256: expectedZipHash, checks, chromeVersion: chrome.version, work, recordedAt: new Date().toISOString(), ...(setupExe ? { setupExe, installerSha256: sha256(readFileSync(setupExe)), installedRoot: target, dataRoot: data, desktop, startMenuDir, metadataDir, setupAttempts: installAttempt } : {}) };
   writeFileSync(path.join(work, "assessment.json"), JSON.stringify(report, null, 2) + "\n");
   // 공개 검증 요약에는 로컬 경로·비밀번호·화면 캡처를 넣지 않는다.
@@ -206,4 +265,5 @@ try {
 } finally {
   if (browser) await browser.close();
   if (child && child.exitCode === null) { try { await stop(); } catch { child.kill(); } }
+  if (setupExe && existsSync(path.join(metadataDir, "unins000.exe"))) uninstallTestCopy();
 }

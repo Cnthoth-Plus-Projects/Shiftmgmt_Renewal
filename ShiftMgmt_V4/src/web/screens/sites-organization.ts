@@ -23,6 +23,10 @@ export interface SitesOrganizationOptions {
   stagedMoves: StagedAssignmentMove[];
   onUpdateMoves: (moves: StagedAssignmentMove[]) => void;
   onNavigateWorkforce: () => void;
+  assignmentDate?: string;
+  onDateChange: (date: string) => void;
+  onRegisterEmployee: (trigger: HTMLElement) => void;
+  registeredEmployee: string;
 }
 
 export class SitesOrganization {
@@ -34,6 +38,7 @@ export class SitesOrganization {
   private onUpdateMoves: (moves: StagedAssignmentMove[]) => void;
   private onNavigateWorkforce: () => void;
 
+  private options: SitesOrganizationOptions;
   private poolScope = "all";
   private poolKeyword = "";
   private poolPage = 1;
@@ -48,6 +53,7 @@ export class SitesOrganization {
   public destroy():void {this.disposed=true;this.settingsDialog.close();this.resizeObserver?.disconnect();}
 
   constructor(options: SitesOrganizationOptions) {
+    this.options = options;
     this.container = options.container;
     this.draft = options.draft;
     this.allEmployees = options.allEmployees;
@@ -55,7 +61,7 @@ export class SitesOrganization {
     this.stagedMoves = [...options.stagedMoves];
     this.onUpdateMoves = options.onUpdateMoves;
     this.onNavigateWorkforce = options.onNavigateWorkforce;
-    this.assignmentStartDate = options.stagedMoves.find(m=>m.startDate)?.startDate || options.draft.effectiveFrom || "";
+    this.assignmentStartDate = options.assignmentDate ?? (options.stagedMoves.find(m=>m.startDate)?.startDate || options.draft.effectiveFrom || "");
   }
 
   private placements(): Map<string,string> {
@@ -99,8 +105,22 @@ export class SitesOrganization {
     this.container.replaceChildren();const wrapper=document.createElement("div");wrapper.className="sites-org-layout sites-org-dense";
     const pool=document.createElement("section");pool.className="sites-wizard-card sites-org-pool";pool.tabIndex=0;pool.setAttribute("aria-label","인력 풀. 선택한 인력을 Enter로 되돌리기");
     pool.innerHTML=`<div class="sites-org-pool-heading"><b>인력 풀 <small>배정 대기</small></b><button type="button" class="btn-secondary" id="btn-goto-workforce">인력 관리</button></div><label class="sites-org-date">배정 시작일<input type="date" id="inp-org-assign-date" class="sites-form-input" value="${this.assignmentStartDate}" /></label><select class="sites-form-select" aria-label="배정 가능 인력 범위"><option value="all">전체 재직 인력</option><option value="unassigned">미배정 인력</option><option value="other">다른 근무지 인력</option></select><input class="sites-form-input" placeholder="사번/이름 검색" /><p class="sites-org-drag-help">조로 드래그하여 배정 · 이곳으로 되돌려 해제</p>`;
+    const register = document.createElement("button");
+    register.type = "button";
+    register.className = "btn-secondary";
+    register.textContent = "목록에 없는 직원 등록";
+    register.addEventListener("click", () => this.options.onRegisterEmployee(register));
+    pool.querySelector(".sites-org-pool-heading")!.append(register);
+    if (this.options.registeredEmployee) {
+      const status = document.createElement("p");
+      status.id = "org-registration-result";
+      status.tabIndex = -1;
+      status.setAttribute("role", "status");
+      status.textContent = `${this.options.registeredEmployee} 직원 정보를 저장했습니다. 인력 풀에서 직원을 선택하고 근무할 조를 누른 뒤 최종 저장해 주세요. 근무지 작성을 취소해도 등록한 직원은 남습니다.`;
+      pool.prepend(status);
+    }
     pool.querySelector("#btn-goto-workforce")!.addEventListener("click",()=>this.onNavigateWorkforce());
-    pool.querySelector<HTMLInputElement>("#inp-org-assign-date")!.addEventListener("change",e=>{this.assignmentStartDate=(e.target as HTMLInputElement).value;this.stagedMoves=this.stagedMoves.map(m=>m.orderOnly?m:{...m,startDate:this.assignmentStartDate});this.onUpdateMoves([...this.stagedMoves]);});
+    pool.querySelector<HTMLInputElement>("#inp-org-assign-date")!.addEventListener("change",e=>{this.assignmentStartDate=(e.target as HTMLInputElement).value;this.options.onDateChange(this.assignmentStartDate);this.stagedMoves=this.stagedMoves.map(m=>m.orderOnly?m:{...m,startDate:this.assignmentStartDate});this.onUpdateMoves([...this.stagedMoves]);});
     const scope=pool.querySelector("select")!;scope.value=this.poolScope;scope.addEventListener("change",()=>{this.poolScope=scope.value;this.poolPage=1;this.render();});
     const search=pool.querySelector<HTMLInputElement>('input[placeholder]')!;search.value=this.poolKeyword;search.addEventListener("input",()=>{this.poolKeyword=search.value;this.poolPage=1;this.render();});
     if(this.warningMessage){const warning=document.createElement("div");warning.className="sites-editor-alert";warning.setAttribute("role","alert");warning.textContent=this.warningMessage;pool.append(warning);this.warningMessage="";}

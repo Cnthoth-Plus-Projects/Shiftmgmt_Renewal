@@ -1,4 +1,5 @@
 import type { AuthSession, EmployeeRecord, SiteRecord } from "../../shared/domain/model";
+import { canPerformAction } from "../../shared/domain/authorization";
 import type {
   PerformanceFileSyncStateSnapshot,
   PerformanceStartupRecoveryStatusSnapshot,
@@ -19,7 +20,11 @@ import {
   type SettlementProgress,
 } from "./home-model";
 
+import { copyGuidance, guideButton, guideDetails, guideSteps, type OpenWorkflow, type ScheduleTarget } from "./workflow-guide";
+
 export interface HomeScreenOptions {
+  scheduleSelection?: Pick<ScheduleTarget, "siteId" | "month">;
+  onOpenWorkflow?: OpenWorkflow;
   container: HTMLElement;
   session: AuthSession;
   onSessionExpired?: () => void;
@@ -34,6 +39,9 @@ export class HomeScreen {
   private sessionExpiredTriggered = false;
 
   // 상태 데이터
+  private openWorkflow?: OpenWorkflow;
+  private scheduleSelection?: HomeScreenOptions["scheduleSelection"];
+  private restoreScheduleFocus: boolean;
   private monthContext: SeoulMonthContext | null = null;
   private isLoading = true;
 
@@ -68,6 +76,9 @@ export class HomeScreen {
   constructor(options: HomeScreenOptions) {
     this.container = options.container;
     this.session = options.session;
+    this.openWorkflow = options.onOpenWorkflow;
+    this.scheduleSelection = options.scheduleSelection;
+    this.restoreScheduleFocus = Boolean(options.scheduleSelection);
     this.onSessionExpired = options.onSessionExpired;
   }
 
@@ -410,25 +421,96 @@ export class HomeScreen {
     });
   }
 
+  private buildScheduleStart(): HTMLElement | null {
+    const open = this.openWorkflow;
+    const context = this.monthContext;
+    if (!open || !context || !this.opsData || !this.prepData || this.prepError || this.opsError) return null;
+    const sites = this.opsData.unscheduledSites;
+    if (!sites.length && !(this.prepData.isEmpty && this.opsData.isEmpty)) return null;
+
+    const month = context.yearMonth;
+    const monthLabel = `${context.year}년 ${context.month}월`;
+    const canWrite = canPerformAction(this.session.role, "schedule-deploy");
+    const card = document.createElement("section");
+    card.id = "home-schedule-start";
+    card.setAttribute("aria-labelledby", "home-schedule-title");
+    card.innerHTML = `<div class="home-schedule-intro">
+        <p class="home-schedule-month">${monthLabel} 근무표</p>
+        <h2 id="home-schedule-title">${this.opsData.completedSteps ? "이번 달 근무표 준비하기" : "첫 근무표 준비하기"}</h2>
+      </div><div class="home-schedule-action"></div>`;
+    const intro = card.querySelector<HTMLElement>(".home-schedule-intro")!;
+    const action = card.querySelector<HTMLElement>(".home-schedule-action")!;
+    const steps = [sites.length ? "근무지 선택" : "근무지 등록", "미리보기 확인", "근무표 저장"];
+    const progress = guideSteps(steps, 0, "첫 근무표 작성 순서");
+    const details = guideDetails("근무표 작성 순서");
+    details.append(progress);
+    intro.append(details);
+    if (!sites.length) {
+      action.innerHTML = "<h3>먼저 근무지를 등록하세요</h3>";
+      const help = document.createElement("p");
+      help.textContent = "근무지 이름과 근무할 조를 등록한 뒤, 미리보기에서 직원과 근무일을 확인하고 근무표를 저장하세요.";
+      details.append(help);
+      if (canWrite) {
+        const register = guideButton("첫 근무지 등록하기", () => open({menu: "sites", target: {month, siteId: "", fromHome: true}, issue: "new-site"}));
+        register.className = "btn-primary";
+        action.append(register);
+      } else {
+        action.innerHTML = "<h3>담당자에게 근무지 등록을 요청하세요</h3><p>아래 내용을 복사해 계획 담당자나 관리자에게 보내세요.</p>";
+        copyGuidance(action, `${monthLabel} 근무표를 준비하려고 합니다. 운영할 근무지와 근무 조를 등록해 주세요.`, "근무지 등록 요청 내용", "근무지 등록 요청문 복사");
+      }
+      return card;
+    }
+
+    const hint = document.createElement("p");
+    hint.id = "home-schedule-hint";
+    hint.textContent = canWrite
+      ? "다음 화면에서 직원 이름과 근무일을 확인하세요. 근무시간이나 직원 배정이 필요하면 설정할 곳을 안내합니다."
+      : "미리보기에서 직원과 근무일을 확인하세요. 설정이 필요하면 담당자에게 보낼 요청문을 복사할 수 있습니다.";
+    const picked = this.scheduleSelection?.month === month ? sites.find(site => site.siteId === this.scheduleSelection?.siteId) : undefined;
+    let siteId = sites.length === 1 ? sites[0].siteId : picked?.siteId || "";
+    const preview = guideButton("근무표 미리보기 열기", () => {
+      if (siteId) open({menu: "schedule-create", target: {month, siteId, fromHome: true}});
+    });
+    preview.className = "btn-primary";
+    preview.setAttribute("aria-describedby", hint.id);
+    const showSelection = (): void => {
+      preview.disabled = !siteId;
+      progress.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      progress.children[siteId ? 1 : 0].setAttribute("aria-current", "step");
+    };
+    if (sites.length === 1) {
+      const name = document.createElement("h3");
+      name.textContent = sites[0].siteName;
+      action.append(name);
+    } else {
+      const label = document.createElement("label");
+      label.htmlFor = "home-schedule-site";
+      label.textContent = "어느 근무지의 근무표를 준비할까요?";
+      const select = document.createElement("select");
+      select.id = label.htmlFor;
+      select.append(new Option(`준비할 근무지 선택 (${sites.length}곳)`, ""));
+      for (const site of sites) select.append(new Option(site.siteName, site.siteId));
+      select.value = siteId;
+      select.addEventListener("change", () => {
+        siteId = select.value;
+        this.scheduleSelection = {month, siteId};
+        showSelection();
+      });
+      action.append(label, select);
+    }
+    showSelection();
+    details.append(hint);
+    action.append(preview);
+    return card;
+  }
+
   private renderContent(): void {
     this.container.innerHTML = "";
     const wrap = document.createElement("div");
     wrap.className = "home-container";
 
-    // 1. H3: 실제 해석/동기화 진행 중 배너 (scanning 또는 parsing)
-    if (this.syncState && (this.syncState.status === "scanning" || this.syncState.status === "parsing")) {
-      const h3Banner = document.createElement("div");
-      h3Banner.className = "info-card-blue";
-      h3Banner.id = "home-sync-progress-banner";
-      h3Banner.innerHTML = `
-        <span class="material-symbols-outlined icon-spin icon-18 text-accent" aria-hidden="true">progress_activity</span>
-        <div>
-          <div class="info-card-title">데이터 동기화 진행 중 (${this.syncState.status === "scanning" ? "폴더 검색 중" : "파일 해석 중"})</div>
-          <div class="info-card-desc">${this.escape(this.syncState.message || "새로운 실적 파일을 읽고 있습니다.")}</div>
-        </div>
-      `;
-      wrap.appendChild(h3Banner);
-    }
+    const scheduleStart = this.buildScheduleStart();
+    if (scheduleStart) wrap.append(scheduleStart);
 
     // 2. 3대 진행률 카드 그리드 (준비, 운영, 정산)
     const progressGrid = document.createElement("section");
@@ -545,6 +627,22 @@ export class HomeScreen {
     progressGrid.appendChild(settleCard);
 
     wrap.appendChild(progressGrid);
+
+    // 1. H3: 실제 해석/동기화 진행 중 배너 (scanning 또는 parsing)
+    if (this.syncState && (this.syncState.status === "scanning" || this.syncState.status === "parsing")) {
+      const h3Banner = document.createElement("div");
+      h3Banner.className = "info-card-blue";
+      h3Banner.id = "home-sync-progress-banner";
+      h3Banner.innerHTML = `
+        <span class="material-symbols-outlined icon-spin icon-18 text-accent" aria-hidden="true">progress_activity</span>
+        <div>
+          <div class="info-card-title">데이터 동기화 진행 중 (${this.syncState.status === "scanning" ? "폴더 검색 중" : "파일 해석 중"})</div>
+          <div class="info-card-desc">${this.escape(this.syncState.message || "새로운 실적 파일을 읽고 있습니다.")}</div>
+        </div>
+      `;
+      wrap.appendChild(h3Banner);
+    }
+
 
     // 3. 이번 달 대기 실적 현황 섹션 (버튼 0개 엄수)
     const kpiSection = document.createElement("section");
@@ -669,15 +767,15 @@ export class HomeScreen {
       const emptyCard = document.createElement("section");
       emptyCard.className = "empty-state-card";
       emptyCard.id = "section-empty-todos";
-      emptyCard.setAttribute("aria-label", "할 일 없음");
+      emptyCard.setAttribute("aria-labelledby", "home-empty-todos-title");
       emptyCard.innerHTML = `
         <div class="empty-illustration" aria-hidden="true">
           <span class="deco-dot-1"></span>
           <span class="material-symbols-outlined main-icon">description</span>
           <span class="deco-dot-2"></span>
         </div>
-        <h2 class="empty-state-title">이번 달 처리할 일이 없습니다</h2>
-        <p class="empty-state-desc">준비와 운영을 잘 진행해 주셨습니다. 다가오는 일정과 실적은 실적 관리에서 확인할 수 있습니다.</p>
+        <h2 class="empty-state-title" id="home-empty-todos-title">${scheduleStart ? "그 밖에 처리할 일이 없습니다" : "이번 달 처리할 일이 없습니다"}</h2>
+        <p class="empty-state-desc">${scheduleStart ? "승인할 실적이나 배포할 근무표가 생기면 여기에 표시됩니다." : "다가오는 일정과 실적은 실적 관리에서 확인할 수 있습니다."}</p>
       `;
       wrap.appendChild(emptyCard);
     } else {
@@ -802,7 +900,10 @@ export class HomeScreen {
           });
           actionsEl.appendChild(actionBtn);
         }
-        // 미구현 화면으로 향하는 버튼은 일체 렌더링하지 않음 (버튼 0개)
+        if (item.destination && this.openWorkflow && item.actionLabel) {
+          const destination = item.destination;
+          actionsEl.append(guideButton(item.actionLabel, () => this.openWorkflow?.(destination)));
+        }
 
         itemEl.appendChild(actionsEl);
         todoList.appendChild(itemEl);
@@ -813,6 +914,11 @@ export class HomeScreen {
     }
 
     this.container.appendChild(wrap);
+    if (this.restoreScheduleFocus) {
+      this.restoreScheduleFocus = false;
+      const next = scheduleStart?.querySelector<HTMLElement>("button:not(:disabled)") || scheduleStart?.querySelector<HTMLElement>("select");
+      next?.focus();
+    }
   }
 
   // --------------------------------------------------------------------------

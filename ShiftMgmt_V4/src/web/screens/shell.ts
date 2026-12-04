@@ -20,6 +20,7 @@ export interface ShellScreenOptions {
   session: AuthSession;
   onSignOut: () => void;
   onSessionExpired?: () => void;
+  initialLegacyReview?: boolean;
 }
 
 interface NavMenuItem {
@@ -29,6 +30,8 @@ interface NavMenuItem {
   group: "ready" | "ops" | "settle" | "admin";
   adminOnly?: boolean;
 }
+
+import type { WorkflowTarget } from "./workflow-guide";
 
 const MENU_ITEMS: NavMenuItem[] = [
   // 준비
@@ -48,14 +51,88 @@ const MENU_ITEMS: NavMenuItem[] = [
   { id: "access-history", label: "활동 이력", icon: "history", group: "admin", adminOnly: true },
 ];
 
+const workspaceSections: Record<string, [summaryId: string, toolbarId: string, summaryLabel: string, toolsLabel: string]> = {
+  sites: ["sites-kpis", "sites-toolbar-container", "근무지 현황", "근무지 검색·등록"],
+  workforce: ["workforce-kpis", "workforce-list-container", "인력 현황", "직원 검색·등록"],
+  "schedule-create": ["schedule-kpi-container", "schedule-toolbar-container", "근무표 요약", "근무표 선택·배포"],
+  "schedule-status": ["schedule-kpi-container", "schedule-toolbar-container", "배포 요약", "배포 이력 조회 조건"],
+  "performance-intake": ["perf-kpi-container", "perf-toolbar-container", "실적 건수", "실적 접수·조회 조건"],
+  "allowance-calc": ["allowance-kpi-container", "allowance-toolbar-container", "수당 합계", "수당 조회·검토"],
+  "proposal-export": ["allowance-kpi-container", "allowance-toolbar-container", "수당 합계", "품의·출력 조회 조건"],
+  dashboard: ["dashboard-kpis", "dashboard-filters", "대시보드 요약", "집계 조건·요약"],
+  "access-history": ["access-history-summary", "access-history-filters", "이력 조회 안내", "활동 이력 조회 조건"],
+};
+
 export class ShellScreen {
   private destroyThemeControl?: () => void;
   private container: HTMLElement;
   private session: AuthSession;
   private onSignOut: () => void;
   private onSessionExpired?: () => void;
-  private isSidebarCollapsed = false;
+  private readonly narrowViewport = window.matchMedia("(max-width: 600px)");
+  private readonly sidebarCollapsed = {narrow: true, wide: false};
+  private get isSidebarCollapsed(): boolean {
+    return this.sidebarCollapsed[this.narrowViewport.matches ? "narrow" : "wide"];
+  }
+  private syncSidebarSize = (): void => {
+    this.container.querySelector("#app-sidebar")?.classList.toggle("collapsed", this.isSidebarCollapsed);
+    this.container.querySelector(".btn-sidebar-toggle")?.setAttribute("aria-expanded", String(!this.isSidebarCollapsed));
+  };
   private currentTitle = "홈";
+  private workspaceToggle?: HTMLButtonElement;
+  private readonly smallWorkspace = window.matchMedia("(max-width: 1100px)");
+  private readonly shortWorkspace = window.matchMedia("(max-height: 900px), (max-width: 1100px)");
+  private readonly workspaceChoices = new Map<string, boolean>();
+  private syncWorkspaceSize = (): void => {
+    const main = this.container.querySelector<HTMLElement>("#main-content");
+    if (main) this.syncWorkspaceControls(main);
+  };
+
+  private syncWorkspaceControls(main: HTMLElement, toggle = false): void {
+    const button = this.workspaceToggle;
+    if (!button) return;
+    const id = MENU_ITEMS.find(item => item.label === this.currentTitle)?.id ?? "";
+    const section = workspaceSections[id];
+    button.hidden = !section;
+    if (!section) {
+      delete main.dataset.foldedWorkspace;
+      return;
+    }
+    const [summaryId, toolbarId, summaryLabel, toolsLabel] = section;
+    const small = this.smallWorkspace.matches;
+    const mode = small ? "tools" : "summary";
+    const key = id + (small ? "-narrow" : this.shortWorkspace.matches ? "-compact" : "-wide");
+    let open = this.workspaceChoices.get(key) ?? (!small && (!this.shortWorkspace.matches || id === "dashboard"));
+    if (toggle) {
+      open = !open;
+      this.workspaceChoices.set(key, open);
+    }
+    if (open) delete main.dataset.foldedWorkspace;
+    else main.dataset.foldedWorkspace = mode;
+    button.setAttribute("aria-controls", small ? summaryId + " " + toolbarId : summaryId);
+    button.setAttribute("aria-expanded", String(open));
+    button.textContent = (small ? toolsLabel : summaryLabel) + (open ? " 접기" : " 보기");
+  }
+  private workflow?: WorkflowTarget;
+  private openWorkflow = (target: WorkflowTarget): void => {
+    this.navigateWithDirtyCheck(() => {
+      if (target.menu === "home") {
+        this.currentTitle = "홈";
+        const nav = this.container.querySelector<HTMLElement>(".nav-list");
+        const home = nav?.querySelector<HTMLElement>('button[aria-label="홈"]');
+        if (nav && home) this.updateActiveNav(nav, home);
+      } else {
+        this.syncActiveMenu(target.menu);
+      }
+      this.workflow = target;
+      this.noticeMessage = "";
+      this.refreshMain();
+      const main = this.container.querySelector<HTMLElement>("#main-content");
+      main?.setAttribute("tabindex", "-1");
+      main?.focus({preventScroll: true});
+    });
+  };
+  private initialLegacyReview = false;
   private noticeMessage = "";
   private statusBar: StatusBar | null = null;
   private homeScreen: HomeScreen | null = null;
@@ -72,9 +149,16 @@ export class ShellScreen {
 
   constructor(options: ShellScreenOptions) {
     this.container = options.container;
+    this.narrowViewport.addEventListener("change", this.syncSidebarSize);
+    this.smallWorkspace.addEventListener("change", this.syncWorkspaceSize);
+    this.shortWorkspace.addEventListener("change", this.syncWorkspaceSize);
     this.session = options.session;
     this.onSignOut = options.onSignOut;
     this.onSessionExpired = options.onSessionExpired;
+    if (options.initialLegacyReview && this.session.role === "admin") {
+      this.initialLegacyReview = true;
+      this.currentTitle = "운영 관리";
+    }
     this.selfAccount = new SelfAccount({
       getSession: () => this.session,
       onSessionChanged: session => { this.session = session; },
@@ -143,6 +227,9 @@ export class ShellScreen {
   }
 
   public destroy(): void {
+    this.narrowViewport.removeEventListener("change", this.syncSidebarSize);
+    this.smallWorkspace.removeEventListener("change", this.syncWorkspaceSize);
+    this.shortWorkspace.removeEventListener("change", this.syncWorkspaceSize);
     this.selfAccount.destroy();
     this.destroyThemeControl?.();
     this.destroyThemeControl = undefined;
@@ -340,8 +427,8 @@ export class ShellScreen {
     const homeLi = document.createElement("li");
     const homeBtn = document.createElement("button");
     homeBtn.type = "button";
-    homeBtn.className = "nav-item active";
-    homeBtn.setAttribute("aria-current", "page");
+    homeBtn.className = "nav-item";
+    if (this.currentTitle === "홈") this.updateActiveNav(navList, homeBtn);
     homeBtn.setAttribute("aria-label", "홈");
     homeBtn.title = "홈";
     homeBtn.innerHTML = `
@@ -408,6 +495,7 @@ export class ShellScreen {
 
         li.appendChild(btn);
         navList.appendChild(li);
+        if (item.label === this.currentTitle) this.updateActiveNav(navList, btn);
       }
     }
 
@@ -432,9 +520,8 @@ export class ShellScreen {
     toggleBtn.setAttribute("aria-expanded", String(!this.isSidebarCollapsed));
     toggleBtn.innerHTML = `<span class="material-symbols-outlined" aria-hidden="true">menu</span>`;
     toggleBtn.addEventListener("click", () => {
-      this.isSidebarCollapsed = !this.isSidebarCollapsed;
-      sidebar.classList.toggle("collapsed", this.isSidebarCollapsed);
-      toggleBtn.setAttribute("aria-expanded", String(!this.isSidebarCollapsed));
+      this.sidebarCollapsed[this.narrowViewport.matches ? "narrow" : "wide"] = !this.isSidebarCollapsed;
+      this.syncSidebarSize();
     });
 
     const divider = document.createElement("div");
@@ -454,6 +541,16 @@ export class ShellScreen {
     left.appendChild(toggleBtn);
     left.appendChild(divider);
     left.appendChild(heading);
+    const workspaceToggle = document.createElement("button");
+    workspaceToggle.type = "button";
+    workspaceToggle.className = "header-workspace-tools";
+    workspaceToggle.hidden = true;
+    workspaceToggle.addEventListener("click", () => {
+      const main = this.container.querySelector<HTMLElement>("#main-content");
+      if (main) this.syncWorkspaceControls(main, true);
+    });
+    this.workspaceToggle = workspaceToggle;
+    left.append(workspaceToggle);
     header.appendChild(left);
 
     const right = document.createElement("div");
@@ -545,12 +642,17 @@ export class ShellScreen {
   }
 
   private createMainContent(): HTMLElement {
+    const workflow = this.workflow;
+    this.workflow = undefined;
     const main = document.createElement("main");
     main.className = "page-content";
     main.id = "main-content";
+    this.syncWorkspaceControls(main);
 
     if (this.currentTitle === "홈") {
       this.homeScreen = new HomeScreen({
+        scheduleSelection: workflow?.menu === "home" ? workflow.scheduleSelection : undefined,
+        onOpenWorkflow: this.openWorkflow,
         container: main,
         session: this.session,
         onSessionExpired: () => {
@@ -585,6 +687,8 @@ export class ShellScreen {
 
         if (this.currentTitle === "실적 관리") {
       this.performanceScreen = new PerformanceScreen({
+        onOpenWorkflow: this.openWorkflow,
+        guide: workflow?.menu === "performance-intake" ? workflow : undefined,
         container: main,
         session: this.session,
         onSessionExpired: () => {
@@ -603,6 +707,8 @@ export class ShellScreen {
 
     if (this.currentTitle === "근무표 생성·배포" || this.currentTitle === "근무표 배포 이력") {
       this.scheduleScreen = new ScheduleScreen({
+        onOpenWorkflow: this.openWorkflow,
+        target: workflow?.menu === "schedule-create" ? workflow.target : undefined,
         container: main,
         session: this.session,
         initialTab: this.currentTitle === "근무표 배포 이력" ? "history" : "calendar",
@@ -622,6 +728,8 @@ export class ShellScreen {
     }
     if (this.currentTitle === "근무지 관리") {
       this.sitesScreen = new SitesScreen({
+        onOpenWorkflow: this.openWorkflow,
+        guide: workflow?.menu === "sites" ? workflow : undefined,
         container: main,
         session: this.session,
         onSessionExpired: () => {
@@ -676,10 +784,13 @@ export class ShellScreen {
     }
 
     if (this.currentTitle === "운영 관리") {
+      const initialLegacyReview = this.initialLegacyReview;
+      this.initialLegacyReview = false;
       this.operationsScreen = new OperationsScreen({
         container: main,
         session: this.session,
         initialTab: "settings",
+        initialLegacyReview,
         onSessionExpired: () => {
           this.destroy();
           if (this.onSessionExpired) {
@@ -719,6 +830,8 @@ export class ShellScreen {
 
     if (this.currentTitle === "수당 관리" || this.currentTitle === "품의·문서 출력") {
       this.allowanceScreen = new AllowanceScreen({
+        onOpenWorkflow: this.openWorkflow,
+        guide: workflow?.menu === "allowance-calc" ? workflow : undefined,
         container: main,
         session: this.session,
         initialTab: this.currentTitle === "품의·문서 출력" ? "exports" : "results",
@@ -816,6 +929,7 @@ export class ShellScreen {
     const item = MENU_ITEMS.find(menu => menu.id === id);
     if (!item) return;
     this.currentTitle = item.label;
+    this.syncWorkspaceSize();
     const title = this.container.querySelector(".header-title");
     if (title) title.textContent = item.label;
     const nav = this.container.querySelector<HTMLElement>(".nav-list");

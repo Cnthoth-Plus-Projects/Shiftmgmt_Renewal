@@ -18,8 +18,9 @@ export interface WorkforceEmployeeFormOptions {
   dialog: WorkforceDialog;
   sites: SiteRecord[];
   onSave: (input: EmployeeUpsertInput) => Promise<{ ok: boolean; employee?: EmployeeSaveResult; message?: string }>;
-  onDelete: (employeeId: string) => Promise<{ ok: boolean; message?: string }>;
-  onSuccess: () => void;
+  forAssignment?: boolean;
+  onDelete?: (employeeId: string) => Promise<{ ok: boolean; message?: string }>;
+  onSuccess: (employee?: EmployeeSaveResult) => void;
   onFetchShiftPatterns?: (siteId: string) => Promise<{ ok: boolean; patterns?: ShiftPatternRecord[] }>;
 }
 
@@ -27,8 +28,9 @@ export class WorkforceEmployeeForm {
   private dialog: WorkforceDialog;
   private sites: SiteRecord[];
   private onSave: (input: EmployeeUpsertInput) => Promise<{ ok: boolean; employee?: EmployeeSaveResult; message?: string }>;
-  private onDelete: (employeeId: string) => Promise<{ ok: boolean; message?: string }>;
-  private onSuccess: () => void;
+  private forAssignment: boolean;
+  private onDelete?: (employeeId: string) => Promise<{ ok: boolean; message?: string }>;
+  private onSuccess: (employee?: EmployeeSaveResult) => void;
   private onFetchShiftPatterns?: (siteId: string) => Promise<{ ok: boolean; patterns?: ShiftPatternRecord[] }>;
   private todayStr: string;
 
@@ -36,6 +38,7 @@ export class WorkforceEmployeeForm {
     this.dialog = options.dialog;
     this.sites = options.sites;
     this.onSave = options.onSave;
+    this.forAssignment = options.forAssignment ?? false;
     this.onDelete = options.onDelete;
     this.onSuccess = options.onSuccess;
     this.onFetchShiftPatterns = options.onFetchShiftPatterns;
@@ -57,7 +60,7 @@ export class WorkforceEmployeeForm {
       <div class="workforce-info-banner">
         <span class="material-symbols-outlined wf-icon-18" aria-hidden="true">info</span>
         <div>
-          <strong>안내:</strong> 입사일은 첫 시급 시작일과 배정 시작일을 동시에 정합니다. 등록 후에는 기본정보 수정에서 입사일을 정정할 수 있습니다.
+          ${this.forAssignment ? "직원 정보와 첫 시급을 먼저 저장합니다. 등록 후 조직 구성으로 돌아와 실제 배정 시작일과 근무 조를 선택하세요." : "<strong>안내:</strong> 입사일은 첫 시급 시작일과 배정 시작일을 동시에 정합니다. 등록 후에는 기본정보 수정에서 입사일을 정정할 수 있습니다."}
         </div>
       </div>
 
@@ -111,7 +114,7 @@ export class WorkforceEmployeeForm {
         </div>
       </div>
 
-      <div class="wf-grid-2">
+      <div class="${this.forAssignment ? "wf-hidden" : "wf-grid-2"}">
         <div class="workforce-form-group">
           <label class="workforce-form-label" for="modal-e8-site">근무지</label>
           <select class="workforce-select" id="modal-e8-site">
@@ -305,7 +308,7 @@ export class WorkforceEmployeeForm {
             if (!this.dialog.isCurrent(dialogToken)) return;
       if (res.ok) {
         this.dialog.close();
-        this.onSuccess();
+        this.onSuccess(res.employee);
       } else {
         globalErr.textContent = res.message || "등록에 실패했습니다. 다시 시도해 주세요.";
         globalErr.classList.remove("wf-hidden");
@@ -569,6 +572,8 @@ export class WorkforceEmployeeForm {
 
   /** 인력 소프트 삭제 확인 모달 (R11, UI01-D02 DOM 안전 렌더링) */
   public openDeleteModal(emp: EmployeeRecord, triggerBtn?: HTMLElement | null): void {
+    const onDelete = this.onDelete;
+    if (!onDelete) return;
     const box = document.createElement("div");
     box.className = "wf-flex-col wf-gap-12";
 
@@ -620,7 +625,7 @@ export class WorkforceEmployeeForm {
             const dialogToken = this.dialog.captureToken();
             this.dialog.setProcessing(true, "삭제 처리 중...", dialogToken);
             try {
-              const res = await this.onDelete(emp.id);
+              const res = await onDelete(emp.id);
             if (!this.dialog.isCurrent(dialogToken)) return;
               if (res.ok) {
                 this.dialog.close();

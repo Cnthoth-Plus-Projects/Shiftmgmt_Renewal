@@ -837,3 +837,99 @@
 :root[data-theme="dark"] .perf-source-notice {background:#302b20;color:#f2dfb4;border-color:#6c5831;}
 :root[data-theme="dark"] .perf-source-next {color:#d3c6aa;}
 :root[data-theme="dark"] .perf-source-count {background:#554222;color:#ffe0a0;}
+
+/* Intake uses one scrolling body and a persistent action for the current step. */
+#perf-intake-dialog {
+  padding: clamp(8px, 2vw, 24px);
+  font-family: inherit;
+  color: var(--text);
+}
+#perf-intake-dialog .workforce-modal-box {
+  max-width: 100%;
+  max-height: 100%;
+  max-height: min(90dvh, calc(100dvh - 16px));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 18px 64px rgb(15 23 42 / .22);
+}
+#perf-intake-dialog :is(button, textarea) { font-family: inherit; }
+#perf-intake-dialog .workforce-modal-header,
+#perf-intake-dialog .workforce-modal-footer { flex: 0 0 auto; padding: .85rem 1.5rem; }
+#perf-intake-dialog .workforce-modal-title { font-size: 1.3rem; line-height: 1.35; letter-spacing: -.02em; }
+#perf-intake-dialog .workforce-modal-header button { width: 42px; height: 42px; padding: 0; border-radius: 8px; }
+#perf-intake-dialog .workforce-modal-body { min-height: 0; padding: 1.15rem 1.5rem; overflow: auto; overscroll-behavior: contain; }
+#perf-intake-dialog .workforce-modal-footer { gap: .65rem; background: var(--surface); }
+#perf-intake-dialog .workforce-modal-footer button { min-height: 44px; height: auto; padding: .55rem 1.05rem; border-radius: 8px; font-size: .9375rem; white-space: normal; }
+#btn-intake-prev { margin-right: auto; }
+#perf-intake-dialog :is(button, summary, textarea):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.intake-content { min-width: 0; line-height: 1.65; word-break: keep-all; overflow-wrap: anywhere; }
+.intake-progress { padding-bottom: .95rem; border-bottom: 1px solid var(--line); }
+.intake-step { padding: 1.1rem 0; }
+.intake-step h4 { font-size: 1.1875rem; line-height: 1.45; color: var(--text); margin: 0 0 .4rem; letter-spacing: -.02em; }
+.intake-step h4:focus { outline: none; }
+.intake-step p, .intake-instructions { font-size: .975rem; color: var(--text-sub); }
+.intake-step p + p { margin-top: .65rem; }
+.intake-location {
+  margin: .85rem 0;
+  padding: .75rem .9rem;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: .3rem .8rem;
+  background: var(--accent-subtle);
+  border-radius: 9px;
+}
+.intake-location label { grid-column: 1 / -1; font-size: .8125rem; font-weight: 650; color: var(--text-sub); }
+#perf-intake-dialog .intake-location textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.7em;
+  max-height: 7em;
+  field-sizing: content;
+  resize: none;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  font-size: .9375rem;
+  line-height: 1.45;
+  color: var(--text);
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.intake-location button, .intake-files button { min-height: 40px; height: auto; padding: .45rem .75rem; border-radius: 7px; font-size: .875rem; }
+.intake-location [role="status"] { grid-column: 1 / -1; font-size: .875rem; color: var(--text); }
+.intake-location [role="status"]:empty { display: none; }
+.intake-instructions { margin: .7rem 0 0; padding-left: 1.5rem; }
+.intake-instructions li { padding-left: .2rem; }
+.intake-instructions li + li { margin-top: .5rem; }
+.intake-instructions li::marker { font-weight: 700; color: var(--accent); }
+.intake-instructions kbd { padding: .05em .3em; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); font-family: inherit; font-size: .88em; font-weight: 600; line-height: 1.4; }
+.intake-status { border-top: 1px solid var(--line); }
+.intake-status > summary { padding: .65rem .15rem; cursor: pointer; font-size: .925rem; font-weight: 600; }
+.intake-status > summary span { margin-left: .4rem; font-weight: 400; font-size: .83rem; color: var(--text-sub); }
+.intake-status h4 { margin: .75rem 0 .35rem; font-size: .95rem; }
+.intake-status p, .intake-status dd, .intake-status dt, .intake-content .perf-intake-issues { font-size: .875rem; }
+.intake-status-grid { display: grid; grid-template-columns: auto minmax(0,1fr); gap: .25rem .85rem; margin: 0 0 .5rem; }
+.intake-status-grid dt, .intake-status small { color: var(--text-sub); }
+.intake-files { padding: 0; list-style: none; }
+.intake-files li { display: flex; align-items: center; justify-content: space-between; gap: .65rem; padding: .65rem 0; border-bottom: 1px solid var(--line); }
+.intake-files li div { min-width: 0; }
+.intake-files li button { flex: none; }
+.intake-status #btn-intake-retry-recovery { margin-top: .45rem; }
+.intake-content .perf-source-details ul { max-height: 13rem; overflow: auto; padding-left: 1.5rem; }
+@media (max-width: 540px) {
+  #perf-intake-dialog .workforce-modal-box { max-height: calc(100dvh - 16px); }
+  #perf-intake-dialog .workforce-modal-header, #perf-intake-dialog .workforce-modal-footer, #perf-intake-dialog .workforce-modal-body { padding: .8rem 1rem; }
+  .intake-location { grid-template-columns: minmax(0,1fr); }
+  .intake-location button { justify-self: start; }
+  .intake-step { padding: .85rem 0; }
+  .intake-progress .workflow-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .2rem; }
+  .intake-progress .workflow-steps li { font-size: .8rem; gap: .3rem; }
+  .intake-progress .workflow-steps li + li::before { display: none; }
+}
+@media (max-height: 540px) {
+  #perf-intake-dialog .workforce-modal-header, #perf-intake-dialog .workforce-modal-footer { padding-block: .45rem; }
+  #perf-intake-dialog .workforce-modal-body { padding-block: .65rem; }
+  .intake-progress { padding-bottom: .6rem; }
+}

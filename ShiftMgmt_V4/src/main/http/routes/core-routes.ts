@@ -35,6 +35,7 @@ const sanitizeFileSegment = (value: string) =>
 
 const createDisabledUpdateState = (version: string): UpdateStateSnapshot => ({
   enabled: false,
+  checksOnLaunch: process.env.SHIFTMGMT_INSTALLED_LAUNCH === "1",
   status: "idle",
   currentVersion: version,
   availableManifest: null,

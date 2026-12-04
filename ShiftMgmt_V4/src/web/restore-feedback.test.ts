@@ -48,6 +48,23 @@ describe("restore completion feedback", () => {
     expect(feedback.getRestoreCompletion()).toBeNull();
   });
 
+  it("carries only the chosen review action across login reloads and discards it for a new restore", async () => {
+    const feedback = await import("./restore-feedback");
+    feedback.rememberRestoreCompletion(summary);
+    feedback.requestRestoreIdentityReview();
+    expect(feedback.getRestoreCompletion()?.reviewRequested).toBeUndefined();
+
+    feedback.rememberRestoreCompletion({ ...summary, pendingLegacyIdentityCount: 3 });
+    expect(feedback.getRestoreCompletion()?.reviewRequested).toBeUndefined();
+    feedback.requestRestoreIdentityReview();
+    vi.resetModules();
+    const reloaded = await import("./restore-feedback");
+    expect(reloaded.getRestoreCompletion()?.reviewRequested).toBe(true);
+
+    reloaded.rememberRestoreCompletion({ ...summary, pendingLegacyIdentityCount: 2 });
+    expect(reloaded.getRestoreCompletion()?.reviewRequested).toBeUndefined();
+  });
+
   it("carries pendingLegacyIdentityCount without persisting sensitive details", async () => {
     const first = await import("./restore-feedback");
     const noisySummary = {

@@ -35,7 +35,7 @@ import {
   isPoolWorkerDisplayName
 } from "../../shared/domain/performance-file";
 import type { SubstituteAllowanceReasonCode } from "../../shared/domain/substitute-allowance-policy";
-import { getStoredAppSettingsSnapshot } from "./app-settings-storage-service";
+import { getStoredAppSettingsSnapshot, RESTORED_PENDING_FILE_IDS_SETTING_KEY } from "./app-settings-storage-service";
 import { runDatabaseBackupNow } from "./database-backup-service";
 import { resolveDatabaseMigrationInput } from "./database-file-policy-service";
 import { prepareAutoLegacyIdentityV1Backup } from "./legacy-identity-service";
@@ -2076,6 +2076,15 @@ const importJsonBackupIntoDatabase = (input: {
     });
 
     insertTableRows(database, APP_SETTINGS_TABLE_NAME, finalSettingsRows);
+
+    // A JSON restore transfers these DB records even when the target has no source workbook.
+    const restoredPendingFiles = database.prepare(
+      "SELECT id FROM performance_files WHERE directory_type = 'pending' ORDER BY id"
+    ).all();
+    if (restoredPendingFiles.length > 0) {
+      database.prepare("INSERT INTO app_setting_entries (setting_key, value, updated_at) VALUES (?, ?, ?)")
+        .run(RESTORED_PENDING_FILE_IDS_SETTING_KEY, JSON.stringify(restoredPendingFiles.map(({ id }) => id)), new Date().toISOString());
+    }
 
     // v1 복원일 경우: 최종 target raw 적용일로 초기 정책 생성 (caller-owned restore transaction)
     if (snapshot.schemaVersion === 1) {

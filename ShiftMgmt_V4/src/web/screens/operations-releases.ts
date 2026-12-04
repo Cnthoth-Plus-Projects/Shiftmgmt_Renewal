@@ -26,7 +26,7 @@ export class OperationsReleasesTab {
     backupFilter: "all"
   };
 
-  constructor(container: HTMLElement, onSessionExpired?: () => void) {
+  constructor(container: HTMLElement, onSessionExpired?: () => void, private readonly manageNotes = false) {
     this.container = container;
     this.onSessionExpired = onSessionExpired;
   }
@@ -80,9 +80,7 @@ export class OperationsReleasesTab {
       if (!res.data) return;
 
       this.releases = res.data;
-      if (!this.selectedRelease && this.releases.length > 0) {
-        this.selectedRelease = this.releases[0];
-      }
+      this.selectedRelease = this.releases.find(item => item.version === this.selectedRelease?.version) ?? this.releases[0] ?? null;
       this.render();
     } catch (e) {
       if (this.isDestroyed) return;
@@ -202,6 +200,12 @@ export class OperationsReleasesTab {
 
     wrap.appendChild(contentRow);
     const panel = el("div", "ops-releases-panel"); panel.append(filterBar, contentRow);
+    if (this.manageNotes) {
+      wrap.replaceChildren(panel);
+      this.container.append(wrap);
+      this.renderDetail();
+      return;
+    }
     this.workspace = new OperationsWorkspace(wrap, { id: "releases",
       areas: [{ id: "updates", label: "업데이트 내역", hint: "버전별 변경 내용 조회", icon: "history", description: "버전을 검색하고 목록에서 선택하면 변경 내용을 확인할 수 있습니다. 이 화면은 조회 전용이며 업데이트를 설치하거나 자료를 바꾸지 않습니다.", content: panel }],
       footerText: "필수 업데이트와 백업 필요 표시는 해당 버전의 안내입니다. 실제 설치는 별도 적용 절차를 따릅니다." });
@@ -301,6 +305,40 @@ export class OperationsReleasesTab {
       });
     }
 
+    if (this.manageNotes) {
+      const label = el("label", "section-sub", "이 PC의 관리자 패치 기록") as HTMLLabelElement;
+      const input = document.createElement("textarea");
+      input.id = "release-local-note";
+      label.htmlFor = input.id;
+      input.maxLength = 4000;
+      input.rows = 3;
+      input.value = rel.localNote ?? "";
+      input.placeholder = "예: 설치한 날짜와 이 PC에서 확인한 내용을 적으세요.";
+      const status = el("p", "local-note-status");
+      status.setAttribute("role", "status");
+      const save = el("button", "btn btn-primary", "기록 저장") as HTMLButtonElement;
+      save.type = "button";
+      save.onclick = async () => {
+        save.disabled = true;
+        try {
+          if (!window.appBridge) throw new Error("브리지 연결을 확인해 주세요.");
+          const result = await window.appBridge.saveReleaseNote({ version: rel.version, text: input.value, previousText: rel.localNote ?? "" });
+          if (this.isDestroyed || this.selectedRelease !== rel) return;
+          if (!result.ok) {
+            if (result.errorCode === "AUTH_SESSION_REQUIRED" || result.errorCode === "SESSION_EXPIRED") this.onSessionExpired?.();
+            status.textContent = formatErrorMessage(result, "기록을 저장하지 못했습니다.");
+            return;
+          }
+          rel.localNote = result.data;
+          input.value = result.data;
+          status.textContent = result.data ? "이 버전의 기록을 저장했습니다." : "이 버전의 기록을 지웠습니다.";
+        } catch { status.textContent = "연결을 확인한 후 기록 저장을 다시 눌러 주세요."; }
+        finally { save.disabled = false; }
+      };
+      const section = el("div", "detail-section release-local-note");
+      section.append(label, input, el("small", "text-muted", "기록을 지우려면 내용을 비우고 저장하세요."), save, status);
+      card.append(section);
+    }
     this.detailPanelEl.appendChild(card);
   }
 }

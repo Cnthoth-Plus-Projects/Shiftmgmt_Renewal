@@ -37,6 +37,7 @@ export interface OperationsScreenOptions {
   container: HTMLElement;
   session?: AuthSession;
   initialTab?: OperationsTabId;
+  initialLegacyReview?: boolean;
   onSessionExpired?: () => void;
 }
 
@@ -52,6 +53,7 @@ export class OperationsScreen {
   private isDestroyed = false;
   private mountRequestId = 0;
   private userManagementOnly = false;
+  private initialLegacyReview = false;
 
   constructor(
     optionsOrContainer: OperationsScreenOptions | HTMLElement,
@@ -63,6 +65,7 @@ export class OperationsScreen {
       this.session = optionsOrContainer.session;
       this.currentTab = optionsOrContainer.initialTab || "settings";
       this.onSessionExpired = optionsOrContainer.onSessionExpired;
+      this.initialLegacyReview = optionsOrContainer.initialLegacyReview === true;
     } else {
       this.container = optionsOrContainer;
       this.session = session;
@@ -153,7 +156,6 @@ export class OperationsScreen {
     });
 
     if (!this.userManagementOnly) wrap.appendChild(tabList);
-    else wrap.appendChild(el("div", "operations-context-summary", "사용자 계정 · 권한 · 복구키 관리"));
 
     // 4. 탭 콘텐츠 영역
     const content = el("div", "operations-tab-content");
@@ -239,7 +241,8 @@ export class OperationsScreen {
     // 새 탭 인스턴스 생성 및 초기화
     switch (tabId) {
       case "settings":
-        this.activeTabInstance = new OperationsSettingsTab(this.tabContentEl, () => this.reportSessionExpired());
+        this.activeTabInstance = new OperationsSettingsTab(this.tabContentEl, () => this.reportSessionExpired(), this.initialLegacyReview);
+        this.initialLegacyReview = false;
         break;
       case "holidays":
         this.activeTabInstance = new OperationsHolidaysTab(this.tabContentEl, () => this.reportSessionExpired());

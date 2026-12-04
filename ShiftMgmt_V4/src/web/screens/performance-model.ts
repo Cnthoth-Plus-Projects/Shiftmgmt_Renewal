@@ -195,6 +195,28 @@ export function deriveRowBadges(row: PerformanceOverviewRow): PerformanceBadgeIn
 }
 
 /** 행 정렬 비교 함수: 근무지명 -> 근무일자 -> 조 -> 사번 -> 원본순 */
+export function findRereadPerformanceRow(
+  previous: PerformanceOverviewRow,
+  before: PerformanceOverviewRow[],
+  after: PerformanceOverviewRow[],
+): PerformanceOverviewRow | undefined {
+  const sameWork = (row: PerformanceOverviewRow) => {
+    const old = previous.entry, next = row.entry;
+    const personMatches = old.employeeCode ? next.employeeCode === old.employeeCode
+      : !next.employeeCode && Boolean(old.employeeName) && next.employeeName === old.employeeName;
+    return personMatches && next.siteName === old.siteName && next.workDate === old.workDate && next.section === old.section;
+  };
+  if (before.filter(row => row.fileId === previous.fileId && sameWork(row)).length !== 1) return undefined;
+  const sameFile = after.filter(row => row.fileId === previous.fileId);
+  const candidates = sameFile.length ? sameFile : after.filter(row =>
+    row.sourceFileName === previous.sourceFileName && row.sourceDirectoryType === previous.sourceDirectoryType);
+  const matches = candidates.filter(sameWork);
+  if (matches.length !== 1) return undefined;
+  // Legacy rows without an employee number also need the same entry in the original sheet.
+  if (!previous.entry.employeeCode && matches[0].logicalKey !== previous.logicalKey) return undefined;
+  return matches[0];
+}
+
 export function comparePerformanceRows(
   a: PerformanceOverviewRow,
   b: PerformanceOverviewRow

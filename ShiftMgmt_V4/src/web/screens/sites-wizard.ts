@@ -1,5 +1,8 @@
 import { draftFromPattern, setDraftTeamCount, applyImportSuggestion } from "./sites-pattern-model";
-import { planAssignmentMoves } from "./sites-model";
+import { WorkforceDialog } from "./workforce-dialog";
+import { WorkforceEmployeeForm } from "./workforce-employee-form";
+import type { WorkflowTarget } from "./workflow-guide";
+import { buildEmployeeIdentityMap, planAssignmentMoves } from "./sites-model";
 // sites-wizard.ts — 근무지 등록/수정 2단계 마법사 컨테이너
 import type { AuthSession, SiteRecord, ShiftPatternRecord, EmployeeRecord } from "../../shared/domain/model";
 import type { PatternDraft } from "./sites-pattern-model";
@@ -20,6 +23,8 @@ import { type SiteEmployeeIdentity } from "./sites-model";
 export type WizardStepId = "basics" | "pattern" | "review" | "org" | "commit";
 
 export interface SitesWizardOptions {
+  guide?: Extract<WorkflowTarget, {menu: "sites"}>;
+  onInspectSaved?: (siteId: string) => void;
   container: HTMLElement;
   session: AuthSession;
   initialSite?: SiteRecord | null;
@@ -38,6 +43,9 @@ export class SitesWizard {
   private options: SitesWizardOptions;
   private destroyed = false;
   private generation = 0;
+  private employeeDialog = new WorkforceDialog();
+  private assignmentDate?: string;
+  private registeredEmployee = "";
   private orgComponent:SitesOrganization|null=null;
   private basicsComponent:SitesWizardBasics|null=null;
   private reviewComponent: SitesWizardReview | null = null;
@@ -90,10 +98,16 @@ export class SitesWizard {
     }
 
     this.draft=options.initialPattern?draftFromPattern(options.initialPattern):create4Team3ShiftTemplate(this.siteId || `new-${Date.now()}`);
+    if (options.guide) {
+      const firstDay = options.guide.target.month + "-01";
+      this.assignmentDate = firstDay;
+      if (!options.initialPattern) this.draft.effectiveFrom = firstDay;
+      if (options.guide.issue === "assignments" && options.initialPattern) this.currentStep = "org";
+    }
     this.historyManager.record(this.draft);
   }
 
-  public destroy(): void {this.destroyed=true;this.generation++;this.orgComponent?.destroy();this.basicsComponent?.destroy();this.patternComponent?.destroy();this.reviewComponent?.destroy();this.importModal?.destroy();this.commitComponent?.destroy();}
+  public destroy(): void {this.destroyed=true;this.generation++;this.employeeDialog.close();this.orgComponent?.destroy();this.basicsComponent?.destroy();this.patternComponent?.destroy();this.reviewComponent?.destroy();this.importModal?.destroy();this.commitComponent?.destroy();}
   private alive(): boolean {return !this.destroyed && (this.options.isAlive?.() ?? true);}
   public async loadNameOptions(): Promise<void> {if(this.session.role!=="admin")return;const gen=this.generation;const r=await window.appBridge!.listSiteNameOptions();if(!this.alive()||gen!==this.generation)return;if(r.ok){this.siteNameOptions=[...new Set([...this.siteNameOptions,...r.data.map(n=>n.name)])];const select=this.container.querySelector<HTMLSelectElement>("#site-name-choice");if(select){const selected=select.value;select.replaceChildren();for(const name of ["",...this.siteNameOptions]){const o=document.createElement("option");o.value=name;o.textContent=name||"이름 선택 (직접 입력 가능)";select.append(o);}select.value=selected;}}else if(/SESSION|AUTH_SESSION/.test(r.errorCode))this.options.onSessionExpired?.();}
   public isDirty(): boolean {
@@ -101,7 +115,7 @@ export class SitesWizard {
   }
 
   public isBusy(): boolean {
-    return this.isBusyState;
+    return this.isBusyState || this.employeeDialog.isOpen();
   }
 
   public render(): void {
@@ -241,6 +255,10 @@ export class SitesWizard {
         allEmployees: this.allEmployees,
         identityMap: this.identityMap,
         stagedMoves: this.stagedMoves,
+        assignmentDate: this.assignmentDate,
+        onDateChange: date => { this.assignmentDate = date; },
+        registeredEmployee: this.registeredEmployee,
+        onRegisterEmployee: trigger => this.registerEmployee(trigger),
         onUpdateMoves: (moves) => {
           this.stagedMoves = moves;
           this.isDirtyState = true;
@@ -263,13 +281,14 @@ export class SitesWizard {
         draft: this.draft,
         stagedMoves: this.stagedMoves,
         isAlive:()=>this.alive(),onBusyChange:busy=>{this.isBusyState=busy;},onSessionExpired:this.options.onSessionExpired,
+        finishLabel: this.options.guide ? `${this.options.guide.target.month} 근무표로 돌아가 다시 조회` : undefined,
         onFinish: (savedSiteId) => {
           this.isDirtyState = false;
           this.isBusyState = false;
           this.onClose(savedSiteId);
         },
         onRetry: () => {
-          showConfirm({title:"저장된 내용 확인",message:"이미 저장된 단계는 유지됩니다. 목록으로 돌아가 실제 저장 내용을 확인하시겠습니까?",subMessage:"미처리 배정은 적용되지 않았습니다. 현재 화면에서 계속하려면 취소 후 다시 시도를 선택해 주세요.",confirmLabel:"목록에서 확인",cancelLabel:"계속 처리",onConfirm:()=>{if(this.alive())this.onClose(this.draft.siteId || this.siteId);}});
+          showConfirm({title:"저장된 내용 확인",message:"이미 저장된 단계는 유지됩니다. 목록으로 돌아가 실제 저장 내용을 확인하시겠습니까?",subMessage:"미처리 배정은 적용되지 않았습니다. 현재 화면에서 계속하려면 취소 후 다시 시도를 선택해 주세요.",confirmLabel:"목록에서 확인",cancelLabel:"계속 처리",onConfirm:()=>{if(this.alive())(this.options.onInspectSaved || this.onClose)(this.draft.siteId || this.siteId || "");}});
         }
       });
       this.commitComponent=commit;commit.render();
@@ -291,7 +310,7 @@ export class SitesWizard {
       cancelBtn.type = "button";
       cancelBtn.className = "btn-secondary";
       cancelBtn.id = "btn-wizard-cancel";
-      cancelBtn.textContent = "작성 취소";
+      cancelBtn.textContent = this.options.guide ? (this.options.guide.target.siteId ? `${this.options.guide.target.month} 근무표로 돌아가기` : "홈으로 돌아가기") : "작성 취소";
       cancelBtn.addEventListener("click", () => {
         this.handleExitWithDirtyCheck(() => {
           this.onClose();
@@ -449,6 +468,30 @@ export class SitesWizard {
         this.render();
       }
     });
+  }
+
+  private registerEmployee(trigger: HTMLElement): void {
+    if (!this.alive() || this.isBusy() || !["admin", "planner"].includes(this.session.role)) return;
+    const form = new WorkforceEmployeeForm({
+      dialog: this.employeeDialog,
+      sites: [],
+      forAssignment: true,
+      onSave: async input => {
+        const result = await window.appBridge!.saveEmployee(input);
+        if (!this.alive()) return {ok: false};
+        if (!result.ok && /SESSION/.test(result.errorCode)) this.options.onSessionExpired?.();
+        return result.ok ? {ok: true, employee: result.data} : {ok: false, message: result.message};
+      },
+      onSuccess: employee => {
+        if (!employee || !this.alive()) return;
+        this.allEmployees = [...this.allEmployees.filter(person => person.id !== employee.id), employee];
+        this.identityMap = buildEmployeeIdentityMap(this.allEmployees);
+        this.registeredEmployee = employee.name;
+        this.render();
+        this.container.querySelector<HTMLElement>("#org-registration-result")?.focus();
+      },
+    });
+    form.openNewModal(trigger);
   }
 
   private handleExitWithDirtyCheck(onExit: () => void): void {

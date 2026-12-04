@@ -46,7 +46,7 @@ export class OperationsSettingsTab {
   private backupRunner?: OperationsBackupRunner;
   private policyHistoryModal?: OperationsPolicyHistoryModal;
 
-  constructor(container: HTMLElement, onSessionExpired?: () => void) {
+  constructor(container: HTMLElement, onSessionExpired?: () => void, private initialLegacyReview = false) {
     this.container = container;
     this.onSessionExpired = onSessionExpired;
   }
@@ -240,7 +240,15 @@ export class OperationsSettingsTab {
     const dbBackupContainer = el("div", "settings-section db-backup-section ops-backup-flow-section");
     backupSlot.appendChild(dbBackupContainer);
     this.backupRunner?.destroy();
-    this.backupRunner = mountOperationsBackup(dbBackupContainer, this.onSessionExpired);
+    const initialLegacyReview = this.initialLegacyReview;
+    this.initialLegacyReview = false;
+    if (initialLegacyReview) this.view.selectArea("backup");
+    this.backupRunner = mountOperationsBackup(dbBackupContainer, this.onSessionExpired, {
+      initialLegacyReview,
+      onOpenWorkFolders: () => {
+        if (this.view?.selectArea("folders")) this.view.focusField("pendingDir");
+      }
+    });
 
     // 3. 근무·수당 기준 (policy)
     const policySlot = this.view.getPanelSlot("policy");

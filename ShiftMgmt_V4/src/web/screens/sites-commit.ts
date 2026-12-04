@@ -17,6 +17,7 @@ export interface SitesCommitOptions {
   draft: PatternDraft;
   stagedMoves: StagedAssignmentMove[];
   onFinish: (savedSiteId: string) => void;
+  finishLabel?: string;
   isAlive?: () => boolean;
   onBusyChange?: (busy:boolean) => void;
   onSessionExpired?: () => void;
@@ -128,7 +129,7 @@ export class SitesCommit {
             <div>• 배정 변동: <strong>${this.stagedMoves.length}건</strong> 반영 완료</div>
           </div>
           <button type="button" class="btn-primary sites-commit-done" id="btn-commit-done" data-id="btn-commit-finish">
-            근무지 목록으로 이동
+            ${this.escape(this.options.finishLabel || "근무지 목록으로 이동")}
           </button>
         </div>
       `;

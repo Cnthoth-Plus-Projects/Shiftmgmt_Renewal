@@ -304,13 +304,21 @@ describe("home-model", () => {
 
     // 분모: 2개 근무지 x 2 = 4단계
     expect(res.totalSteps).toBe(4);
+    expect(res.unscheduledSites).toEqual([]);
     // sch-1: 생성(1) + 배포실패(0) = 1
     // sch-2: 생성(1) + 배포완료(1) = 2
     // 총 완료 = 3
     expect(res.completedSteps).toBe(3);
     expect(res.label).toBe("운영 3/4 단계");
+    const otherSites = [{...activeSite, id: "b", name: "동관"}, {...activeSite, id: "c", name: "서관"}];
+    const nextMonth = calculateOperationsProgress({
+      activeSites: [activeSite, ...otherSites, _inactiveSite],
+      monthlySchedules: [sch1, {...sch2, siteId: "b", scheduleMonth: "2026-08"}],
+      schedulePlanExports: [], scheduleMonth: "2026-09",
+    });
+    expect(nextMonth.unscheduledSites).toEqual([{siteId: "b", siteName: "동관"}, {siteId: "c", siteName: "서관"}]);
     expect(res.unassignedSites).toEqual([
-      { siteId: "site-active", siteName: "활성근무지" },
+      { siteId: "site-active", siteName: "활성근무지", scheduleId: "sch-1" },
     ]);
   });
 
@@ -688,6 +696,7 @@ describe("home-model", () => {
         isEmpty: false,
         label: "운영 2/2 단계",
         unassignedSites: [],
+        unscheduledSites: [],
       },
       syncState: {
         status: "idle",

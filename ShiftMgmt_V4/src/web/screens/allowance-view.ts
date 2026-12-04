@@ -96,6 +96,11 @@ export function renderAllowanceToolbar(
     checkedCount = 0,
   } = options;
 
+  const detailsOpen = container.querySelector<HTMLDetailsElement>(".workspace-more-filters")?.open === true;
+  const extraCount =
+    Number(Boolean(filter.workType && filter.workType !== "all")) +
+    Number(Boolean(filter.payoutType && filter.payoutType !== "all")) +
+    Number(filter.density !== "normal");
   const currentMonth = filter.workMonth || filter.scheduleMonth || "";
   const monthOptions = availableMonths
     .map(
@@ -216,27 +221,6 @@ export function renderAllowanceToolbar(
         </div>
 
         <div class="allowance-control-group">
-          <label for="sel-allowance-worktype" class="allowance-control-label">근무유형</label>
-          <select id="sel-allowance-worktype" class="allowance-select">
-            <option value="all"${!filter.workType || filter.workType === "all" ? " selected" : ""}>전체 유형</option>
-            <option value="substitute"${filter.workType === "substitute" ? " selected" : ""}>대체근무</option>
-            <option value="overtime"${filter.workType === "overtime" ? " selected" : ""}>연장근무</option>
-            <option value="holiday"${filter.workType === "holiday" ? " selected" : ""}>휴일근무</option>
-            <option value="night"${filter.workType === "night" ? " selected" : ""}>야간근무</option>
-            <option value="regular"${filter.workType === "regular" ? " selected" : ""}>통상근무</option>
-          </select>
-        </div>
-
-        <div class="allowance-control-group">
-          <label for="sel-allowance-payout" class="allowance-control-label">지급구분</label>
-          <select id="sel-allowance-payout" class="allowance-select">
-            <option value="all"${filter.payoutType === "all" ? " selected" : ""}>전체</option>
-            <option value="regular"${filter.payoutType === "regular" ? " selected" : ""}>정규 지급</option>
-            <option value="early"${filter.payoutType === "early" ? " selected" : ""}>조기 지급</option>
-          </select>
-        </div>
-
-        <div class="allowance-control-group">
           <label for="inp-allowance-search" class="allowance-control-label">검색</label>
           <input
             type="search"
@@ -247,14 +231,38 @@ export function renderAllowanceToolbar(
           />
         </div>
 
-        <div class="allowance-control-group">
-          <label for="sel-allowance-density" class="allowance-control-label">밀도</label>
-          <select id="sel-allowance-density" class="allowance-select">
-            <option value="compact"${filter.density === "compact" ? " selected" : ""}>조밀하게</option>
-            <option value="normal"${filter.density === "normal" ? " selected" : ""}>보통</option>
-            <option value="spacious"${filter.density === "spacious" ? " selected" : ""}>넓게</option>
-          </select>
-        </div>
+        <details class="workspace-more-filters"${detailsOpen ? " open" : ""}>
+          <summary>상세 조건${extraCount ? ` · ${extraCount}개 적용` : ""}</summary>
+          <div class="workspace-more-fields">
+            <div class="allowance-control-group">
+              <label for="sel-allowance-worktype" class="allowance-control-label">근무유형</label>
+              <select id="sel-allowance-worktype" class="allowance-select">
+                <option value="all"${!filter.workType || filter.workType === "all" ? " selected" : ""}>전체 유형</option>
+                <option value="substitute"${filter.workType === "substitute" ? " selected" : ""}>대체근무</option>
+                <option value="overtime"${filter.workType === "overtime" ? " selected" : ""}>연장근무</option>
+                <option value="holiday"${filter.workType === "holiday" ? " selected" : ""}>휴일근무</option>
+                <option value="night"${filter.workType === "night" ? " selected" : ""}>야간근무</option>
+                <option value="regular"${filter.workType === "regular" ? " selected" : ""}>통상근무</option>
+              </select>
+            </div>
+            <div class="allowance-control-group">
+              <label for="sel-allowance-payout" class="allowance-control-label">지급구분</label>
+              <select id="sel-allowance-payout" class="allowance-select">
+                <option value="all"${filter.payoutType === "all" ? " selected" : ""}>전체</option>
+                <option value="regular"${filter.payoutType === "regular" ? " selected" : ""}>정규 지급</option>
+                <option value="early"${filter.payoutType === "early" ? " selected" : ""}>조기 지급</option>
+              </select>
+            </div>
+            <div class="allowance-control-group">
+              <label for="sel-allowance-density" class="allowance-control-label">밀도</label>
+              <select id="sel-allowance-density" class="allowance-select">
+                <option value="compact"${filter.density === "compact" ? " selected" : ""}>조밀하게</option>
+                <option value="normal"${filter.density === "normal" ? " selected" : ""}>보통</option>
+                <option value="spacious"${filter.density === "spacious" ? " selected" : ""}>넓게</option>
+              </select>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   `;

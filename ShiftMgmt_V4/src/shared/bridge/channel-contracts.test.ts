@@ -8,17 +8,17 @@ import {
 } from "./channel-contracts";
 
 describe("channel-contracts", () => {
-  it("defines exactly 117 channel contracts with unique channels and methods", () => {
-    expect(CHANNEL_CONTRACTS).toHaveLength(117);
+  it("defines exactly 119 channel contracts with unique channels and methods", () => {
+    expect(CHANNEL_CONTRACTS).toHaveLength(119);
 
     const channels = CHANNEL_CONTRACTS.map((contract) => contract.channel);
     const methods = CHANNEL_CONTRACTS.map((contract) => contract.method);
 
-    expect(new Set(channels).size).toBe(117);
-    expect(new Set(methods).size).toBe(117);
+    expect(new Set(channels).size).toBe(119);
+    expect(new Set(methods).size).toBe(119);
   });
 
-  it("matches expected group distributions (17 core, 41 operations, 29 workforce, 16 performance, 14 allowance)", () => {
+  it("matches expected group distributions (17 core, 43 operations, 29 workforce, 16 performance, 14 allowance)", () => {
     const counts = CHANNEL_CONTRACTS.reduce(
       (accumulator, contract) => {
         accumulator[contract.group] = (accumulator[contract.group] || 0) + 1;
@@ -29,14 +29,14 @@ describe("channel-contracts", () => {
 
     expect(counts).toEqual({
       core: 17,
-      operations: 41,
+      operations: 43,
       workforce: 29,
       performance: 16,
       allowance: 14,
     });
   });
 
-  it("matches expected guard distributions (41 admin, 38 session, 24 action, 1 accessHistory, 13 none)", () => {
+  it("matches expected guard distributions (43 admin, 38 session, 24 action, 1 accessHistory, 13 none)", () => {
     const counts = CHANNEL_CONTRACTS.reduce(
       (accumulator, contract) => {
         accumulator[contract.guard] = (accumulator[contract.guard] || 0) + 1;
@@ -46,7 +46,7 @@ describe("channel-contracts", () => {
     );
 
     expect(counts).toEqual({
-      admin: 41,
+      admin: 43,
       session: 38,
       action: 24,
       accessHistory: 1,
@@ -64,7 +64,7 @@ describe("channel-contracts", () => {
     }
   });
 
-  it("matches expected counts for recordsActivity (63), dialog (7), usesDataDir (25)", () => {
+  it("matches expected counts for recordsActivity (63), dialog (8), usesDataDir (27)", () => {
     const activityCount = CHANNEL_CONTRACTS.filter(
       (contract) => contract.recordsActivity,
     ).length;
@@ -76,8 +76,8 @@ describe("channel-contracts", () => {
     ).length;
 
     expect(activityCount).toBe(63);
-    expect(dialogCount).toBe(7);
-    expect(dataDirCount).toBe(25);
+    expect(dialogCount).toBe(8);
+    expect(dataDirCount).toBe(27);
   });
 
   it("guards preset writes with existing planner permission", () => {

@@ -49,6 +49,9 @@ Source: "{tmp}\installation.json"; DestDir: "{app}"; Flags: external
 Name: "{code:GetDesktopDir}\교대근무관리 시스템"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\START.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\dist\browser\web\assets\brand-app.ico"; IconIndex: 0
 Name: "{code:GetStartMenuDir}\교대근무관리 시스템"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\START.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\dist\browser\web\assets\brand-app.ico"; IconIndex: 0
 
+[Run]
+Filename: "{sys}\wscript.exe"; Parameters: """{app}\START.vbs"""; WorkingDir: "{app}"; Description: "교대근무관리 시스템 열기"; Flags: postinstall nowait skipifsilent
+
 [Registry]
 Root: HKCU64; Subkey: "Software\ShiftMgmt\Installer\9C321097-0511-4AF6-9E41-AE16F519C703"; ValueType: string; ValueName: "DataRoot"; ValueData: "{code:GetDataRoot}"; Flags: uninsdeletevalue uninsdeletekeyifempty
 
@@ -119,7 +122,7 @@ begin
   DataDir := GetDataRoot(''); MetaDir := GetMetadataDir(''); DesktopDir := GetDesktopDir('');
   StartMenuDir := GetStartMenuDir('');
   if DirExists(AppDir) or FileExists(AppDir) or DirExists(DataDir) or FileExists(DataDir) then
-    Result := '기존 설치 또는 자료 폴더가 있습니다. 덮어쓰지 않았습니다. 기존 프로그램과 자료를 확인해 주세요.'
+    Result := '기존 프로그램 또는 자료 폴더가 있습니다. 기존 프로그램을 종료한 후 바탕 화면의 교대근무관리 시스템 바로가기를 다시 열면 업데이트합니다. 자료 폴더는 그대로 보관해 주세요.'
   else if DirExists(MetaDir) or FileExists(MetaDir) or RegKeyExists(HKCU64, OwnerKey) then
     Result := '기존 EXE 설치 정보가 있습니다. Windows 프로그램 제거에서 기존 설치를 먼저 확인해 주세요.'
   else if Overlaps(AppDir, DataDir) or Overlaps(AppDir, MetaDir) or Overlaps(DataDir, MetaDir) then

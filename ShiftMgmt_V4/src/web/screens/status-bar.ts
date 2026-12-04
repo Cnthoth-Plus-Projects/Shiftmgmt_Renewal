@@ -280,8 +280,7 @@ export class StatusBar {
         const updateCell = footer.querySelector("#sb-update");
         if (updateCell) {
           if (updateRes.ok && updateRes.data) {
-            // enabled: false이므로 수동 적용 안내만 표시 (다운로드/설치 버튼 없음)
-            updateCell.innerHTML = `<span class="sb-label">업데이트: 수동 적용</span>`;
+            updateCell.textContent = updateRes.data.checksOnLaunch ? "업데이트: 실행 시 자동 확인" : "설치판은 실행 시 자동 확인";
           } else {
             updateCell.innerHTML = `<span class="sb-label">업데이트: 확인 실패</span>`;
           }

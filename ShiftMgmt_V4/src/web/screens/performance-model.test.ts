@@ -7,6 +7,7 @@ import type { ShiftPatternRecord } from "../../shared/domain/model";
 import {
   calculatePerformanceKpi,
   comparePerformanceRows,
+  findRereadPerformanceRow,
   deriveRowBadges,
   flattenPerformanceGroups,
   formatCurrencyOrUnsaved,
@@ -69,6 +70,16 @@ const createMockRow = (overrides: Partial<PerformanceOverviewRow> = {}): Perform
 };
 
 describe("performance-model", () => {
+  it("수정한 엑셀은 같은 직원·날짜·업무 한 건만 다시 선택한다", () => {
+    const row = createMockRow();
+    const corrected = {...row, entry: {...row.entry, endTime: "23:00"}};
+    expect(findRereadPerformanceRow(row, [row], [corrected])).toBe(corrected);
+    const other = {...row, entry: {...row.entry, employeeCode: "EMP002"}};
+    expect(findRereadPerformanceRow(row, [row], [other])).toBeUndefined();
+    expect(findRereadPerformanceRow(row, [row, {...row, rowId: "second"}], [corrected])).toBeUndefined();
+    expect(findRereadPerformanceRow(row, [row], [corrected, {...row, rowId: "second"}])).toBeUndefined();
+    expect(findRereadPerformanceRow(row, [row], [])).toBeUndefined();
+  });
   describe("configured duty names and page selection", () => {
     const pattern = (id: string, siteId: string, labels: string[], effectiveFrom = "2026-01-01"): ShiftPatternRecord => ({
       id, siteId, name: id, effectiveFrom, status: "active", createdAt: effectiveFrom,

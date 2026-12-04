@@ -358,8 +358,8 @@ await runScreenCheck({
       throw new Error(`getUpdateState API 호출 실패: ${JSON.stringify(updateStatus)}`);
     }
     const updateCellText = (await page.locator("#sb-update").textContent()) || "";
-    if (!updateCellText.includes("수동 적용")) {
-      throw new Error(`상태줄 업데이트 상태 표시 불일치: UI='${updateCellText}', 기대='수동 적용'`);
+    if (!updateCellText.includes("실행 시 자동 확인")) {
+      throw new Error(`상태줄 업데이트 상태 표시 불일치: UI='${updateCellText}', 기대='실행 시 자동 확인'`);
     }
 
     // 5. 구현된 근무표 화면으로 이동하고 준비 안내가 없는지 확인

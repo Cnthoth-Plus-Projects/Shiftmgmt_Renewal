@@ -8,7 +8,7 @@ import type {
   AppSettingsSnapshot,
   JsonDatabaseBackupSummary
 } from "../../shared/bridge/contracts";
-import { getStoredAppSettingsSnapshot } from "./app-settings-storage-service";
+import { getStoredAppSettingsSnapshot, RESTORED_PENDING_FILE_IDS_SETTING_KEY } from "./app-settings-storage-service";
 import { getSqliteDatabase } from "./sqlite-storage-service";
 import { initializePolicyHistory, isPolicyHistoryInitialized } from "./policy-history-service";
 
@@ -117,6 +117,8 @@ const completeBusinessSettingSnapshot = (
 ) => {
   const snapshot = snapshots.find(table => table.name === "app_setting_entries");
   if (!snapshot) throw new Error("업무 설정 표를 찾을 수 없어 백업을 중단했습니다.");
+  // Each JSON restore derives the list from its own performance files.
+  snapshot.rows = snapshot.rows.filter(row => row.setting_key !== RESTORED_PENDING_FILE_IDS_SETTING_KEY);
   const defaults: Record<string, string> = {
     schedule_consecutive_night_limit: String(settings.scheduleConsecutiveNightLimit),
     schedule_minimum_rest_minutes: String(settings.scheduleMinimumRestMinutes),

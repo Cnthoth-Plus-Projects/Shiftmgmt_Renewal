@@ -167,6 +167,36 @@ async function inspectWorkbookForAmount(filePath, expectedAmount) {
   return { sheetCount: wb.worksheets.length, nonEmptyCells, foundAmount };
 }
 
+async function checkExpandedKpiText(page) {
+  const toggle = page.locator(".header-workspace-tools");
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  await page.locator("#dashboard-kpis").waitFor({ state: "visible" });
+  await page.evaluate(() => document.fonts.ready);
+  const cards = await page.locator("#dashboard-kpis .dashboard-kpi").evaluateAll(elements => elements.map(card => {
+    const box = card.getBoundingClientRect();
+    const labels = [...card.querySelectorAll(".dashboard-kpi-body > *, small > *")].filter(node => node.getClientRects().length);
+    return labels.map(label => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const text = range.getBoundingClientRect();
+      return {
+        label: label.textContent,
+        top: text.top - box.top,
+        bottom: box.bottom - text.bottom,
+        left: text.left - box.left,
+        right: box.right - text.right,
+      };
+    });
+  }));
+  assert.equal(cards.length, 4);
+  for (const labels of cards) {
+    assert.ok(labels.length >= 2, "Each KPI must show its label and value");
+    for (const { label, ...insets } of labels) {
+      assert.ok(Object.values(insets).every(inset => inset >= 2), JSON.stringify({ label, ...insets }));
+    }
+  }
+}
+
 async function run() {
   try {
     if (await isPortInUse(targetPort)) throw new Error(`Port ${targetPort} is already in use.`);
@@ -404,7 +434,11 @@ async function run() {
         assert.ok(result.canvas.every(c=>c.w>0&&c.h>=minHeight&&c.ready==='true'),JSON.stringify(result));
         assert.equal(result.kpis.length,4);assert.ok(result.kpis.every(k=>k.scroll<=k.client+1),JSON.stringify(result.kpis));
       };
-      for(const size of sizes){await page.setViewportSize(size);await sleep(240);const result=await measure();verifyLayout(result,size);checks.push({size,...result});
+      for(const size of sizes){
+        await page.setViewportSize(size);
+        await sleep(240);
+        await checkExpandedKpiText(page);
+        const result=await measure();verifyLayout(result,size);checks.push({size,...result});
         if(size.width===900&&size.height===700){await page.screenshot({path:path.join(capturesDir,'s02-900x700-system.png'),fullPage:true});themes.push({mode:'system',size,...result});}
         if(size.width===900){await page.locator('#dashboard-filter-toggle').click();assert.equal(await page.locator('#dashboard-filter-toggle').getAttribute('aria-expanded'),'true');assert.ok(await page.locator('#dashboard-site').isVisible());await page.locator('#dashboard-category').selectOption('substitute');await assertKpis(dashboardExpected(originalRows,'2026-05',{category:'substitute'}));await page.keyboard.press('Escape');assert.equal(await page.locator('#dashboard-filter-toggle').getAttribute('aria-expanded'),'false');await reset();for(const key of ['trend','site','ratio']){await page.locator(`[data-chart="${key}"] summary`).click();assert.ok(await page.locator(`#dashboard-data-${key}`).isVisible());assert.ok(await page.evaluate(()=>document.querySelector('#dashboard-root').scrollHeight<=document.querySelector('#dashboard-root').clientHeight+1));await page.keyboard.press('Escape');assert.equal(await page.locator(`[data-chart="${key}"] details`).getAttribute('open'),null);}}
         if(size.width===900&&size.height===700){
@@ -421,9 +455,27 @@ async function run() {
           await page.locator('#theme-toggle-shell').click();await page.waitForFunction(()=>document.querySelector('#theme-toggle-shell').dataset.mode==='system');
         }
       }
-      await page.setViewportSize({width:1707,height:825});await sleep(150);await page.screenshot({path:path.join(capturesDir,'s02-dashboard.png'),fullPage:true});return{checks,themes};
+      const compactKpis = [];
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 720 });
+        await checkExpandedKpiText(page);
+        const layout = await page.locator("#dashboard-kpis").evaluate(strip => {
+          const cards = Array.from(strip.querySelectorAll(".dashboard-kpi"));
+          const amount = strip.querySelector('[data-metric="amount"] strong');
+          const range = document.createRange();
+          range.selectNodeContents(amount);
+          return {
+            rows: new Set(cards.map(card => card.getBoundingClientRect().top)).size,
+            amountLines: range.getClientRects().length,
+          };
+        });
+        assert.equal(layout.rows, 2, `KPI rows at ${width}px`);
+        assert.equal(layout.amountLines, 1, `Allowance amount at ${width}px`);
+        compactKpis.push({ width, ...layout });
+      }
+      await page.setViewportSize({width:1707,height:825});await sleep(150);await page.screenshot({path:path.join(capturesDir,'s02-dashboard.png'),fullPage:true});return{checks,themes,compactKpis};
     });
-    await step('S03',async()=>{await reset();const got=await assertKpis(fixtureResult.expected);const rows=take(await api('listCalculationResults'));assert.equal(rows.length,127);assert.equal(new Set(rows.map(r=>r.status)).size,4);assert.equal(rows.filter(r=>r.workDate.startsWith('2026-05')).length,97);return{...got,currentRows:rows.length,statuses:4,source:fixtureResult.sourceKind};});
+    await step('S03',async()=>{await reset();await checkExpandedKpiText(page);const got=await assertKpis(fixtureResult.expected);const rows=take(await api('listCalculationResults'));assert.equal(rows.length,127);assert.equal(new Set(rows.map(r=>r.status)).size,4);assert.equal(rows.filter(r=>r.workDate.startsWith('2026-05')).length,97);return{...got,currentRows:rows.length,statuses:4,source:fixtureResult.sourceKind};});
     await step('S04',async()=>{
       await reset();await page.locator('#dashboard-month').selectOption('04');await assertKpis(dashboardExpected(originalRows,'2026-04'));await page.locator('#dashboard-month').selectOption('all');await assertKpis(dashboardExpected(originalRows,'2026'));await page.locator('#dashboard-month').selectOption('01');assert.equal((await readKpis()).count,0);await reset();
       const a=structuredClone(originalRows[0]);a.id='boundary';a.workDate='2026-01-02';a.earlyPayoutDate='2025-12-31';await withRows([a],async()=>{await page.locator('#dashboard-month').selectOption('01');assert.equal((await readKpis()).amount,a.snapshot.totalAllowanceAmount);assert.ok((await page.locator('#dashboard-trend-period').innerText()).includes('2025-08'));});await reset();return{workMonthNotEarlyMonth:true,monthlyAnnualAndBoundary:true};

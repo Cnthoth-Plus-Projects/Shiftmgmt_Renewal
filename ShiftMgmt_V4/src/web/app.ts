@@ -5,6 +5,8 @@ import { LoginScreen } from "./screens/login";
 import { ShellScreen } from "./screens/shell";
 import { installCommonControls } from "./common-controls";
 import { installTableLayout } from "./table-layout";
+import { clearRestoreCompletion, getRestoreCompletion } from "./restore-feedback";
+import { showNotice } from "./screens/operations-ui";
 
 installCommonControls();
 installTableLayout();
@@ -77,10 +79,13 @@ function mountShell(session: AuthSession): void {
     activeScreen.destroy();
   }
 
+  const reviewRequested = getRestoreCompletion()?.reviewRequested === true;
+  clearRestoreCompletion();
   const root = getRootElement();
   const screen = new ShellScreen({
     container: root,
     session,
+    initialLegacyReview: reviewRequested && session.role === "admin",
     onSignOut: () => {
       mountLogin("L1");
     },
@@ -91,6 +96,9 @@ function mountShell(session: AuthSession): void {
 
   activeScreen = screen;
   screen.render();
+  if (reviewRequested && session.role !== "admin") {
+    showNotice("관리자 권한이 필요합니다", "임시 사번은 관리자 계정으로 로그인해 확인하거나 관리자에게 연결을 요청해 주세요.", "warning");
+  }
 }
 
 async function startApp(): Promise<void> {

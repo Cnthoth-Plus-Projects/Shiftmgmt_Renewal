@@ -88,28 +88,18 @@ export class OperationsUsersTab {
     this.container.innerHTML = "";
     const wrap = el("div", "operations-users-wrap");
 
-    // 헤더 (제목 및 액션 버튼들)
-    const header = el("div", "tab-header");
-    header.appendChild(el("h3", "tab-title", "운영 사용자 관리"));
-
-    const btnGroup = el("div", "btn-group");
-
     // 내 계정 복구키 재발급 버튼 (인자 없음)
     const btnRotateMyKey = createButton("내 계정 복구키 재발급", "secondary", () => this.handleRotateMyKey());
     btnRotateMyKey.id = "btn-rotate-my-recovery-key";
-    btnGroup.appendChild(btnRotateMyKey);
 
     const btnAdd = createButton("+ 새 사용자 등록", "primary", () => this.openUserModal());
     btnAdd.id = "btn-add-user";
-    btnGroup.appendChild(btnAdd);
-
-    header.appendChild(btnGroup);
-    wrap.appendChild(header);
 
     // 사용자 목록 테이블
     const tableWrap = el("div", "users-table-wrap");
     this.table = new DataTable<UserRecord>({
       container: tableWrap,
+      toolbarAction: btnAdd,
       pageSize: 10,
       getRowId: (r) => r.id,
       searchPlaceholder: "계정 ID, 이름, 역할, 이메일 검색...",
@@ -156,11 +146,9 @@ export class OperationsUsersTab {
       ]
     });
     this.table.setData(this.users);
-    wrap.appendChild(tableWrap);
 
     const list = el("div", "ops-list-panel");
-    const toolbar = el("div", "ops-panel-toolbar"); toolbar.appendChild(btnAdd);
-    list.append(toolbar, tableWrap);
+    list.append(tableWrap);
     const security = el("section", "ops-info-card");
     security.append(el("h4", "", "내 계정의 복구키를 관리합니다"),
       el("p", "", "복구키는 비밀번호를 잊었을 때 계정을 되찾는 데 사용합니다. 새로 발급하면 이전 복구키는 사용할 수 없습니다. 확인창에서 발급 여부를 결정하고 새 키를 안전한 곳에 보관하세요."), btnRotateMyKey);

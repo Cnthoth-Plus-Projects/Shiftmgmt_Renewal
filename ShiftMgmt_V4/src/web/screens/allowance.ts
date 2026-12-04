@@ -26,7 +26,12 @@ import { AllowanceActionManager } from "./allowance-actions";
 import { AllowanceProposalManager } from "./allowance-proposal";
 import { AllowanceHistoryView } from "./allowance-history";
 
+import { guideButton, guideDetails, guidePanel, guideSteps, type OpenWorkflow, type WorkflowTarget } from "./workflow-guide";
+import { getSeoulMonthContext } from "./home-model";
+
 export interface AllowanceScreenOptions {
+  guide?: Extract<WorkflowTarget, {menu: "allowance-calc"}>;
+  onOpenWorkflow?: OpenWorkflow;
   container: HTMLElement;
   session: AuthSession;
   onSessionExpired?: () => void;
@@ -78,6 +83,8 @@ export class AllowanceScreen {
 
   private loadError?: string;
   private secondaryErrorMessage?: string;
+  private openWorkflow?: OpenWorkflow;
+  private fromHome = false;
   private selectedRowId: string | null = null;
   private checkedRowIds: Set<string> = new Set();
   private availableSites: string[] = [];
@@ -88,6 +95,13 @@ export class AllowanceScreen {
     this.session = options.session;
     this.onSessionExpired = options.onSessionExpired;
     this.onTabChange = options.onTabChange;
+    this.openWorkflow = options.onOpenWorkflow;
+    this.fromHome = Boolean(options.guide?.fromHome);
+    if (options.guide) {
+      this.filter.workMonth = this.filter.scheduleMonth = options.guide.month;
+      this.filter.status = this.filter.statusFilter = options.guide.status;
+      this.initialMonthResolved = true;
+    }
     if (options.initialTab) {
       this.activeTab = options.initialTab;
     }
@@ -153,10 +167,12 @@ export class AllowanceScreen {
       <div class="allowance-screen" id="allowance-screen-root" aria-busy="false">
         <div id="allowance-kpi-container"></div>
         <div id="allowance-toolbar-container"></div>
+        <div id="allowance-workflow-guide"></div>
         <div id="allowance-body-container"></div>
       </div>
     `;
 
+    if (this.fromHome) this.container.querySelector("#allowance-kpi-container")?.before(guideButton("홈의 할 일로 돌아가기", () => this.openWorkflow?.({menu: "home"})));
     const canReview = canPerformAction(this.session.role, "allowance-approval");
 
     this.table = new AllowanceTable({
@@ -384,7 +400,7 @@ export class AllowanceScreen {
 
     renderAllowanceToolbar(toolbarContainer, {
       filter: this.filter,
-      availableMonths: this.availableMonths,
+      availableMonths: [...new Set([this.filter.workMonth, ...this.availableMonths].filter((month): month is string => Boolean(month)))].sort().reverse(),
       availableSites: this.availableSites,
       activeTab: this.activeTab,
       hasError: !!this.loadError,
@@ -419,15 +435,115 @@ export class AllowanceScreen {
       onBatchExport: () => void this.handleBatchExport(),
     });
 
+    const guideMount = this.container.querySelector<HTMLElement>("#allowance-workflow-guide")!;
+    guideMount.replaceChildren();
     if (this.activeTab === "results" || this.activeTab === "overview") {
       this.historyView.deactivate();
       this.renderResultsTab(bodyContainer, filtered);
+      if (this.hasInitialRender && !this.loadError) this.renderResultsGuide(guideMount, filtered);
     } else if (this.activeTab === "calculations") {
       this.historyView.renderCalculationsTab(bodyContainer);
     } else if (this.activeTab === "reviews" || this.activeTab === "history") {
       this.historyView.renderReviewsTab(bodyContainer);
     } else if (this.activeTab === "exports" || this.activeTab === "proposals") {
       this.historyView.renderExportsTab(bodyContainer);
+      if (this.hasInitialRender && !this.loadError && !this.secondaryErrorMessage) {
+        this.renderFirstProposalGuide(guideMount, canReview);
+      }
+    }
+  }
+
+  private renderFirstProposalGuide(container: HTMLElement, canReview: boolean): void {
+    const month = getSeoulMonthContext().yearMonth;
+    if (this.proposalHistory.some(record => record.workMonth === month) || this.exportHistory.some(record => record.workMonth === month)) return;
+    const titleText = this.proposalHistory.length || this.exportHistory.length ? "이번 달 수당 품의 준비" : "첫 수당 품의 준비";
+    const [year, monthNumber] = month.split("-");
+    const rows = this.allRows.filter(row => row.workDate.slice(0, 7) === month);
+    const approved = rows.filter(row => row.status === "approved").length;
+    const pending = rows.filter(row => row.status === "pending").length;
+    const step = approved ? 2 : rows.length ? 1 : 0;
+    const section = document.createElement("section");
+    section.className = "proposal-start-guide";
+    section.setAttribute("aria-labelledby", "proposal-start-title");
+    section.innerHTML = `
+      <header><h2 id="proposal-start-title">${titleText}</h2><span>${year}년 ${Number(monthNumber)}월</span></header>`;
+    const details = guideDetails("품의서 작성 순서");
+    details.append(guideSteps(["실적 접수", "수당 검토", "품의서 작성"], step, "수당 품의 순서"));
+    let title: string, description: string, button: HTMLButtonElement;
+    if (approved) {
+      title = `품의서에 담을 수당이 ${approved}건 있습니다`;
+      description = canReview ? "직원을 선택한 뒤 미리보기에서 근무월과 지급액을 확인하세요." : "대상자와 지급액을 확인할 수 있습니다. 결재는 승인 담당자에게 요청하세요.";
+      button = guideButton(canReview ? "품의할 수당 선택하기" : "품의할 수당 보기", () => this.showMonthResults(month, "approved"));
+    } else if (pending) {
+      title = `검토를 기다리는 수당이 ${pending}건 있습니다`;
+      description = canReview ? "목록에서 직원별 금액을 확인하고 검토 승인하면 품의서를 만들 수 있습니다." : "직원별 금액을 확인한 뒤 승인 담당자에게 수당 검토를 요청하세요.";
+      button = guideButton(canReview ? "수당 금액 검토하기" : "검토 대기 수당 보기", () => this.showMonthResults(month, "pending"));
+    } else if (rows.length) {
+      title = "이번 달에 새로 품의할 수당이 없습니다";
+      description = "수당 목록에서 각 항목의 처리 상태와 금액을 확인하세요.";
+      button = guideButton("이번 달 수당 내역 보기", () => this.showMonthResults(month, "all"));
+    } else {
+      title = "이번 달에 계산된 수당이 없습니다";
+      description = "첫 실적 엑셀을 넣는 방법을 따라 하세요. 이미 접수한 실적이 있으면 같은 달 목록에서 확인할 수 있습니다.";
+      button = this.openWorkflow
+        ? guideButton("실적 접수·확인하기", () => this.openWorkflow?.({menu: "performance-intake", month, fromProposal: true}))
+        : guideButton("이번 달 수당 내역 보기", () => this.showMonthResults(month, "all"));
+    }
+    const action = document.createElement("div");
+    action.className = "proposal-next-action";
+    const heading = document.createElement("h3");
+    heading.textContent = title;
+    const note = document.createElement("p");
+    button.className = "btn-primary";
+    note.textContent = `품의서는 직원에게 지급할 수당을 정리해 결재받는 문서입니다. ${description}`;
+    details.append(note);
+    action.append(heading, button);
+    section.append(action, details);
+    container.append(section);
+  }
+
+  private showMonthResults(month: string, status: "all" | "approved" | "pending"): void {
+    if (this.isBusy()) return;
+    this.closeOwnedDialogs();
+    Object.assign(this.filter, {workMonth: month, scheduleMonth: month, status, statusFilter: status, siteName: "all", searchQuery: "", workType: "all", payoutType: "all"});
+    this.initialMonthResolved = true;
+    this.checkedRowIds.clear();
+    this.selectedRowId = null;
+    this.table?.resetPage();
+    this.activeTab = "results";
+    this.onTabChange?.("results");
+    this.updateScreen();
+    this.container.querySelector<HTMLElement>("#sel-allowance-month")?.focus();
+  }
+
+  private renderResultsGuide(container: HTMLElement, filtered: AllowanceCalculationResultRecord[]): void {
+    const month = this.filter.workMonth || this.filter.scheduleMonth || getSeoulMonthContext().yearMonth;
+    const monthRows = this.allRows.filter(row => row.workDate?.slice(0, 7) === month);
+    const mount = container;
+    const selectedMonths = [...new Set(this.allRows.filter(row => this.checkedRowIds.has(row.id)).map(row => row.workDate.slice(0, 7)))];
+    const search = this.filter.searchQuery || this.filter.siteName !== "all" || this.filter.workType !== "all" || this.filter.payoutType !== "all";
+    if (selectedMonths.length > 1) {
+      guidePanel(mount, "선택한 수당의 근무월이 서로 다릅니다. 품의할 한 달을 누르고 그 달의 항목을 다시 선택하세요.",
+        ...selectedMonths.sort().map(m => guideButton(`${m}만 골라 다시 선택`, () => this.showMonthResults(m, "approved"))));
+    } else if (!filtered.length) {
+      if (search) {
+        guidePanel(mount, "선택한 검색 조건에 맞는 수당이 없습니다.", guideButton("같은 달 검색 조건 지우기", () => this.showMonthResults(month, "all")));
+      } else if (monthRows.length && this.filter.status === "approved") {
+        const pending = monthRows.some(row => row.status === "pending");
+        guidePanel(mount, `${month}에 새로 품의할 검토 승인 건이 없습니다.`,
+          guideButton(pending ? "검토할 수당 보기" : "이 달 수당 전체 보기", () => this.showMonthResults(month, pending ? "pending" : "all")));
+      } else if (monthRows.length) {
+        guidePanel(mount, "현재 상태에 해당하는 수당이 없습니다.", guideButton("이 달 수당 전체 보기", () => this.showMonthResults(month, "all")));
+      } else if (this.openWorkflow) {
+        guidePanel(mount, `${month}에 계산된 수당이 없습니다. 같은 달 실적을 열어 파일 접수와 승인 상태를 확인하세요.`,
+          guideButton("해당 월 실적 보기", () => this.openWorkflow?.({menu: "performance-intake", month, fromAllowance: true})));
+      }
+    } else if (this.filter.status === "approved") {
+      const canReview = canPerformAction(this.session.role, "allowance-approval");
+      guidePanel(mount, canReview ? "품의할 수당의 왼쪽 선택 칸을 누르고 ‘품의서 미리보기’를 여세요. 월·인원·금액을 확인한 뒤에만 결재하세요." : "품의 대상의 근무월·금액을 확인할 수 있습니다. 결재가 필요하면 승인 담당자나 관리자에게 요청해 주세요.");
+    } else if (monthRows.some(row => row.status === "approved") && !this.checkedRowIds.size) {
+      guidePanel(mount, `${month}에 검토 승인을 마친 수당이 있습니다.`,
+        guideButton("이 달 품의 대상 보기", () => this.showMonthResults(month, "approved")));
     }
   }
 

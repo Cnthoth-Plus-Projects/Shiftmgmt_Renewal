@@ -1,4 +1,4 @@
-﻿import type { LegacyIdentitySummary } from "../../shared/domain/legacy-identity";
+﻿import type { LegacyEmployeeNumberFile, LegacyIdentitySummary } from "../../shared/domain/legacy-identity";
 import { createButton, el, formatErrorMessage, operationsIcon, sharedDialog, showPromptConfirm } from "./operations-ui";
 
 /** 실제 사번이 확인된 과거 인력만 별도 모달에서 한 번 연결한다. */
@@ -12,20 +12,24 @@ export class OperationsLegacyIdentities {
   private modalToken: number | null = null;
   private drafts = new Map<string, { code: string; reason: string }>();
   private errors = new Map<string, string>();
+  private employeeNumberFile: LegacyEmployeeNumberFile | null = null;
+  private employeeNumberFileError = "";
   constructor(private container: HTMLElement, private onSessionExpired?: () => void) {}
   public isBusy(): boolean { return this.busy; }
   public destroy(): void {
     this.destroyed = true; this.generation++;
     this.filterQuery = "";
+    this.employeeNumberFile = null;
     this.closeModal(); this.drafts.clear(); this.errors.clear();
   }
   private closeModal(): void {
     const token = this.modalToken; this.modalToken = null;
     if (token !== null && sharedDialog.isCurrent(token)) sharedDialog.close();
   }
-  public async refresh(): Promise<void> {
+  public async refresh(openPending = false): Promise<void> {
     if (this.destroyed || this.busy) return;
     const generation = ++this.generation;
+    const activeElement = document.activeElement;
     this.container.replaceChildren(el("p", "card-desc", "과거 인력의 사번 연결 내역을 불러오는 중입니다."));
     try {
       const bridge = window.appBridge;
@@ -37,6 +41,15 @@ export class OperationsLegacyIdentities {
         throw Error(formatErrorMessage(response, "과거 인력 명부를 불러오지 못했습니다."));
       }
       this.identities = response.data ?? []; this.renderSummary();
+      if (openPending && (document.activeElement === document.body || document.activeElement === activeElement)) {
+        const pending = this.identities.find(identity => identity.canResolve);
+        if (pending) {
+          this.selectedId = pending.id;
+          this.openModal();
+        } else {
+          this.container.querySelector<HTMLButtonElement>("#btn-open-legacy-identities")?.focus();
+        }
+      }
     } catch (error) {
       if (this.destroyed || generation !== this.generation) return;
       this.container.replaceChildren(el("p", "alert-danger", error instanceof Error ? error.message : "과거 명부 조회에 실패했습니다."), createButton("다시 불러오기", "secondary", () => this.refresh()));
@@ -72,14 +85,28 @@ export class OperationsLegacyIdentities {
     button.id = "btn-open-legacy-identities"; button.prepend(operationsIcon("open_in_new"));
     this.container.replaceChildren(copy, button);
   }
-  private openModal(): void {
+  private openModal(focusFileButton = false): void {
     if (this.destroyed || !this.identities.length) return;
     const pending = this.identities.filter(identity => identity.canResolve).length;
     const selected = this.identities.find(identity => identity.id === this.selectedId) ?? this.identities.find(identity => identity.canResolve) ?? this.identities[0];
     this.selectedId = selected.id;
     const content = el("div", "legacy-identity-workspace"), guidance = el("div", "legacy-identity-guidance");
-    guidance.append(operationsIcon("info"), el("p", "", "실제 사번이 확인된 항목만 한 번 연결합니다. 동명이인 등 같은 이름은 근무일과 근무지를 확인해 구분하세요. 연결 전에도 과거 실적과 승인 금액은 유지됩니다."));
+    guidance.append(operationsIcon("info"), el("p", "", "임시 사번은 사번이 비어 있던 과거 기록을 보관할 때 넣은 번호입니다. 인사팀이나 기존 담당자가 보관하는 명부에서 실제 사번을 직접 확인해 주세요. 연결 전에도 과거 실적과 승인 금액은 유지됩니다."));
     content.append(guidance);
+    if (pending > 0) {
+      const help = el("details", "legacy-identity-help restore-file-help");
+      help.append(el("summary", "", "사번을 찾고 연결하는 방법"));
+      const steps = el("ol");
+      steps.append(
+        el("li", "", "인사팀이나 기존 담당자에게 이름과 실제 사번이 적힌 Excel 명부를 받아 찾기 쉬운 폴더에 저장합니다."),
+        el("li", "", "확인할 이름을 고르고 ‘사번 명부 파일 선택’을 누릅니다. 명부에서 찾은 이름과 근무지를 화면의 근무지·근무일 및 예전 근무표와 대조하세요."),
+        el("li", "", "같은 직원이 맞으면 ‘이 사번 입력’을 누릅니다. 다른 자료에서 확인한 번호는 ‘실제 사번’ 칸에 직접 입력할 수 있습니다. ‘연결 사유’에는 확인에 사용한 자료를 적습니다."),
+        el("li", "", "‘실제 사번 연결’을 누릅니다. 이름과 번호를 한 번 더 보고 맞으면 확인 칸에 연결 두 글자를 입력한 뒤 ‘한 번 연결’을 누르세요. 일치하지 않으면 ‘취소’를 누릅니다."),
+        el("li", "", "‘사번 연결 완료’가 보이면 저장된 상태입니다. ‘다음 미확인 항목’을 누르거나 ‘닫기’를 누릅니다. 확인하지 않은 항목은 목록에 남아 나중에 이어서 처리할 수 있습니다.")
+      );
+      help.appendChild(steps);
+      content.appendChild(help);
+    }
     const columns = el("div", "legacy-identity-columns"), list = el("div", "legacy-identity-list");
     list.setAttribute("aria-label", "과거 임시 사번 선택");
     list.style.maxHeight = "440px";
@@ -144,6 +171,7 @@ export class OperationsLegacyIdentities {
       const draft = this.drafts.get(selected.id) ?? { code: "", reason: "" }; this.drafts.set(selected.id, draft);
       const code = el("input", "form-control legacy-identity-input"); code.id = `legacy-code-${selected.id}`;
       code.placeholder = "인력 관리에 등록된 실제 사번"; code.value = draft.code; code.autocomplete = "off"; code.disabled = this.busy;
+      detail.append(this.renderEmployeeNumberFile(selected, code));
       const reason = el("textarea", "form-control legacy-identity-input"); reason.id = `legacy-reason-${selected.id}`;
       reason.maxLength = 500; reason.rows = 3; reason.placeholder = "사번을 확인한 근거 또는 연결 사유를 입력하세요"; reason.value = draft.reason; reason.disabled = this.busy;
       for (const [label, input] of [["실제 사번", code], ["연결 사유", reason]] as const) {
@@ -152,19 +180,30 @@ export class OperationsLegacyIdentities {
       }
       code.addEventListener("input", () => { draft.code = code.value; }); reason.addEventListener("input", () => { draft.reason = reason.value; });
       const warning = el("div", "legacy-identity-caution");
-      warning.append(operationsIcon("shield"), el("p", "", "먼저 인력 관리에 같은 이름으로 등록하세요. 연결은 한 번만 가능하며 완료 후에는 현재 사번을 다시 바꿀 수 없습니다. 근무 내용과 승인 금액은 그대로 보존됩니다.")); detail.append(warning);
+      warning.append(operationsIcon("shield"), el("p", "", "‘인력 관리’에 같은 이름과 실제 사번이 등록되어 있어야 합니다. 없는 직원이면 이 창을 닫고 ‘인력 관리’에서 먼저 등록한 뒤 돌아오세요. 연결은 한 번만 가능하며 근무 내용과 승인 금액은 보존됩니다.")); detail.append(warning);
     } else {
       const done = el("div", "legacy-resolution-result"); done.append(operationsIcon("check_circle"), el("strong", "", "사번 연결 완료"));
       if (selected.resolution) done.append(el("p", "", `${selected.resolution.resolvedAt.slice(0, 10)} · 담당 ${selected.resolution.actorName}`), el("p", "", `연결 사유: ${selected.resolution.reason}`));
       else done.append(el("p", "", "기존 직원 명부의 사번으로 연결됐습니다."));
       detail.append(done);
     }
+    const next = this.identities.slice(this.identities.indexOf(selected) + 1).find(identity => identity.canResolve)
+      ?? this.identities.find(identity => identity.canResolve && identity.id !== selected.id);
+    if (next) {
+      const nextButton = createButton("다음 미확인 항목", "secondary", () => {
+        this.selectedId = next.id;
+        this.filterQuery = "";
+        this.openModal();
+      });
+      nextButton.disabled = this.busy;
+      detail.append(nextButton);
+    }
     const error = el("p", "legacy-identity-error", this.errors.get(selected.id) ?? ""); error.id = "legacy-identity-error"; error.setAttribute("role", "alert");
     detail.append(error); columns.append(list, detail); content.append(columns);
     sharedDialog.open({
       id: "operations-legacy-identities-modal", title: "과거 인력의 사번 확인·연결", width: "960px", content,
       triggerElement: this.container.querySelector<HTMLElement>("#btn-open-legacy-identities"),
-      initialFocusSelector: selected.canResolve ? `#legacy-code-${selected.id}` : "#btn-close-legacy-identities",
+      initialFocusSelector: selected.canResolve ? (focusFileButton ? "#btn-select-legacy-employee-number-file" : `#legacy-code-${selected.id}`) : "#btn-close-legacy-identities",
       buttons: [
         { id: "btn-close-legacy-identities", label: "닫기", onClick: () => this.closeModal(), disabled: this.busy },
         { id: "btn-resolve-legacy-identity", label: selected.canResolve ? "실제 사번 연결" : "연결 완료", variant: "primary", disabled: this.busy || !selected.canResolve, onClick: () => this.confirm(selected) }
@@ -172,6 +211,84 @@ export class OperationsLegacyIdentities {
     });
     this.modalToken = sharedDialog.captureToken();
     if (this.busy) sharedDialog.setProcessing(true, "사번을 연결하고 있습니다. 잠시 기다려 주세요.", this.modalToken);
+  }
+  private renderEmployeeNumberFile(identity: LegacyIdentitySummary, code: HTMLInputElement): HTMLElement {
+    const section = el("section", "legacy-employee-number-file");
+    const button = createButton("사번 명부 파일 선택", "secondary", () => this.selectEmployeeNumberFile());
+    button.id = "btn-select-legacy-employee-number-file";
+    button.disabled = this.busy;
+    section.append(
+      el("h4", "", "별도 명부에서 실제 사번 찾기"),
+      el("p", "", "이름과 사번이 적힌 Excel 파일(.xlsx 또는 .xlsm)을 선택하세요. 파일을 읽어도 사번은 연결되지 않습니다."),
+      button,
+    );
+    if (this.employeeNumberFileError) {
+      const error = el("p", "legacy-identity-error", this.employeeNumberFileError);
+      error.setAttribute("role", "alert");
+      section.append(error);
+    }
+    const file = this.employeeNumberFile;
+    if (!file) return section;
+
+    const name = identity.name.trim().normalize("NFC");
+    const matches = file.rows.filter(row => row.employeeName.normalize("NFC") === name);
+    const status = el("p", "", `${file.fileName} · ‘${identity.name}’ ${matches.length.toLocaleString("ko-KR")}행`);
+    status.setAttribute("role", "status");
+    section.append(status);
+    if (!matches.length) {
+      section.append(el("p", "", "명부에서 같은 이름을 찾지 못했습니다. 다른 명부를 선택하거나 다른 인사 자료에서 확인한 실제 사번을 아래 칸에 직접 입력하세요."));
+      return section;
+    }
+    if (matches.length > 1) {
+      section.append(el("p", "", "이름이 같은 행이 여러 개 있습니다. 명부의 시트·행과 근무지를 원본 자료에서 확인한 뒤 해당 직원의 사번을 고르세요."));
+    }
+    const list = el("ul", "legacy-employee-number-matches");
+    for (const match of matches) {
+      const item = el("li");
+      const origin = `${match.worksheet} 시트 ${match.rowNumber}행${match.siteName ? ` · ${match.siteName}` : ""}`;
+      const useCode = createButton("이 사번 입력", "secondary", () => {
+        code.value = match.employeeCode;
+        code.dispatchEvent(new Event("input"));
+        code.focus();
+      });
+      useCode.setAttribute("aria-label", `이 사번 입력 · ${match.employeeCode} · ${origin}`);
+      useCode.disabled = this.busy;
+      item.append(el("span", "", `${match.employeeCode} · ${origin}`), useCode);
+      list.append(item);
+    }
+    section.append(list);
+    return section;
+  }
+  private async selectEmployeeNumberFile(): Promise<void> {
+    const token = this.modalToken, bridge = window.appBridge;
+    if (this.destroyed || this.busy || token === null || !bridge) return;
+    this.busy = true;
+    sharedDialog.setProcessing(true, "사번 명부 파일을 선택해 주세요.", token);
+    let shouldRender = false;
+    try {
+      const response = await bridge.selectLegacyEmployeeNumberFile();
+      if (this.destroyed || !sharedDialog.isCurrent(token)) return;
+      if (!response.ok && response.errorCode === "AUTH_SESSION_REQUIRED") {
+        sharedDialog.setProcessing(false, undefined, token);
+        this.closeModal();
+        this.onSessionExpired?.();
+        return;
+      }
+      if (!response.ok) throw new Error(formatErrorMessage(response, "사번 명부를 읽지 못했습니다."));
+      if (!response.data) return;
+      this.employeeNumberFile = response.data;
+      this.employeeNumberFileError = "";
+      shouldRender = true;
+    } catch (error) {
+      this.employeeNumberFileError = error instanceof Error ? error.message : "사번 명부를 읽지 못했습니다.";
+      shouldRender = true;
+    } finally {
+      this.busy = false;
+      if (!this.destroyed && sharedDialog.isCurrent(token)) {
+        sharedDialog.setProcessing(false, undefined, token);
+        if (shouldRender) this.openModal(true);
+      }
+    }
   }
   private statusBadge(identity: LegacyIdentitySummary): HTMLElement {
     return el("span", `legacy-identity-status ${identity.canResolve ? "is-pending" : "is-resolved"}`, identity.canResolve ? "확인 필요" : "연결 완료");

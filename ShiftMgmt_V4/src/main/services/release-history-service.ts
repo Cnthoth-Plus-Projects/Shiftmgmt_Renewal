@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 import type { ReleaseHistoryListQuery } from "../../shared/bridge/contracts";
@@ -226,10 +227,38 @@ const matchesBackupFilter = (
   return !manifest.requiresDbBackup;
 };
 
-export const listReleaseHistory = (query?: ReleaseHistoryListQuery) => {
+function localNotes(dataDir: string): Record<string, string> {
+  const file = path.join(dataDir, "release-notes.json");
+  if (!existsSync(file)) return {};
+  const notes: unknown = JSON.parse(readFileSync(file, "utf8"));
+  if (!isRecord(notes) || !Object.entries(notes).every(([version, text]) => /^\d+\.\d+\.\d+$/.test(version) && typeof text === "string")) {
+    throw new Error("이 PC의 패치 기록 파일을 읽을 수 없습니다.");
+  }
+  return notes as Record<string, string>;
+}
+
+export function saveReleaseNote(dataDir: string, input: { version: string; text: string; previousText: string }) {
+  if (!input || typeof input.text !== "string" || typeof input.previousText !== "string" || input.text.length > 4000 ||
+      !listBundledReleaseManifests().some(item => item.version === input.version)) throw new Error("버전을 선택하고 기록을 4,000자 이내로 작성해 주세요.");
+  const notes = localNotes(dataDir);
+  if ((notes[input.version] ?? "") !== input.previousText) throw new Error("다른 창에서 기록이 변경되었습니다. 다시 조회한 후 작성해 주세요.");
+  const text = input.text.trim();
+  if (text) notes[input.version] = text;
+  else delete notes[input.version];
+  const file = path.join(dataDir, "release-notes.json");
+  const temporary = file + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync(temporary, JSON.stringify(notes, null, 2), { flag: "wx" });
+    renameSync(temporary, file);
+  } finally { rmSync(temporary, { force: true }); }
+  return text;
+}
+
+export const listReleaseHistory = (query?: ReleaseHistoryListQuery, dataDir?: string) => {
   const keyword = normalizeReleaseSearchText(query?.keyword ?? "");
 
-  return listBundledReleaseManifests().filter((manifest) => {
+  const notes = dataDir ? localNotes(dataDir) : {};
+  return listBundledReleaseManifests().map(manifest => ({ ...manifest, localNote: notes[manifest.version] ?? "" })).filter((manifest) => {
     if (!matchesRequiredFilter(manifest, query?.requiredFilter)) {
       return false;
     }
@@ -242,7 +271,7 @@ export const listReleaseHistory = (query?: ReleaseHistoryListQuery) => {
       return true;
     }
 
-    return normalizeReleaseSearchText(buildReleaseManifestSearchText(manifest)).includes(keyword);
+    return normalizeReleaseSearchText(buildReleaseManifestSearchText(manifest) + " " + manifest.localNote).includes(keyword);
   });
 };
 

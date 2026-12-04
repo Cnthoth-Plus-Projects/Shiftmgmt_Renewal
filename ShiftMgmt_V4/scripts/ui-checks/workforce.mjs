@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifyEmployeeDetailDialog } from "./workforce-detail-dialog.mjs";
 import { artifactRegistry, evidenceJSON, redactText, seedBootstrapSecrets } from "../lib/artifact-privacy.mjs";
 import os from "node:os";
 import fs from "node:fs";
@@ -289,12 +290,7 @@ const excelSamplePath = path.join(outDir, "workforce-sample.xlsx");
 
     const firstRow = page.locator("#table-emp-e1 tbody tr.workforce-row").first();
     await firstRow.waitFor({ state: "visible", timeout: 5000 });
-    const rowName = (await firstRow.locator("td").nth(1).textContent())?.trim() || "";
-
-    const detailTitle = page.locator("#e2-detail-title");
-    await detailTitle.waitFor({ state: "visible", timeout: 5000 });
-    const detailText = await detailTitle.textContent();
-    if (!detailText.includes(rowName)) throw new Error(`이름 불일치: ${rowName}`);
+    await verifyEmployeeDetailDialog(page, firstRow);
 
     await takeCapture("s01-workforce-main");
     completedScenarios.push("S01");

@@ -17,6 +17,7 @@ import {
 } from "./performance-approval-service";
 import { getSqliteDatabase, isSqliteStorageReady } from "./sqlite-storage-service";
 import { hasPreservedLegacyIdentityFile } from "./legacy-identity-service";
+import { RESTORED_PENDING_FILE_IDS_SETTING_KEY } from "./app-settings-storage-service";
 
 const hasSavedCalculation = (approvalId: string) => Boolean(
   getSqliteDatabase()?.prepare(
@@ -770,7 +771,13 @@ export const deleteStoredPerformanceFile = (fileId: string) => {
     return false;
   }
 
-  if (hasPreservedLegacyIdentityFile(fileId)) return false;
+  const restoredPendingFile = database.prepare(`
+    SELECT 1
+    FROM app_setting_entries AS settings, json_each(settings.value) AS restored
+    WHERE settings.setting_key = ? AND restored.value = ?
+    LIMIT 1
+  `).get(RESTORED_PENDING_FILE_IDS_SETTING_KEY, fileId);
+  if (restoredPendingFile || hasPreservedLegacyIdentityFile(fileId)) return false;
 
   const detail = getStoredPerformanceFileDetail(fileId);
 

@@ -44,17 +44,22 @@ export class PerformanceTable {
     this.callbacks = callbacks;
   }
 
+  private holdEmptySelection = false;
+
   public setData(
     rows: PerformanceOverviewRow[],
     collapsedSites: Set<string>,
     selectedRowId: string | null,
     density: DensityMode,
     page = this.currentPage,
-    dutyContext = this.dutyContext
+    dutyContext = this.dutyContext,
+    revealSelection = false,
+    holdEmptySelection = false
   ): void {
     this.rows = rows;
     this.collapsedSites = collapsedSites;
     this.selectedRowId = selectedRowId;
+    this.holdEmptySelection = holdEmptySelection;
     this.density = density;
     this.currentPage = page;
     this.dutyContext = dutyContext;
@@ -64,6 +69,11 @@ export class PerformanceTable {
     this.groupHeight = heights.groupHeight;
 
     this.rebuildPages();
+    if (revealSelection && selectedRowId) {
+      const index = rows.findIndex(row => row.rowId === selectedRowId);
+      const target = this.pages.findIndex(range => range.start <= index && index < range.end);
+      if (target >= 0) this.currentPage = target + 1;
+    }
     this.syncPageSelection();
     this.render();
   }
@@ -147,6 +157,7 @@ export class PerformanceTable {
   }
 
   private syncPageSelection(): void {
+    if (this.holdEmptySelection) { this.selectedRowId = null; return; }
     const range = this.pages[this.currentPage - 1] || { start: 0, end: 0 };
     this.selectedRowId = getPerformancePageSelection(this.rows, range, this.selectedRowId, this.collapsedSites)?.rowId || null;
   }
@@ -321,6 +332,7 @@ export class PerformanceTable {
   }
 
   private selectRow(row: PerformanceOverviewRow): void {
+    this.holdEmptySelection = false;
     this.selectedRowId = row.rowId;
     const allTrs = this.container.querySelectorAll<HTMLTableRowElement>(".perf-data-row");
     allTrs.forEach(tr => {

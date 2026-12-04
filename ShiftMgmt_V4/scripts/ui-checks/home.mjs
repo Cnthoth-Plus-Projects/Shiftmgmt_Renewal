@@ -147,6 +147,9 @@ async function assertNoForbiddenButtons(page) {
   for (let i = 0; i < count; i++) {
     const btn = buttons.nth(i);
     const text = (await btn.textContent())?.trim() || "";
+    if (["첫 근무지 등록하기", "근무표 미리보기 열기", "근무지 등록 요청문 복사"].includes(text) &&
+        await btn.locator('xpath=ancestor::section[@id="home-schedule-start"]').count()) continue;
+    if (text === "대기 실적 보기" && await btn.locator('xpath=ancestor::*[@id="todo-pending-perf"]').count()) continue;
     for (const forbidden of forbiddenTexts) {
       if (text === forbidden || text.includes(forbidden)) {
         throw new Error(`[위반] 미구현 화면 이동 버튼이 렌더링되었습니다: '${text}'`);
@@ -405,10 +408,16 @@ for (const currentCase of casesToRun) {
       id: "home-empty-fixture",
       url: targetUrl,
       steps: async ({ page, capture, waitForFontsReady }) => {
-        // Playwright route fixture: 모든 조건이 완료되어 할 일이 0개인 H4 상태 주입
+        // Change only the read snapshots while checking the first-run states.
+        const testSites = [], testSchedules = [], testExports = [];
         await page.route("**/api/*", async (route) => {
           const url = new URL(route.request().url());
           const channel = url.pathname.replace(/^\/api\//, "");
+          const snapshot = {"sites:list": testSites, "monthly-schedules:list": testSchedules, "monthly-schedules:list-exports": testExports}[channel];
+          if (snapshot) {
+            await route.fulfill({json: {ok: true, data: snapshot}});
+            return;
+          }
 
           if (channel === "performance:list-overview") {
             await route.fulfill({
@@ -502,7 +511,7 @@ for (const currentCase of casesToRun) {
 
         const emptyTitle = page.locator(".empty-state-title");
         const titleText = (await emptyTitle.textContent())?.trim();
-        if (titleText !== "이번 달 처리할 일이 없습니다") {
+        if (titleText !== "그 밖에 처리할 일이 없습니다") {
           throw new Error(`빈 상태 제목 불일치: ${titleText}`);
         }
 
@@ -511,6 +520,11 @@ for (const currentCase of casesToRun) {
 
         // 캡처
         await capture("home-empty-fixture");
+        const start = page.getByRole("region", {name: "첫 근무표 준비하기"});
+        await start.getByRole("button", {name: "첫 근무지 등록하기"}).click();
+        await page.locator("#btn-wizard-next").waitFor();
+        await page.getByRole("button", {name: /홈으로 돌아가기|홈의 할 일로 돌아가기/}).click();
+        await start.getByRole("button", {name: "첫 근무지 등록하기"}).waitFor();
 
         // 이미 H4인 화면에서도 refresh가 시작되면 이전 성공 표시를 즉시 제거한다.
         for (const fail of [false, true]) {
@@ -538,6 +552,32 @@ for (const currentCase of casesToRun) {
           if (fail && await page.locator("#section-empty-todos").count()) throw new Error("refresh 실패 뒤 H4 표시");
           await page.unroute("**/api/performance:get-sync-state", handler);
         }
+        const month = new Intl.DateTimeFormat("sv-SE", {timeZone:"Asia/Seoul", year:"numeric", month:"2-digit"}).format(new Date());
+        const site = {id: "home-guide-single", name: "한 곳 시험 근무지", status: "active", timezone: "Asia/Seoul"};
+        testSites.push(site);
+        await page.getByRole("button", {name: "홈", exact: true}).click();
+        const preview = start.getByRole("button", {name: "근무표 미리보기 열기"});
+        await start.getByRole("heading", {name: site.name}).waitFor();
+        if (await start.locator("select").count() || !(await preview.isEnabled())) throw Error("단일 근무지의 즉시 미리보기 누락");
+        await page.setViewportSize({width:390, height:720});
+        const menu = page.getByRole("button", {name:"사이드바 접기/펼치기"});
+        await page.waitForFunction(() => document.querySelector("#app-sidebar")?.getBoundingClientRect().width <= 65);
+        await menu.click({timeout:4000});
+        await page.waitForFunction(() => document.querySelector("#app-sidebar")?.getBoundingClientRect().width >= 219);
+        await menu.click({timeout:4000});
+        await page.waitForFunction(() => document.querySelector("#app-sidebar")?.getBoundingClientRect().width <= 65);
+        await capture("home-single-site-compact");
+        await page.setViewportSize({width:1440, height:900});
+        await preview.click();
+        await page.locator(".schedule-preparation-guide").waitFor();
+        if (await page.locator("#select-schedule-site").inputValue() !== site.id) throw Error("잘못된 근무지 미리보기");
+        await page.getByRole("button", {name: "홈의 할 일로 돌아가기"}).click();
+        await preview.waitFor();
+        testSchedules.push({id: "saved-single", siteId: site.id, siteName: site.name, scheduleMonth: month, generatedAt: new Date().toISOString(), items: []});
+        testExports.push({id:"sent-single", scheduleId:"saved-single", scheduleMonth:month, publishStatus:"published"});
+        await page.getByRole("button", {name: "홈", exact: true}).click();
+        await page.getByRole("heading", {name:"이번 달 처리할 일이 없습니다"}).waitFor();
+        if (await page.locator("#home-schedule-start").count()) throw Error("이미 저장한 근무지를 첫 근무표로 안내함");
       },
     });
   } else if (currentCase === "loading-error") {

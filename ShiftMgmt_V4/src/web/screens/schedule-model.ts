@@ -79,6 +79,7 @@ export interface ScheduleHistoryRow {
 }
 
 export interface SchedulePreviewResult {
+  preparationIssue?: "pattern" | "assignments";
   pattern: ShiftPatternRecord | null;
   items: MonthlyScheduleDraftItem[];
   rows: ScheduleRosterRow[];
@@ -473,6 +474,7 @@ export const generateSchedulePreview = (
       dates,
       issues: ["선택한 대상월에 유효한 근무패턴이 없습니다."],
       fatalIssues: ["유효한 근무패턴 없음"],
+      preparationIssue: "pattern",
       warnings: [],
       warningStats: { total: 0, consecutiveNight: 0, minRest: 0, weeklyHoliday: 0, weeklyMax: 0 },
     };
@@ -487,6 +489,7 @@ export const generateSchedulePreview = (
       dates,
       issues: ["근무지에 배정된 인력이 없습니다."],
       fatalIssues: ["배정된 인력이 없습니다."],
+      preparationIssue: "assignments",
       warnings: [],
       warningStats: { total: 0, consecutiveNight: 0, minRest: 0, weeklyHoliday: 0, weeklyMax: 0 },
     };

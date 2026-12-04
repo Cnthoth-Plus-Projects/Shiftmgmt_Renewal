@@ -1,6 +1,6 @@
 import path from "node:path";
 import {readFileSync, writeFileSync} from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   getSqliteDatabase,
@@ -55,6 +55,7 @@ const adminActor: PolicyActorSnapshot = {
 
 describe("policy-history-integration (PH08 ~ PH12)", () => {
   afterEach(async () => {
+    vi.useRealTimers();
     for (const root of allocatedTestRoots.splice(0, allocatedTestRoots.length)) {
       await resetPreparedReturnedScheduleRoot(root);
     }
@@ -205,6 +206,8 @@ describe("policy-history-integration (PH08 ~ PH12)", () => {
       reason: "사용된 9월 정책 취소 시도",
     }, adminActor, database)).toThrowError(expect.objectContaining({code: "POLICY_IN_USE"}));
 
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-30T03:00:00Z"));
     // 10. 미사용 예약 정책의 취소 (PH-R04):
     // 12월 1일 적용 예정 V4를 추가한 뒤, 아직 미사용 상태에서 취소
     const previewV4 = previewPolicyChange({

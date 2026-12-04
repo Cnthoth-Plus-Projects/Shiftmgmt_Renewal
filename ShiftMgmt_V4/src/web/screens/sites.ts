@@ -1,4 +1,6 @@
-import { resolveShiftPatternForDate } from "../../shared/domain/shift-pattern-version";
+import { guideButton, guidePanel, type OpenWorkflow, type WorkflowTarget } from "./workflow-guide";
+import { canPerformAction } from "../../shared/domain/authorization";
+import { resolveShiftPatternForDate, resolveShiftPatternForMonth } from "../../shared/domain/shift-pattern-version";
 import { draftFromPattern, serializePatternDraft } from "./sites-pattern-model";
 // sites.ts — 근무지 관리(UI-03) 메인 화면 컨트롤러
 import type { AuthSession, SiteRecord, ShiftPatternRecord, EmployeeRecord } from "../../shared/domain/model";
@@ -15,6 +17,8 @@ import { SitesWizard } from "./sites-wizard";
 import { showConfirm, showNotice } from "./operations-ui";
 
 export interface SitesScreenOptions {
+  guide?: Extract<WorkflowTarget, {menu: "sites"}>;
+  onOpenWorkflow?: OpenWorkflow;
   container: HTMLElement;
   session: AuthSession;
   onSessionExpired?: () => void;
@@ -35,6 +39,8 @@ export class SitesScreen {
   private selectedSiteId: string | null = null;
   private selectedPatternId: string | null = null;
   private mutating = false;
+  private guide: SitesScreenOptions["guide"];
+  private openWorkflow?: OpenWorkflow;
 
   private listComponent: SitesList | null = null;
   private detailComponent: SitesDetail | null = null;
@@ -48,8 +54,17 @@ export class SitesScreen {
   constructor(options: SitesScreenOptions) {
     this.container = options.container;
     this.session = options.session;
+    this.openWorkflow = options.onOpenWorkflow;
+    if (canPerformAction(this.session.role, "shift-pattern-write")) this.guide = options.guide;
     this.onSessionExpired = options.onSessionExpired;
     this.onNavigateWorkforce = options.onNavigateWorkforce;
+  }
+
+  private returnToWork(savedSiteId?: string): void {
+    const target = this.guide?.target;
+    if (!target) return;
+    const siteId = savedSiteId || target.siteId;
+    this.openWorkflow?.(siteId ? {menu: "schedule-create", target: {...target, siteId}} : {menu: "home"});
   }
 
   public isDirty(): boolean {
@@ -109,6 +124,7 @@ export class SitesScreen {
       root.querySelector("#btn-sites-retry")?.addEventListener("click", () => {
         void this.loadData();
       });
+      if (this.guide) root.append(guideButton("원래 화면으로 돌아가기", () => this.returnToWork()));
       this.container.appendChild(root);
       return;
     }
@@ -124,12 +140,21 @@ export class SitesScreen {
         : null;
 
       const sitePatterns=this.patterns.filter(p=>p.siteId===this.selectedSiteId);
-      const targetPattern=this.selectedPatternId?sitePatterns.find(p=>p.id===this.selectedPatternId):resolveShiftPatternForDate(sitePatterns,new Date().toISOString().slice(0,10));
+      const targetPattern = this.guide ? resolveShiftPatternForMonth(sitePatterns, this.guide.target.month)
+        : this.selectedPatternId ? sitePatterns.find(p => p.id === this.selectedPatternId) : resolveShiftPatternForDate(sitePatterns, new Date().toISOString().slice(0,10));
+      const guide = this.guide;
+      if (guide) {
+        const instruction = guide.issue === "assignments"
+          ? "실제 배정 시작일을 선택하세요. 인력 풀에서 직원을 누르고 오른쪽의 근무 조를 누른 뒤 최종 저장하세요."
+          : "기본 설정에서 적용 시작일을 확인하세요. 다음 버튼으로 근무시간, 검토, 조직 구성을 차례로 확인한 뒤 최종 저장하세요.";
+        guidePanel(root, `${targetSite?.name || "첫 근무지"} · ${guide.target.month} 근무표 준비. ${instruction}`);
+      }
       this.wizardComponent?.destroy();
       this.wizardComponent = new SitesWizard({
         container: wizardMount,
         session: this.session,isAlive:()=>!this.isDestroyed,onSessionExpired:this.onSessionExpired,
         initialSite: targetSite,
+        guide,
         initialPattern: targetPattern,
         existingSites: this.sites,
         existingPatterns: this.patterns,
@@ -137,10 +162,18 @@ export class SitesScreen {
         identityMap: this.identityMap,
         onClose: (savedSiteId) => {
           if(this.isDestroyed)return;this.wizardComponent?.destroy();this.selectedPatternId=null;
+          if (this.guide && this.openWorkflow) { this.returnToWork(savedSiteId); return; }
           this.viewMode = "list";
           if (savedSiteId) {
             this.selectedSiteId = savedSiteId;
           }
+          void this.loadData();
+        },
+        onInspectSaved: siteId => {
+          this.guide = undefined;
+          this.selectedSiteId = siteId;
+          this.viewMode = "list";
+          this.wizardComponent?.destroy();
           void this.loadData();
         },
         onNavigateWorkforce: () => {
@@ -306,6 +339,14 @@ export class SitesScreen {
       this.patterns = patternsRes.data || [];
       this.employees = empsRes.data || [];
       this.identityMap = buildEmployeeIdentityMap(this.employees);
+      if (this.guide) {
+        const {siteId} = this.guide.target;
+        if (this.guide.issue !== "new-site" && !this.sites.some(site => site.id === siteId)) {
+          throw new Error("이 근무지를 찾을 수 없습니다. 원래 화면으로 돌아가 다시 조회해 주세요.");
+        }
+        this.selectedSiteId = siteId || null;
+        this.viewMode = "wizard";
+      }
 
       this.isLoading = false;
       void this.render();

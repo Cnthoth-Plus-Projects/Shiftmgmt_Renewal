@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { findChrome } from "./lib/find-chrome.mjs";
 import { verifyPackage } from "./verify-windows-package.mjs";
-import { rejectInstalledUpdate, resolveInstalledUpdate, runUpdatedLauncher } from "./lib/installed-update.mjs";
+import { isNewerVersion, matchesRunningInstallation, newRestartId, rejectInstalledUpdate, resolveInstalledUpdate, restartFile, runUpdatedLauncher, stopForUpdate, updateBaseContext } from "./lib/installed-update.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const option = name => { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : undefined; };
@@ -19,6 +19,8 @@ function report(percent, stage, message, status = "loading", extra = {}) {
 }
 let lockPath;
 let ownsLock = false;
+const restartId = newRestartId();
+const restartRequest = restartFile(restartId);
 const releaseLock = () => { if (ownsLock) { try { unlinkSync(lockPath); } catch { /* 이미 종료됨 */ } ownsLock = false; } };
 process.on("exit", releaseLock);
 
@@ -34,7 +36,7 @@ function acquireLock(dataRoot) {
   }
   const handle = openSync(lockPath, "wx");
   ownsLock = true;
-  writeFileSync(handle, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+  writeFileSync(handle, JSON.stringify({ pid: process.pid, restartId, startedAt: new Date().toISOString() }));
   closeSync(handle);
 }
 
@@ -58,19 +60,42 @@ try {
     probe.once("error", () => resolve(true));
     probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(false)));
   });
+  const updateContext = updateBaseContext(root, config, manifest);
+  const checkUpdate = () => resolveInstalledUpdate({ ...updateContext, log: message => { console.log(message); report(42, "업데이트 확인", message); } });
+  let prepared;
+  let replacingRunning = false;
   if (occupied) {
     if (progressFile) {
       try {
-        const health = await (await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) })).json();
-        if (health.ok && health.data.version === manifest.version && path.resolve(health.data.dataDir) === dataRoot) {
-          runningUrl = `http://127.0.0.1:${port}/`;
-          if (!process.argv.includes("--no-browser")) { const child = spawn(chrome.path, ["--new-window", runningUrl], { detached: true, stdio: "ignore", windowsHide: true }); child.on("error", () => {}); child.unref(); }
-          report(100, "이미 실행 중입니다", "열려 있는 프로그램으로 연결합니다.", "existing"); process.exit(0);
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) });
+        const health = await response.json();
+        if (response.ok && health.ok && matchesRunningInstallation({ ...updateContext, health: health.data })) {
+          runningVersion = health.data.version;
+          if (!process.argv.includes("--skip-update")) {
+            report(38, "업데이트 확인", "GitHub에서 최신 정식 버전을 확인합니다.");
+            prepared = await checkUpdate();
+            if (prepared && isNewerVersion(prepared.version, runningVersion)) {
+              report(52, "새 버전 준비 완료", "실행 중인 프로그램을 정상 종료하고 새 버전을 엽니다.");
+              try { replacingRunning = await stopForUpdate(config.dataRoot); }
+              catch { console.log("실행 중인 프로그램을 종료하면 새 버전이 적용됩니다."); }
+            }
+          }
+          if (!replacingRunning) {
+            runningUrl = `http://127.0.0.1:${port}/`;
+            if (!process.argv.includes("--no-browser")) {
+              const child = spawn(chrome.path, ["--new-window", runningUrl], { detached: true, stdio: "ignore", windowsHide: true });
+              child.on("error", () => {}); child.unref();
+            }
+            report(100, "이미 실행 중입니다", prepared && isNewerVersion(prepared.version, runningVersion)
+              ? "업데이트가 준비됐습니다. 기존 프로그램을 종료하고 바로가기를 열어 주세요." : "열려 있는 프로그램으로 연결합니다.", "existing");
+            process.exit(0);
+          }
         }
-      } catch { /* A different service or version must never be adopted. */ }
+      } catch { /* An unrelated service or unverified update cannot be reused. */ }
     }
-    throw new Error("이미 실행 중이거나 실행 포트를 사용 중입니다. 기존 교대근무관리 프로그램을 종료한 뒤 다시 실행해 주세요.");
+    if (!replacingRunning) throw new Error("이미 실행 중이거나 실행 포트를 사용 중입니다. 기존 교대근무관리 프로그램을 종료한 뒤 다시 실행해 주세요.");
   }
+  runningVersion = manifest.version;
   acquireLock(dataRoot);
   if (controlFile && path.isAbsolute(controlFile)) controlPoll = setInterval(() => {
     if (!existsSync(controlFile)) return;
@@ -79,7 +104,8 @@ try {
   }, 250);
   report(38, "업데이트 확인", "사용 가능한 버전을 확인합니다. 연결되지 않아도 현재 버전으로 시작합니다.");
   if (!process.argv.includes("--skip-update")) {
-    let update = await resolveInstalledUpdate({ root, config, manifest });
+    let update = prepared ?? await checkUpdate();
+    if (update?.root === root) update = null;
     while (update) {
       console.log(`${update.version} 버전으로 시작합니다.`);
       releaseLock();
@@ -93,6 +119,7 @@ try {
   report(62, "자료 준비", "저장된 자료와 프로그램 서비스를 준비합니다.");
   process.chdir(root);
   process.env.NODE_ENV = "production";
+  process.env.SHIFTMGMT_INSTALLED_LAUNCH = "1";
   // 정식 실행은 설치 정보의 전용 데이터 위치만 사용한다.
   for (const key of ["DATA_DIR", "DATABASE_PATH", "WATCH_PENDING_DIR", "WATCH_APPROVED_DIR", "SCHEDULE_EXPORT_DIR", "ALLOWANCE_PROPOSAL_EXPORT_DIR", "ALLOWANCE_ATTACHMENT1_EXPORT_DIR", "ALLOWANCE_ATTACHMENT2_EXPORT_DIR", "DATABASE_BACKUP_DIR", "MIGRATION_FILE_PATH"]) delete process.env[key];
   process.env.APP_NAME = "교대근무관리 시스템";
@@ -106,6 +133,14 @@ try {
   // 초기 계정은 기존 서비스가 첫 조회에 준비한다. Chrome을 열기 전에 준비/안내한다.
   listStoredOperationUsers();
   await new Promise((resolve, reject) => { server.once("listening", resolve); server.once("error", reject); });
+  const restartPoll = setInterval(() => {
+    if (!existsSync(restartRequest)) return;
+    clearInterval(restartPoll);
+    unlinkSync(restartRequest);
+    report(100, "업데이트로 다시 시작", "새 버전으로 전환합니다.", "restarting");
+    process.emit("SIGINT", "SIGINT");
+  }, 350);
+  restartPoll.unref();
   const url = `http://127.0.0.1:${port}/`;
   runningUrl = url;
   report(82, "연결 확인", "프로그램이 정상적으로 응답하는지 확인합니다.");
@@ -125,6 +160,12 @@ try {
     const child = spawn(chrome.path, ["--new-window", url], { detached: true, stdio: "ignore", windowsHide: true });
     await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
     child.unref();
+  }
+  if (updateContext.root !== root) {
+    const refresh = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+      "-File", path.join(root, "scripts/desktop-launcher.ps1"), "-InstallRoot", updateContext.root, "-RefreshOnly"],
+      { windowsHide: true, stdio: "ignore" });
+    refresh.on("error", () => {}); refresh.unref();
   }
   report(100, "준비 완료", "프로그램을 사용할 수 있습니다.", "ready", { bootstrapPath: existsSync(bootstrapPath) ? bootstrapPath : null });
 } catch (error) {
