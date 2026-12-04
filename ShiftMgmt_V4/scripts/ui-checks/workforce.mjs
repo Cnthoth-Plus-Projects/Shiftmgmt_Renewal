@@ -430,6 +430,7 @@ const excelSamplePath = path.join(outDir, "workforce-sample.xlsx");
     expectedRejections.N03 = true; // W04: invalid changed hire date is blocked; date editing is now supported.
     await page.locator("#edit-hire-date").fill("2026-09-15"); await page.locator("#btn-cancel-edit").click();
     assert.equal((await employeeByCode(newEmpCode)).hireDate, initialEmployee.hireDate);
+    await openEmployee(newEmpCode);
     await page.locator("#btn-edit-employee").click(); await page.waitForFunction(() => document.activeElement?.id === "edit-name");
     await page.locator("#edit-hire-date").fill("2026-09-15");
 
