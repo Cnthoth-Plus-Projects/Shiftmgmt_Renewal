@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { listPackageFiles, sha256, verifyPackage } from "./verify-windows-package.mjs";
+import { unpackUpdateZip } from "./lib/installed-update.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const args = process.argv.slice(2);
@@ -35,10 +36,7 @@ for (const item of compilerReceipt.toolFiles) {
 
 const work = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-exe-build-"));
 const unpack = path.join(work, "payload");
-const expand = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Expand-Archive -LiteralPath $env:SM_EXE_ZIP -DestinationPath $env:SM_EXE_UNPACK"], {
-  env: { ...process.env, SM_EXE_ZIP: zip, SM_EXE_UNPACK: unpack }, encoding: "utf8", windowsHide: true, timeout: 180_000
-});
-assert.equal(expand.status, 0, expand.stderr || expand.stdout);
+unpackUpdateZip(zip, unpack, path.basename(zip, ".zip"));
 const payloadRoot = path.join(unpack, path.basename(zip, ".zip"));
 const manifest = verifyPackage(payloadRoot);
 assert.equal(manifest.version, readFileSync(path.join(root, "VERSION"), "utf8").trim());

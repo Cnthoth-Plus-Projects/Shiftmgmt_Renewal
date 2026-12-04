@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { chromium } from "playwright";
 import { findChrome } from "./lib/find-chrome.mjs";
 import { sha256, verifyPackage } from "./verify-windows-package.mjs";
+import { unpackUpdateZip } from "./lib/installed-update.mjs";
 
 const zip = path.resolve(process.argv[2] ?? "missing-zip");
 const setupOption = process.argv.find(arg => arg.startsWith("--setup-exe="));
@@ -30,6 +31,7 @@ function legacyInstaller(root, target, data, desktop) {
   return ps("& (Join-Path $env:SM_PACKAGE 'scripts\\fresh-install.ps1') -InstallRoot $env:SM_TARGET -DataRoot $env:SM_DATA -DesktopDirectory $env:SM_DESKTOP; exit $LASTEXITCODE", { SM_PACKAGE: root, SM_TARGET: target, SM_DATA: data, SM_DESKTOP: desktop });
 }
 let installAttempt = 0;
+let uninstalledTestCopy = false;
 const installerOwner = String.raw`HKCU:\Software\ShiftMgmt\Installer\9C321097-0511-4AF6-9E41-AE16F519C703`;
 const uninstallKey = String.raw`HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9C321097-0511-4AF6-9E41-AE16F519C703}_is1`;
 const testDataPath = path.join(work, "사용자 자료");
@@ -41,6 +43,7 @@ function uninstallTestCopy() {
   assert.equal(path.resolve(registered.stdout.trim()), testDataPath, "검증용 설치의 자료 위치 확인");
   const result = spawnSync(uninstaller, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], { windowsHide: true, timeout: 120_000 });
   assert.equal(result.status, 0, "검증용 설치 제거");
+  uninstalledTestCopy = true;
   return true;
 }
 const metadataDir = path.join(work, "EXE 제거 정보");
@@ -97,8 +100,7 @@ try {
   assert.equal(sha256(readFileSync(zip)), expectedZipHash);
   passed("ZIP SHA256");
   const unpack = path.join(work, "압축 해제");
-  const expand = ps("Expand-Archive -LiteralPath $env:SM_ZIP -DestinationPath $env:SM_UNPACK", { SM_ZIP: zip, SM_UNPACK: unpack });
-  assert.equal(expand.status, 0, "ZIP 압축 해제");
+  unpackUpdateZip(zip, unpack, path.basename(zip, ".zip"));
   const packageRoot = path.join(unpack, path.basename(zip, ".zip"));
   const manifest = verifyPackage(packageRoot);
   passed(`압축 해제 후 ${manifest.files.length}개 파일 무결성`);
@@ -265,5 +267,5 @@ try {
 } finally {
   if (browser) await browser.close();
   if (child && child.exitCode === null) { try { await stop(); } catch { child.kill(); } }
-  if (setupExe && existsSync(path.join(metadataDir, "unins000.exe"))) uninstallTestCopy();
+  if (setupExe && !uninstalledTestCopy && existsSync(path.join(metadataDir, "unins000.exe"))) uninstallTestCopy();
 }
