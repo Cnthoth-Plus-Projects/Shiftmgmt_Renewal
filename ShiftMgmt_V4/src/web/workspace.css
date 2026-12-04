@@ -372,7 +372,9 @@
 #main-content #workforce-detail-area :is(.workforce-detail-sub, td) { overflow-wrap: anywhere; }
 #main-content .workforce-detail-close,
 #main-content #workforce-detail-area button[aria-label="패널 닫기"] { display: none; }
-#main-content #workforce-detail-dialog {
+#workforce-detail-dialog {
+  position: fixed;
+  inset: 0;
   margin: auto;
   width: min(680px, calc(100vw - 32px));
   max-width: calc(100vw - 32px);

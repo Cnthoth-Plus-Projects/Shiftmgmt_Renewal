@@ -1,4 +1,5 @@
 // 양식 편집 탭 (R10, R13)
+import { monthlyOutputDirectoryPattern, relativeMonthlyOutputPattern } from "../../shared/domain/document-layout";
 import type {
   DocumentLayoutKey,
   DocumentLayoutSnapshot,
@@ -221,7 +222,8 @@ export class OperationsLayoutTab {
 
     this.draftDefinition.outputs.forEach((out: DocumentLayoutOutputMember) => {
       const input = el("input", "form-control") as HTMLInputElement;
-      input.value = out.outputFileNamePattern;
+      const monthly = this.draftDefinition?.documentKind !== "dashboard-report-pdf";
+      input.value = monthly ? relativeMonthlyOutputPattern(out.outputFileNamePattern) : out.outputFileNamePattern;
       input.id = `input-layout-filename-${out.memberId}`;
       input.addEventListener("input", () => {
         out.outputFileNamePattern = input.value.trim();
@@ -232,7 +234,7 @@ export class OperationsLayoutTab {
         createFormGroup(
           `파일명 패턴 [${out.memberId}]`,
           input,
-          `사용 가능 토큰: ${this.getTokensDescription(this.draftDefinition?.documentKind || "")}`
+          `${monthly ? `근무월 폴더 ${monthlyOutputDirectoryPattern} 안에 저장합니다. ` : ""}사용 가능 토큰: ${this.getTokensDescription(this.draftDefinition?.documentKind || "")}`
         )
       );
     });

@@ -2551,14 +2551,16 @@ describe("allowance-document-export-service", () => {
       definition.outputs[0]!.outputFileNamePattern = "공통문서.xlsx";
       saveDocumentLayout({ definition, expectedRevisionId: null, versionLabel: "같은 이름 출력" });
     }
-    fs.mkdirSync(outputDir, { recursive: true });
-    const existingPath = path.join(outputDir, "공통문서.xlsx");
+    const monthDir = path.join(outputDir, "2026년", "03월");
+    fs.mkdirSync(monthDir, { recursive: true });
+    const existingPath = path.join(monthDir, "공통문서.xlsx");
     fs.writeFileSync(existingPath, "기존 문서 보존");
     const input = { calculationIds: [calculated.data.id], outputFormat: "xlsx" as const };
     const first = await exportAllowanceDocuments(input, { userDataPath: fixture.userDataPath });
     expect(first.ok).toBe(true);
     if (!first.ok) return;
     const targets = [first.data.proposalPath, first.data.attachment1Path, first.data.attachment2Path];
+    expect(targets.map(p => path.dirname(p))).toEqual([monthDir, monthDir, monthDir]);
     expect(targets.map(p => path.basename(p))).toEqual(["공통문서_dup01.xlsx", "공통문서_dup02.xlsx", "공통문서_dup03.xlsx"]);
     const originals = targets.map(p => fs.readFileSync(p));
     const sheetNames = [];

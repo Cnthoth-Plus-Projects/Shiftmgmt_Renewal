@@ -1,3 +1,4 @@
+import { DocumentOutputBatch } from "./document-output-batch";
 import path from "node:path";
 
 import type { SchedulePlanExportRecord } from "../../shared/domain/schedule-plan";
@@ -11,7 +12,7 @@ import {
   resolveSchedulePlanTemplateLayout,
   resolveSchedulePlanTemplateVersion
 } from "./schedule-plan-template-service";
-import { resolveDocumentLayoutOutputFilePath } from "./document-layout-excel-render-service";
+import { resolveMonthlyDocumentOutputPath } from "./document-layout-excel-render-service";
 import { getDocumentLayout } from "./document-layout-storage-service";
 
 const getRowNumber = (address: string) => Number(address.match(/\d+$/)?.[0] ?? 0);
@@ -137,7 +138,7 @@ export const exportMonthlySchedulePlan = async (input: {
     definition.outputs[0]?.outputFileNamePattern ??
     "{year}년/{monthNumber}월/{year}_{monthNumber}_{siteName}.xlsx";
 
-  const outputPath = resolveDocumentLayoutOutputFilePath(
+  const outputPath = resolveMonthlyDocumentOutputPath(
     outputRootDir,
     pattern,
     {
@@ -153,32 +154,37 @@ export const exportMonthlySchedulePlan = async (input: {
     scheduleMonth: preview.scheduleMonth
   });
 
-  await writeSchedulePlanWorkbook({
-    variant: layout.variant,
-    outputPath,
-    updates: preview.updates,
-    cellFillUpdates,
-    template,
-    definition,
-    layoutRevisionIdentity: {
-      activeRevisionId: layoutSnapshot.activeRevisionId,
-      usingBuiltInDefault: layoutSnapshot.usingBuiltInDefault,
-      layoutKey: `schedule-xlsx/${documentLayoutVariant}`,
-      definition
-    }
-  });
+  const batch = new DocumentOutputBatch();
+  try {
+    await writeSchedulePlanWorkbook({
+      variant: layout.variant,
+      outputPath: batch.stage(outputPath),
+      updates: preview.updates,
+      cellFillUpdates,
+      template,
+      definition,
+      layoutRevisionIdentity: {
+        activeRevisionId: layoutSnapshot.activeRevisionId,
+        usingBuiltInDefault: layoutSnapshot.usingBuiltInDefault,
+        layoutKey: `schedule-xlsx/${documentLayoutVariant}`,
+        definition
+      }
+    });
 
-  return saveStoredSchedulePlanExport({
-    scheduleId: preview.scheduleId,
-    scheduleMonth: preview.scheduleMonth,
-    siteName: preview.siteName,
-    patternName: preview.patternName,
-    templateVersionId: template.id,
-    templateVersionLabel: template.versionLabel,
-    outputFileName,
-    outputPath,
-    updateCount: preview.updateCount,
-    publishStatus: "draft",
-    exportedAt: new Date().toISOString()
-  });
+    return batch.save(() => saveStoredSchedulePlanExport({
+      scheduleId: preview.scheduleId,
+      scheduleMonth: preview.scheduleMonth,
+      siteName: preview.siteName,
+      patternName: preview.patternName,
+      templateVersionId: template.id,
+      templateVersionLabel: template.versionLabel,
+      outputFileName,
+      outputPath,
+      updateCount: preview.updateCount,
+      publishStatus: "draft",
+      exportedAt: new Date().toISOString()
+    }));
+  } finally {
+    batch.close();
+  }
 };

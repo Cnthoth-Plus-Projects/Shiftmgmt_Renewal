@@ -111,7 +111,7 @@ export function createFormField(
 export const SETTINGS_PATH_HINTS: Record<string, string> = {
   pendingDir: "회수한 실적 엑셀을 가져오는 위치",
   approvedDir: "승인이 끝난 실적 파일을 보관",
-  scheduleExportDir: "현장에 배포할 근무표를 저장",
+  scheduleExportDir: "근무표 생성 시 선택한 연도·월 폴더에 Excel을 저장합니다. 예시 경로는 배포관리\\2026년\\04월\\판교 근무표.xlsx입니다.",
   allowanceProposalExportDir: "결재용 품의서 문서를 저장",
   allowanceAttachment1ExportDir: "품의서와 함께 출력되는 별첨 1을 저장",
   allowanceAttachment2ExportDir: "품의서와 함께 출력되는 별첨 2를 저장",

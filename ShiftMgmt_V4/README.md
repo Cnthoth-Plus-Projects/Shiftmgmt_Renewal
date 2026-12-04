@@ -1,10 +1,10 @@
-# 교대근무관리 시스템 (ShiftMgmt) 1.0.10
+# 교대근무관리 시스템 (ShiftMgmt) 1.0.11
 
 Windows PC 한 대에서 사용하는 교대근무·실적·수당 관리 프로그램입니다. 로컬 Node 서버와 설치된 Google Chrome으로 동작합니다.
 
 인력·근무지 등록 → 근무표 Excel 생성 → 원본 Excel 실적 가져오기 → 실적 검토/승인·수당 계산 → 품의서·별첨1·별첨2 A4 출력 흐름을 제공합니다. 운영 관리에서 계정·요율·양식·폴더·백업 등을 관리하며 시스템/다크 테마를 지원합니다. 실적은 Excel로만 가져오고 승인된 계산은 저장 시점의 정책·금액을 보존합니다.
 
-새 PC에서는 릴리즈의 **ShiftMgmt-1.0.10-Setup-x64.exe**를 실행하면 됩니다. ZIP으로 설치할 때는 압축을 풀고 INSTALL.cmd를 실행합니다. Node가 포함되어 있고 Chrome만 별도로 필요합니다. 기존 사용자는 프로그램을 완전히 종료한 뒤 바로가기로 다시 실행하면 호환되는 정식 버전을 자동으로 확인·다운로드·검증해 사용합니다. 기존 ShiftMS 0.5.8 자료는 JSON 복원으로 가져옵니다. [새 PC 설치 안내](docs/fresh-install.md) · [1.0.10 릴리즈 설명](release-history/v1.0.10/RELEASE_MANIFEST.json)
+새 PC에서는 릴리즈의 **ShiftMgmt-1.0.11-Setup-x64.exe**를 실행하면 됩니다. ZIP으로 설치할 때는 압축을 풀고 INSTALL.cmd를 실행합니다. Node가 포함되어 있고 Chrome만 별도로 필요합니다. 기존 사용자는 프로그램을 완전히 종료한 뒤 바로가기로 다시 실행하면 호환되는 정식 버전을 자동으로 확인·다운로드·검증해 사용합니다. 기존 ShiftMS 0.5.8 자료는 JSON 복원으로 가져옵니다. [새 PC 설치 안내](docs/fresh-install.md) · [1.0.11 릴리즈 설명](release-history/v1.0.11/RELEASE_MANIFEST.json)
 
 EXE 설치 마법사는 [Inno Setup](https://jrsoftware.org/)으로 만듭니다. 고정한 공식 compiler와 검증된 기존 ZIP을 사용하며 앱 파일은 변경하지 않습니다. 설치자가 Windows 프로그램 제거를 제공하고 DB·업무 자료는 유지합니다.
 

@@ -14,7 +14,7 @@ import {
   assertValidDocumentLayoutDefinition,
   validateDocumentLayoutDefinition
 } from "./document-layout-definition-service";
-import { resolveDocumentLayoutOutputFilePath } from "./document-layout-excel-render-service";
+import { resolveDocumentLayoutOutputFilePath, resolveMonthlyDocumentOutputPath } from "./document-layout-excel-render-service";
 import { writeSchedulePlanWorkbook } from "./schedule-plan-adapter";
 import {
   type AllowanceRateGuideEntry,
@@ -296,7 +296,7 @@ export const generateDocumentLayoutPreview = async (
   let targetPath = "";
 
   if (kind === "schedule-xlsx") {
-    targetPath = resolveDocumentLayoutOutputFilePath(input.outputDir, pattern, {
+    targetPath = resolveMonthlyDocumentOutputPath(input.outputDir, pattern, {
       year: 2026,
       monthNumber: 5,
       month2: "05",
@@ -321,7 +321,7 @@ export const generateDocumentLayoutPreview = async (
       definition
     });
   } else if (kind === "proposal-xlsx") {
-    targetPath = resolveDocumentLayoutOutputFilePath(input.outputDir, pattern, {
+    targetPath = resolveMonthlyDocumentOutputPath(input.outputDir, pattern, {
       year: 2026,
       month2: "05"
     });
@@ -343,7 +343,7 @@ export const generateDocumentLayoutPreview = async (
       definition
     });
   } else if (kind === "attachment1-xlsx") {
-    targetPath = resolveDocumentLayoutOutputFilePath(input.outputDir, pattern, {
+    targetPath = resolveMonthlyDocumentOutputPath(input.outputDir, pattern, {
       year: 2026,
       month2: "05"
     });
@@ -359,7 +359,7 @@ export const generateDocumentLayoutPreview = async (
       definition
     });
   } else if (kind === "attachment2-xlsx") {
-    targetPath = resolveDocumentLayoutOutputFilePath(input.outputDir, pattern, {
+    targetPath = resolveMonthlyDocumentOutputPath(input.outputDir, pattern, {
       year: 2026,
       month2: "05"
     });
@@ -386,19 +386,19 @@ export const generateDocumentLayoutPreview = async (
     }
 
     const reservedOutputPaths = new Set<string>();
-    const proposalPath = resolveDocumentLayoutOutputFilePath(
+    const proposalPath = resolveMonthlyDocumentOutputPath(
       input.outputDir,
       outputs[0].outputFileNamePattern,
       { year: 2026, month2: "05" },
       reservedOutputPaths
     );
-    const attachment1Path = resolveDocumentLayoutOutputFilePath(
+    const attachment1Path = resolveMonthlyDocumentOutputPath(
       input.outputDir,
       outputs[1].outputFileNamePattern,
       { year: 2026, month2: "05" },
       reservedOutputPaths
     );
-    const attachment2Path = resolveDocumentLayoutOutputFilePath(
+    const attachment2Path = resolveMonthlyDocumentOutputPath(
       input.outputDir,
       outputs[2].outputFileNamePattern,
       { year: 2026, month2: "05" },

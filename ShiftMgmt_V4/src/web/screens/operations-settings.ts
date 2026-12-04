@@ -34,6 +34,8 @@ export class OperationsSettingsTab {
   private initialValues: Record<string, string | boolean | number> = {};
   private savedForm: Record<string, string | boolean | number> = {};
 
+  private shareOutputFolder?: HTMLInputElement;
+  private readonly allowanceFolderKeys = ["allowanceProposalExportDir", "allowanceAttachment1ExportDir", "allowanceAttachment2ExportDir"] as const;
   private view?: OperationsSettingsView;
   private watchStatusBadgeEl?: HTMLElement;
   private watchDetailsEl?: HTMLElement;
@@ -199,7 +201,24 @@ export class OperationsSettingsTab {
     dirGrid.appendChild(this.createDirField("allowanceProposalExportDir", "수당 품의서 내보내기 폴더", this.currentSettings.allowanceProposalExportDir));
     dirGrid.appendChild(this.createDirField("allowanceAttachment1ExportDir", "수당 별첨1 내보내기 폴더", this.currentSettings.allowanceAttachment1ExportDir));
     dirGrid.appendChild(this.createDirField("allowanceAttachment2ExportDir", "수당 별첨2 내보내기 폴더", this.currentSettings.allowanceAttachment2ExportDir));
-    dirSec.appendChild(dirGrid);
+    const shared = el("input", "form-checkbox") as HTMLInputElement;
+    shared.type = "checkbox";
+    shared.id = "share-document-output-folder";
+    this.shareOutputFolder = shared;
+    this.refreshSharedFolderChoice();
+    const copyOutputFolder = () => {
+      if (!shared.checked) return;
+      for (const key of this.allowanceFolderKeys) this.inputs[key].value = this.inputs.scheduleExportDir.value;
+      this.updateDirtyUI();
+    };
+    this.inputs.scheduleExportDir.addEventListener("input", copyOutputFolder);
+    shared.addEventListener("change", copyOutputFolder);
+    for (const key of this.allowanceFolderKeys) this.inputs[key].addEventListener("input", () => this.refreshSharedFolderChoice());
+    const sharedLabel = el("label", "checkbox-label", "품의서와 별첨 1·2도 근무표 폴더에 저장");
+    sharedLabel.htmlFor = shared.id;
+    const sharedField = el("div", "checkbox-wrap");
+    sharedField.append(shared, sharedLabel);
+    dirSec.append(dirGrid, sharedField);
     foldersSlot.appendChild(dirSec);
 
     // 2. 백업·복원 (backup)
@@ -362,6 +381,10 @@ export class OperationsSettingsTab {
     this.updateDirtyUI();
   }
 
+  private refreshSharedFolderChoice(): void {
+    if (this.shareOutputFolder) this.shareOutputFolder.checked = this.allowanceFolderKeys.every(key => this.inputs[key].value === this.inputs.scheduleExportDir.value);
+  }
+
   private createDirField(key: string, label: string, initialVal: string, helpText?: string): HTMLElement {
     const wrap = el("div", "dir-input-group");
     const input = el("input", "form-control") as HTMLInputElement;
@@ -378,14 +401,17 @@ export class OperationsSettingsTab {
         const res = await bridge.selectDirectory({ defaultPath: input.value, title: `${label} 선택` });
         if (this.isDestroyed || this.loadRequestId !== gen) return;
         if (!res.ok && res.errorCode === "AUTH_SESSION_REQUIRED") { this.onSessionExpired?.(); return; }
-        if (res.ok && res.data) {
+        if (!res.ok) {
+          showNotice("폴더 선택 실패", formatErrorMessage(res, "폴더 경로를 입력란에 직접 입력하고 설정을 저장해 주세요."), "warning");
+          return;
+        }
+        if (res.data) {
           input.value = res.data;
-          input.removeAttribute("aria-invalid");
-          this.updateDirtyUI();
+          input.dispatchEvent(new Event("input", { bubbles: true }));
         }
       } catch (e) {
         if (this.isDestroyed) return;
-        console.error(e);
+        showNotice("폴더 선택 실패", `폴더 경로를 입력란에 직접 입력하고 설정을 저장해 주세요.\n${String(e)}`, "warning");
       }
     });
     btnSelect.type = "button";
@@ -418,6 +444,7 @@ export class OperationsSettingsTab {
           }
           input.removeAttribute("aria-invalid");
         }
+        this.refreshSharedFolderChoice();
         this.updateDirtyUI();
       }
     });
@@ -498,6 +525,7 @@ export class OperationsSettingsTab {
           }
           input.removeAttribute("aria-invalid");
         }
+        this.refreshSharedFolderChoice();
         this.savedForm = { ...persisted };
         this.initialValues = { ...persisted };
         this.updateDirtyUI();

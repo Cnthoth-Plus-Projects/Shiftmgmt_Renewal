@@ -219,9 +219,9 @@ describe("schedule-plan-export-service", () => {
     expect(exported).not.toBeNull();
     expect(existsSync(exported!.outputPath)).toBe(true);
     expect(exported?.templateVersionLabel).toBe("근무표 양식 1");
-    expect(exported?.outputFileName).toBe("2026_3_보라매DC.xlsx");
+    expect(exported?.outputFileName).toBe("보라매DC 근무표.xlsx");
     expect(path.dirname(exported!.outputPath)).toBe(
-      path.resolve(testOutputDir, "2026년", "3월")
+      path.resolve(testOutputDir, "2026년", "03월")
     );
 
     const workbook = new ExcelJS.Workbook();
@@ -740,7 +740,7 @@ describe("schedule-plan-export-service", () => {
       })
     ).rejects.toThrow("선택한 배포 양식은 E 근무를 지원하지 않습니다.");
 
-    expect(existsSync(path.resolve(testOutputDir, "2026년", "3월"))).toBe(false);
+    expect(existsSync(path.resolve(testOutputDir, "2026년", "03월"))).toBe(false);
   });
 
   it("should use the stored schedule export directory when no output override is provided", async () => {

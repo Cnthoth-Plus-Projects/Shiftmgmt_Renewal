@@ -450,6 +450,21 @@ async function main() {
     await sleep(200);
     assert.equal(await nightLimitInput.inputValue(), "4");
     await verifyScenario("S03", { page, browser, context, adminCreds, seeded, resourcesDir });
+    await selectSettingsArea(page, "folders");
+    const outputPath = path.join(resolvedOut, "배포관리");
+    const shared = page.locator("#share-document-output-folder");
+    await shared.check();
+    await page.fill("#input-scheduleExportDir", outputPath);
+    for (const key of ["allowanceProposalExportDir", "allowanceAttachment1ExportDir", "allowanceAttachment2ExportDir"]) {
+      assert.equal(await page.locator("#input-" + key).inputValue(), outputPath);
+    }
+    await page.click("#btn-save-settings"); await page.click("#btn-notice-close");
+    const savedDirs = await page.evaluate(() => window.appBridge.getAppSettings());
+    assert(savedDirs.ok && savedDirs.data.allowanceAttachment2ExportDir === outputPath);
+    await page.fill("#input-allowanceAttachment2ExportDir", path.join(resolvedOut, "별도 폴더"));
+    assert(!await shared.isChecked());
+    await page.click("#btn-revert-settings"); await page.click("#btn-confirm-ok");
+    assert(await shared.isChecked());
     process.stdout.write("[S03] verified\n");
     completedScenarios.push("S03");
   } catch (e) {
@@ -1290,6 +1305,8 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
   if(id==='S03') {
     await freshTab(page,'settings');
     const before=await data('getAppSettings');
+    await selectSettingsArea(page, 'folders');
+    await page.locator('#share-document-output-folder').uncheck();
     const fieldAreaMap = {
       pendingDir: 'folders', approvedDir: 'folders', scheduleExportDir: 'folders',
       databaseBackupTime: 'backup',
@@ -1376,20 +1393,22 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     assert.equal(await page.locator('#policy-dialog-error').isVisible(), true, '사유 누락 시 오류 표시');
 
     // 정상 입력 후 미리보기
+    const nextYear = new Date().getFullYear() + 1;
+    const scheduledDate = nextYear + '-12-01', correctedDate = nextYear + '-12-02';
     const activeSub = await data('listPolicyHistory',{kind:'substitute-eligibility',pageSize:100});
     const initialRule = activeSub.currentRevision.revision.ruleKey === 'substitute-legacy' ? 'substitute-team-type-v1' : 'substitute-legacy';
     await page.locator('#policy-rule-select').selectOption(initialRule);
-    await page.locator('#policy-reason-input').fill('2026년 12월 정책 개정 사전 등록');
-    await page.locator('#policy-date-input').fill('2026-12-01');
+    await page.locator('#policy-reason-input').fill('12월 정책 개정 사전 등록');
+    await page.locator('#policy-date-input').fill(scheduledDate);
     await overrideBridge(page, 'previewPolicyChange', 'async input => { const result = await window.__opsActual.previewPolicyChange(input); return new Promise(resolve => { window.__releasePolicyPreview = () => resolve(result); }); }');
     await page.locator('#btn-policy-preview').click();
     await page.waitForFunction(() => !!window.__releasePolicyPreview);
-    await page.locator('#policy-date-input').fill('2026-12-02');
+    await page.locator('#policy-date-input').fill(correctedDate);
     await page.evaluate(() => window.__releasePolicyPreview());
     await page.waitForFunction(() => !document.querySelector('#btn-policy-preview').disabled);
     assert.equal(await page.locator('#btn-policy-confirm').isEnabled(), false, '입력 변경 전 미리보기는 확정할 수 없음');
     await restoreBridge(page, 'previewPolicyChange');
-    await page.locator('#policy-date-input').fill('2026-12-01');
+    await page.locator('#policy-date-input').fill(scheduledDate);
     await page.locator('#btn-policy-preview').click();
     await page.locator('.policy-impact-preview-box').waitFor().catch(async error => { throw new Error(`${error.message}; policy error: ${await page.locator('#policy-dialog-error').textContent()}`); });
     assert.equal(await page.locator('.policy-impact-preview-box').isVisible(), true, '영향 미리보기 표시');
@@ -1409,16 +1428,16 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
 
     await page.locator('#policy-history-table-container .policy-history-dense-table').waitFor();
     const createdPolicies = await data('listPolicyHistory', {kind:'substitute-eligibility',pageSize:100});
-    const added = createdPolicies.revisions.find(row => row.effectiveFrom === '2026-12-01');
+    const added = createdPolicies.revisions.find(row => row.effectiveFrom === scheduledDate);
     assert(added && added.origin === 'registered');
     await page.locator(`.btn-correct-policy[data-id="${added.id}"]`).click();
-    await page.locator('#policy-date-input').fill('2026-12-02');
+    await page.locator('#policy-date-input').fill(correctedDate);
     await page.locator('#policy-reason-input').fill('적용일 정정 <예시>');
     await page.locator('#btn-policy-preview').click();await page.locator('.policy-impact-preview-box').waitFor().catch(async error => { throw new Error(`${error.message}; policy error: ${await page.locator('#policy-dialog-error').textContent()}`); });
     await page.locator('#btn-policy-confirm').click();await page.locator('#policy-history-table-container .policy-history-dense-table').waitFor();
     const correctedPolicies = await data('listPolicyHistory', {kind:'substitute-eligibility',pageSize:100});
-    assert.equal(correctedPolicies.revisions.find(row => row.id === added.id).effectiveFrom, '2026-12-01', '정정 전 원본 보존');
-    const corrected = correctedPolicies.revisions.find(row => row.effectiveFrom === '2026-12-02');
+    assert.equal(correctedPolicies.revisions.find(row => row.id === added.id).effectiveFrom, scheduledDate, '정정 전 원본 보존');
+    const corrected = correctedPolicies.revisions.find(row => row.effectiveFrom === correctedDate);
     assert(corrected && corrected.origin === 'correction');
     await page.locator(`.btn-cancel-policy[data-id="${corrected.id}"]`).click();
     await page.locator('#policy-reason-input').fill('미사용 예약 취소');

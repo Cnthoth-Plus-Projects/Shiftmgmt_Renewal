@@ -1,3 +1,4 @@
+import { DocumentOutputBatch } from "./document-output-batch";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
@@ -56,7 +57,7 @@ import { roundUpWon } from "../../shared/domain/rounding";
 import type { DocumentLayoutDefinition } from "../../shared/domain/document-layout";
 import {
   applyDocumentLayoutToWorksheet,
-  resolveDocumentLayoutOutputFilePath
+  resolveMonthlyDocumentOutputPath
 } from "./document-layout-excel-render-service";
 import { getDocumentLayout } from "./document-layout-storage-service";
 import { applyDocumentLayoutPrintSetup, writeDocumentWorkbook } from "./document-layout-print-service";
@@ -2709,6 +2710,7 @@ export const exportAllowanceDocuments = async (
   }
 ): Promise<BridgeResult<AllowanceDocumentExportRecord>> => {
   let attemptedOutputPaths: string[] = [];
+  const batch = new DocumentOutputBatch();
 
   try {
     const resolvedContext = buildResolvedAllowanceDocumentContext(input, {
@@ -2746,19 +2748,19 @@ export const exportAllowanceDocuments = async (
       const year = Number(yearText);
       const month2 = monthText;
 
-      proposalPath = resolveDocumentLayoutOutputFilePath(
+      proposalPath = resolveMonthlyDocumentOutputPath(
         proposalOutputDir,
         outputs[0].outputFileNamePattern,
         { year, month2 },
         reservedOutputPaths
       );
-      attachment1Path = resolveDocumentLayoutOutputFilePath(
+      attachment1Path = resolveMonthlyDocumentOutputPath(
         attachment1OutputDir,
         outputs[1].outputFileNamePattern,
         { year, month2 },
         reservedOutputPaths
       );
-      attachment2Path = resolveDocumentLayoutOutputFilePath(
+      attachment2Path = resolveMonthlyDocumentOutputPath(
         attachment2OutputDir,
         outputs[2].outputFileNamePattern,
         { year, month2 },
@@ -2768,9 +2770,9 @@ export const exportAllowanceDocuments = async (
       attemptedOutputPaths = [proposalPath, attachment1Path, attachment2Path];
 
       await writeAllowancePdfDocuments({
-        proposalPath,
-        attachment1Path,
-        attachment2Path,
+        proposalPath: batch.stage(proposalPath),
+        attachment1Path: batch.stage(attachment1Path),
+        attachment2Path: batch.stage(attachment2Path),
         workMonth: resolvedContext.workMonth,
         rows: resolvedContext.exportRows,
         totalAllowanceAmount: resolvedContext.totalAllowanceAmount,
@@ -2812,19 +2814,19 @@ export const exportAllowanceDocuments = async (
         attachment2Snapshot.definition.outputs[0]?.outputFileNamePattern ??
         "{year}년/{month2}월/{year}_{month2}_별첨2.xlsx";
 
-      proposalPath = resolveDocumentLayoutOutputFilePath(
+      proposalPath = resolveMonthlyDocumentOutputPath(
         proposalOutputDir,
         proposalPattern,
         { year, month2 },
         reservedOutputPaths
       );
-      attachment1Path = resolveDocumentLayoutOutputFilePath(
+      attachment1Path = resolveMonthlyDocumentOutputPath(
         attachment1OutputDir,
         attachment1Pattern,
         { year, month2 },
         reservedOutputPaths
       );
-      attachment2Path = resolveDocumentLayoutOutputFilePath(
+      attachment2Path = resolveMonthlyDocumentOutputPath(
         attachment2OutputDir,
         attachment2Pattern,
         { year, month2 },
@@ -2835,7 +2837,7 @@ export const exportAllowanceDocuments = async (
 
       await writeProposalWorkbook({
         template: proposalTemplate,
-        outputPath: proposalPath,
+        outputPath: batch.stage(proposalPath),
         workMonth: resolvedContext.workMonth,
         rows: resolvedContext.exportRows,
         regularTotalAllowanceAmount: resolvedContext.proposalSections.regularTotalAllowanceAmount,
@@ -2845,7 +2847,7 @@ export const exportAllowanceDocuments = async (
       });
       await writeAttachmentOneWorkbook({
         template: attachment1Template,
-        outputPath: attachment1Path,
+        outputPath: batch.stage(attachment1Path),
         workMonth: resolvedContext.workMonth,
         rateGuideEntries: resolvedContext.rateGuideEntries,
         rows: resolvedContext.exportRows,
@@ -2853,7 +2855,7 @@ export const exportAllowanceDocuments = async (
       });
       await writeAttachmentTwoWorkbook({
         template: attachment2Template,
-        outputPath: attachment2Path,
+        outputPath: batch.stage(attachment2Path),
         workMonth: resolvedContext.workMonth,
         rows: resolvedContext.exportRows,
         totalAllowanceAmount: resolvedContext.totalAllowanceAmount,
@@ -2864,7 +2866,7 @@ export const exportAllowanceDocuments = async (
     return {
       ok: true,
       data: {
-        ...saveStoredAllowanceDocumentExport({
+        ...batch.save(() => saveStoredAllowanceDocumentExport({
           workMonth: resolvedContext.workMonth,
           outputFormat,
           calculationIds: resolvedContext.results.map((item) => item.id),
@@ -2881,7 +2883,7 @@ export const exportAllowanceDocuments = async (
           attachment2FileName: path.basename(attachment2Path),
           attachment2Path,
           exportedAt: new Date().toISOString()
-        }),
+        })),
         rankMissingEmployeeNames: resolvedContext.rankMissingEmployeeNames
       }
     };
@@ -2891,5 +2893,7 @@ export const exportAllowanceDocuments = async (
       errorCode: "ALLOWANCE_DOCUMENT_EXPORT_FAILED",
       message: buildAllowanceDocumentExportFailureMessage(error, attemptedOutputPaths)
     };
+  } finally {
+    batch.close();
   }
 };

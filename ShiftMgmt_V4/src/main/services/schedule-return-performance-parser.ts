@@ -58,6 +58,7 @@ import {
   readScheduleLayoutRevisionMetadataFromWorkbook,
   resolveScheduleSectionLayoutsFromDefinition
 } from "./schedule-plan-adapter";
+import { sanitizeTokenValue } from "./document-layout-excel-render-service";
 import { getDocumentLayoutDefinitionByRevision } from "./document-layout-storage-service";
 import {
   getBuiltInDocumentLayoutDefinition,
@@ -296,6 +297,10 @@ const resolveScheduleMonthFromCell = (
   return matched ? toScheduleMonth(matched[1], matched[2]) : null;
 };
 
+export function monthlyScheduleFileSiteName(fileName: string): string | undefined {
+  return /^(.+) 근무표(?:_dup\d+|_\d+)?\.xlsx$/i.exec(fileName)?.[1];
+}
+
 const parseFileIdentity = (fileName: string): ParsedFileIdentity | null => {
   const yyyyUnderscoreMatched = fileName.match(/^(\d{4})_(\d{1,2})_(.+)\.(xlsx|xlsm|xls)$/i);
 
@@ -325,8 +330,9 @@ const resolveFileIdentityFromWorksheet = (
   layout: SchedulePlanTemplateLayout,
   fileName: string
 ): ParsedFileIdentity => {
-  const fileIdentity = parseFileIdentity(fileName);
   const worksheetSiteName = normalizeCellText(worksheet.getCell(layout.siteNameCell).value);
+  const namedSite = monthlyScheduleFileSiteName(fileName);
+  const fileIdentity = namedSite ? null : parseFileIdentity(fileName);
   const worksheetScheduleMonth = resolveScheduleMonthFromCell(
     worksheet.getCell(layout.monthTitleCell).value
   );
@@ -334,7 +340,9 @@ const resolveFileIdentityFromWorksheet = (
     throw new Error(`파일명 근무월(${fileIdentity.scheduleMonth})과 엑셀 본문 근무월(${worksheetScheduleMonth})이 다릅니다. 원본 엑셀과 파일명을 확인한 뒤 다시 가져와 주세요.`);
   }
   const scheduleMonth = fileIdentity?.scheduleMonth ?? worksheetScheduleMonth;
-  const siteName = stripFileDuplicateSuffix(fileIdentity?.siteName || worksheetSiteName || "");
+  const siteName = namedSite
+    ? (sanitizeTokenValue(worksheetSiteName) === namedSite ? worksheetSiteName : namedSite)
+    : stripFileDuplicateSuffix(fileIdentity?.siteName || worksheetSiteName);
 
   if (scheduleMonth && siteName) {
     return {

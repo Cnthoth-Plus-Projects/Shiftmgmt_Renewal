@@ -223,12 +223,12 @@ export class ScheduleScreen {
       if (saved) {
         heading.textContent = "이 근무표가 저장되었습니다";
         hint.textContent = canWrite
-          ? `${site.name} · ${month} 저장본입니다. 필요하면 ‘엑셀 생성’에서 파일을 만드세요.`
+          ? `${site.name} · ${month} 저장본입니다. 다시 출력하려면 ‘엑셀 생성’을 누르세요.`
           : `${site.name} · ${month} 저장본입니다. 엑셀 파일이 필요하면 계획 담당자에게 요청하세요.`;
       } else {
         heading.textContent = "달력에서 직원 이름과 근무일을 확인하세요";
         hint.textContent = canWrite
-          ? `${site.name} · ${month} 미리보기입니다. 내용이 맞으면 ‘근무표 생성’을 누르고 확인 창에서 ‘저장’을 누르세요.`
+          ? `${site.name} · ${month} 미리보기입니다. 내용이 맞으면 ‘근무표 생성’을 누르고 ‘저장하고 Excel 만들기’를 누르세요.`
           : `${site.name} · ${month} 미리보기입니다. 저장이 필요하면 계획 담당자나 관리자에게 요청하세요.`;
       }
       text.append(heading, hint);
@@ -343,16 +343,16 @@ export class ScheduleScreen {
       site: this.sites.find(s => s.id === this.selectedSiteId) || null, targetMonth: snapshot.targetMonth, session: this.session,
       previewData: this.calendarPreviewData, selectedScheduleId: this.selectedScheduleId, storedSchedules: this.storedSchedules, currentExportRecord: this.currentExportRecord,
       onScheduleCreated: async record => {
-        if (!bridge || !current()) return false;
+        if (!bridge || !current()) return null;
         const response = await bridge.listMonthlySchedules();
-        if (!current()) return false;
+        if (!current()) return null;
         const all = this.readArray(response, "저장 후 확인. 다시 저장하지 말고 목록을 새로고침해 주세요"), saved = all.find(s => s.id === record.id);
         const expected = this.calendarPreviewData?.items || [];
         const signature = (it: Pick<MonthlyScheduleRecord["items"][number], "employeeCode" | "teamLabel" | "workDate" | "dutyCode" | "startTime" | "endTime" | "breakMinutes" | "sortOrder">) => JSON.stringify([it.employeeCode, it.teamLabel || "", it.workDate, it.dutyCode, it.startTime || "", it.endTime || "", it.breakMinutes, it.sortOrder ?? 0]);
         if (!saved || saved.siteId !== snapshot.siteId || saved.scheduleMonth !== snapshot.targetMonth || saved.patternId !== record.patternId || JSON.stringify(saved.items.map(signature).sort()) !== JSON.stringify(expected.map(signature).sort())) throw new Error("저장 후 조회 내용이 다릅니다. 다시 저장하지 말고 목록을 새로고침해 확인해 주세요.");
         this.storedSchedules = all; this.selectedScheduleId = saved.id; this.currentExportRecord = null; this.generationId++;
         this.calendarPreviewData = labelSchedulePreview(buildRosterFromStoredSchedule(saved, this.prepContext!.warningSettings, this.prepContext!.publicHolidayDates), this.shiftPatterns.find(p => p.id === saved.patternId) || null);
-        this.updateHistoryList(); this.updateView(); return true;
+        this.updateHistoryList(); this.updateView(); return this.getActionsContext();
       },
       onExportCompleted: async record => {
         if (!bridge || !current()) return false;

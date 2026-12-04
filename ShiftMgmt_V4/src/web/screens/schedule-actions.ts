@@ -28,7 +28,7 @@ export interface ScheduleActionsContext {
   selectedScheduleId: string;
   storedSchedules: MonthlyScheduleRecord[];
   currentExportRecord: SchedulePlanExportRecord | null;
-  onScheduleCreated: (record: MonthlyScheduleRecord) => Promise<boolean>;
+  onScheduleCreated: (record: MonthlyScheduleRecord) => Promise<ScheduleActionsContext | null>;
   onExportCompleted: (record: SchedulePlanExportRecord) => Promise<boolean>;
   onPublishCompleted: (record: SchedulePlanExportRecord) => Promise<boolean>;
 }
@@ -58,8 +58,8 @@ export async function executeCreateSchedule(ctx: ScheduleActionsContext): Promis
   const exists = ctx.storedSchedules.some(s => s.siteId === site.id && s.scheduleMonth === targetMonth);
   showConfirm({
     title: exists ? "같은 달 근무표 새로 저장" : "근무표 저장",
-    message: `${site.name} · ${targetMonth} · ${new Set(previewData.rows.map(r => r.employeeCode)).size}명\n${exists ? "기존 근무표와 이력을 유지하고 새 기록으로 저장합니다." : "미리보기 내용을 새 근무표로 저장합니다."}`,
-    confirmLabel: "저장", variant: "primary",
+    message: `${site.name} · ${targetMonth} · ${new Set(previewData.rows.map(r => r.employeeCode)).size}명\n${exists ? "기존 근무표와 이력을 유지하고 새 기록으로 저장합니다." : "미리보기 내용을 근무표로 저장합니다."}\n운영 관리에서 선택한 폴더의 해당 연도·월에 Excel 파일도 만듭니다.`,
+    confirmLabel: "저장하고 Excel 만들기", variant: "primary",
     onConfirm: () => operate(ctx, "저장 확인 실패", async () => {
       const bridge = window.appBridge;
       if (!bridge || !ctx.isCurrent(ctx.snapshot)) return;
@@ -71,9 +71,34 @@ export async function executeCreateSchedule(ctx: ScheduleActionsContext): Promis
       if (!ctx.isCurrent(ctx.snapshot)) return;
       const record = ctx.readResult(response, "근무표 저장");
       if (!record?.id || record.siteId !== site.id || record.scheduleMonth !== targetMonth || record.patternId !== pattern.id) throw new Error("저장 응답의 대상이 다릅니다. 다시 저장하지 말고 목록을 새로고침해 확인해 주세요.");
-      if (await ctx.onScheduleCreated(record) && ctx.isAlive()) showNotice("저장 완료", "새 근무표를 저장하고 조회 결과를 확인했습니다.");
+      const savedContext = await ctx.onScheduleCreated(record);
+      if (!savedContext) return;
+      try {
+        await exportSavedSchedule(savedContext, record);
+      } catch (error) {
+        if (savedContext.isCurrent(savedContext.snapshot)) {
+          const reason = error instanceof Error ? error.message : "출력 결과를 확인할 수 없습니다.";
+          showNotice("근무표 저장 완료 · Excel 확인 필요", `${reason}\n‘생성/게시 이력’에서 파일 경로를 먼저 확인하세요. 파일이 없으면 운영 관리의 업무 폴더를 확인하고, 지금 선택된 저장본에서 ‘엑셀 생성’을 누르세요.`, "warning");
+        }
+      }
     }),
   });
+}
+
+async function exportSavedSchedule(ctx: ScheduleActionsContext, saved: MonthlyScheduleRecord): Promise<void> {
+  const bridge = window.appBridge;
+  if (!bridge || !ctx.isCurrent(ctx.snapshot)) return;
+  const previewResponse = await bridge.previewMonthlySchedulePlan(saved.id);
+  if (!ctx.isCurrent(ctx.snapshot)) return;
+  const preview = ctx.readResult(previewResponse, "엑셀 미리보기");
+  if (!preview || preview.scheduleId !== saved.id) throw new Error("엑셀 미리보기를 확인하지 못했습니다. 저장본과 양식 설정을 확인해 주세요.");
+  const response = await bridge.exportMonthlySchedulePlan(saved.id);
+  if (!ctx.isCurrent(ctx.snapshot)) return;
+  const record = ctx.readResult(response, "엑셀 생성");
+  if (!record?.id || record.scheduleId !== saved.id || record.scheduleMonth !== ctx.targetMonth || !record.outputPath) throw new Error("생성 파일의 대상을 확인하지 못했습니다. 이력을 새로고침해 확인해 주세요.");
+  if (await ctx.onExportCompleted(record) && ctx.isAlive()) {
+    showNotice("엑셀 생성 완료", `설정한 폴더에 근무표를 저장했습니다.\n${record.outputPath}\n‘생성/게시 이력’에서 이 경로를 다시 확인할 수 있습니다.`);
+  }
 }
 
 export async function executeExportExcel(ctx: ScheduleActionsContext): Promise<void> {
@@ -82,21 +107,9 @@ export async function executeExportExcel(ctx: ScheduleActionsContext): Promise<v
   if (!saved) { showNotice("엑셀 생성 불가", "먼저 근무표를 저장하거나 저장본을 선택해 주세요."); return; }
   showConfirm({
     title: "엑셀 근무표 생성",
-    message: `${ctx.site?.name || saved.siteName || ""} · ${ctx.targetMonth}\n저장된 레이아웃으로 엑셀 파일을 만듭니다. 같은 출력 경로에 파일이 있으면 새 내용으로 바뀔 수 있습니다. 이미 게시된 파일은 별도로 유지됩니다.`,
+    message: `${ctx.site?.name || saved.siteName || ""} · ${ctx.targetMonth}\n저장된 레이아웃으로 엑셀 파일을 만듭니다. 같은 이름의 파일이 있으면 번호를 붙여 새 파일로 저장합니다.`,
     confirmLabel: "생성", variant: "primary",
-    onConfirm: () => operate(ctx, "엑셀 생성 확인 실패", async () => {
-      const bridge = window.appBridge;
-      if (!bridge || !ctx.isCurrent(ctx.snapshot)) return;
-      const previewResponse = await bridge.previewMonthlySchedulePlan(saved.id);
-      if (!ctx.isCurrent(ctx.snapshot)) return;
-      const preview = ctx.readResult(previewResponse, "엑셀 미리보기");
-      if (!preview || preview.scheduleId !== saved.id) throw new Error("엑셀 미리보기를 확인하지 못했습니다. 저장본과 양식 설정을 확인해 주세요.");
-      const response = await bridge.exportMonthlySchedulePlan(saved.id);
-      if (!ctx.isCurrent(ctx.snapshot)) return;
-      const record = ctx.readResult(response, "엑셀 생성");
-      if (!record?.id || record.scheduleId !== saved.id || record.scheduleMonth !== ctx.targetMonth || !record.outputPath) throw new Error("생성 파일의 대상을 확인하지 못했습니다. 이력을 새로고침해 확인해 주세요.");
-      if (await ctx.onExportCompleted(record) && ctx.isAlive()) showNotice("엑셀 생성 완료", `${record.outputFileName}\n저장 경로: ${record.outputPath}\n확인 후 배포 폴더로 게시할 수 있습니다.`);
-    }),
+    onConfirm: () => operate(ctx, "엑셀 생성 확인 실패", () => exportSavedSchedule(ctx, saved)),
   });
 }
 

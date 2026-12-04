@@ -191,7 +191,7 @@ export class ScheduleView {
         <div class="schedule-toolbar-right">
           <button type="button" class="btn-action-secondary" id="btn-schedule-create"
             ${!canWrite || !state.hasValidPreview || state.isBusy ? "disabled" : ""}
-            title="${canWrite ? "초안을 근무표로 저장합니다." : "작성 권한(관리자/플래너)이 필요합니다."}">
+            title="${canWrite ? "근무표를 저장하고 설정 폴더에 엑셀 파일을 만듭니다." : "작성 권한(관리자/플래너)이 필요합니다."}">
             근무표 생성
           </button>
           <button type="button" class="btn-action-primary" id="btn-schedule-export"

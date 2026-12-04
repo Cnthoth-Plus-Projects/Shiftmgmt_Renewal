@@ -4,7 +4,7 @@
 
 ## 설치와 업데이트
 
-- Windows x64와 Google Chrome이 있는 PC에서 [1.0.10 설치 마법사](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/download/v1.0.10/ShiftMgmt-1.0.10-Setup-x64.exe)를 실행하세요. [최신 릴리스와 ZIP](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/latest) · [설치 안내](ShiftMgmt_V4/docs/fresh-install.md)
+- Windows x64와 Google Chrome이 있는 PC에서 [1.0.11 설치 마법사](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/download/v1.0.11/ShiftMgmt-1.0.11-Setup-x64.exe)를 실행하세요. [최신 릴리스와 ZIP](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/latest) · [설치 안내](ShiftMgmt_V4/docs/fresh-install.md)
 - 설치된 프로그램은 바탕화면 바로가기로 실행합니다. 현재 PC의 자동업데이트 및 구판 JSON 미리보기 검증 결과는 [HANDOFF.md](HANDOFF.md)에 있습니다.
 
 ## 다음 패치

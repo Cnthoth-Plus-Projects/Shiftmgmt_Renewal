@@ -15,6 +15,8 @@ import {
   addBrandLogoToWorksheetRange
 } from "./document-brand-logo-service";
 
+import { monthlyOutputDirectoryPattern, relativeMonthlyOutputPattern } from "../../shared/domain/document-layout";
+
 export interface DocumentLayoutRenderContext {
   proposal?: {
     regularSiteCount: number;
@@ -113,6 +115,16 @@ export const resolveDocumentLayoutFileName = (
 
   return resolved;
 };
+
+export function resolveMonthlyDocumentOutputPath(
+  baseDir: string,
+  pattern: string,
+  tokens: DocumentLayoutFileNameTokens & { year: number; month2: string },
+  reservedOutputPaths?: Set<string>
+): string {
+  const monthDirectory = resolveDocumentLayoutFileName(monthlyOutputDirectoryPattern, tokens);
+  return resolveDocumentLayoutOutputFilePath(path.join(baseDir, monthDirectory), relativeMonthlyOutputPattern(pattern), tokens, reservedOutputPaths);
+}
 
 export const resolveDocumentLayoutOutputFilePath = (
   baseDir: string,

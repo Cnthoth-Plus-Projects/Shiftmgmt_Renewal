@@ -6,6 +6,14 @@ export type DocumentKind =
   | "proposal-pdf"
   | "dashboard-report-pdf";
 
+export const monthlyOutputDirectoryPattern = "{year}년/{month2}월";
+
+// Early built-in layouts included the old filename in the workbook revision digest.
+export function relativeMonthlyOutputPattern(pattern: string): string {
+  if (pattern === "{year}년/{monthNumber}월/{year}_{monthNumber}_{siteName}.xlsx") return "{siteName} 근무표.xlsx";
+  return pattern.replace(/^\{year\}년\/\{(?:month2|monthNumber)\}월\//, "");
+}
+
 export type ScheduleVariant = "template1" | "template2";
 
 export type DocumentLayoutKey =

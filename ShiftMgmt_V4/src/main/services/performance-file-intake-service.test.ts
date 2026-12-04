@@ -1387,12 +1387,12 @@ describe("performance-file-intake-service", () => {
     );
   });
 
-  it("should limit pending sync to the selected nested year and month folder", async () => {
+  it.each(["3월", "03월"])("should limit pending sync to the selected nested year and month folder (%s)", async monthFolder => {
     const fixture = await prepareReturnedScheduleFixture({
       rootDir: testRoot,
       templateVariant: "sample1"
     });
-    const selectedMonthDir = path.resolve(fixture.pendingDir, "2026년", "3월");
+    const selectedMonthDir = path.resolve(fixture.pendingDir, "2026년", monthFolder);
     const otherMonthDir = path.resolve(fixture.pendingDir, "2026년", "4월");
     const selectedMonthPath = path.resolve(selectedMonthDir, fixture.fileName);
     const invalidOtherMonthPath = path.resolve(otherMonthDir, "2026_4_보라매DC.xlsx");

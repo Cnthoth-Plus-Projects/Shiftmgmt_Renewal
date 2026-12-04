@@ -33,7 +33,7 @@ import {
   upsertPerformanceFileDetail
 } from "./performance-file-storage-service";
 import { buildApprovedPerformanceArchiveDirectory } from "./performance-file-archive-service";
-import { parseReturnedSchedulePerformanceFile } from "./schedule-return-performance-parser";
+import { monthlyScheduleFileSiteName, parseReturnedSchedulePerformanceFile } from "./schedule-return-performance-parser";
 import { computeMonthPolicyFingerprint } from "../../shared/domain/policy-history";
 import { getActivePolicyTimeline, isPolicyHistoryInitialized } from "./policy-history-service";
 import { isSqliteStorageReady } from "./sqlite-storage-service";
@@ -106,7 +106,7 @@ const normalizeScheduleMonth = (year: string, month: string | number) =>
 
 const inferScheduleMonthFromPath = (filePath: string, rootDir: string) => {
   const fileName = path.basename(filePath);
-  const fileNameMatch = fileName.match(/^(\d{4})_(\d{1,2})_/);
+  const fileNameMatch = !monthlyScheduleFileSiteName(fileName) && fileName.match(/^(\d{4})_(\d{1,2})_/);
 
   if (fileNameMatch) {
     return normalizeScheduleMonth(fileNameMatch[1]!, fileNameMatch[2]!);
@@ -207,12 +207,6 @@ const listDirectFiles = async (directoryPath: string): Promise<string[]> => {
     .map((entry) => path.resolve(directoryPath, entry.name));
 };
 
-const directoryExists = async (directoryPath: string) => {
-  const stats = await stat(directoryPath).catch(() => null);
-
-  return Boolean(stats?.isDirectory());
-};
-
 const createUniqueFileList = (filePaths: string[]) => [...new Set(filePaths.map((filePath) => path.resolve(filePath)))];
 
 const sortPendingFilePaths = (rootDir: string, filePaths: string[]) =>
@@ -230,20 +224,18 @@ const listPendingPerformanceFilePaths = async (input: {
   const monthParts = splitScheduleMonth(input.scheduleMonth);
 
   if (monthParts) {
-    const targetDirectory = path.resolve(
-      input.pendingDir,
-      `${monthParts.year}년`,
-      `${monthParts.monthNumber}월`
-    );
-    const hasTargetDirectory = await directoryExists(targetDirectory);
-    const monthFiles = hasTargetDirectory ? await listFilesRecursive(targetDirectory) : [];
+    const yearDirectory = path.join(input.pendingDir, `${monthParts.year}년`);
+    const monthDirectories = new Set([`${monthParts.month}월`, `${monthParts.monthNumber}월`]);
+    const monthFiles = (await Promise.all(
+      [...monthDirectories].map(folder => listFilesRecursive(path.join(yearDirectory, folder)))
+    )).flat();
     const rootFiles = await listDirectFiles(input.pendingDir);
     const filePaths = createUniqueFileList([...monthFiles, ...rootFiles])
       .filter(isSupportedPerformanceFile)
-      .filter(
-        (filePath) =>
-          inferScheduleMonthFromPath(filePath, input.pendingDir) === input.scheduleMonth
-      );
+      .filter(filePath => {
+        const month = inferScheduleMonthFromPath(filePath, input.pendingDir);
+        return month ? month === input.scheduleMonth : Boolean(monthlyScheduleFileSiteName(path.basename(filePath)));
+      });
 
     return {
       filePaths: sortPendingFilePaths(input.pendingDir, filePaths),
@@ -833,7 +825,7 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
       });
       parsedFileCount += 1;
 
-      if (!detail) {
+      if (!detail || (input.scheduleMonth && detail.scheduleMonth && detail.scheduleMonth !== input.scheduleMonth)) {
         skippedCount += 1;
         processedCount += 1;
         updatePerformanceFileSyncState(syncId, {
