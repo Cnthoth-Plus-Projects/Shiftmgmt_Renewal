@@ -1668,9 +1668,22 @@ const buildOvertimeEntries = (
 ) => {
   const entries: PerformanceEntryRecord[] = [];
   const incompleteRows: number[] = [];
+  const identifyingColumns = [
+    ...sectionLayout.dateColumns, ...(sectionLayout.workerColumns ?? []),
+    sectionLayout.startHourColumn!, sectionLayout.startMinuteColumn!,
+    sectionLayout.endHourColumn!, sectionLayout.endMinuteColumn!
+  ];
   worksheet.eachRow((row, rowNumber) => {
     if (rowNumber < sectionLayout.startRow || rowNumber > sectionLayout.endRow) return;
-    const rawDate = normalizeDateText(row.getCell(sectionLayout.dateColumns[0]!).value);
+    // A line made only of cells inherited from the row above is part of that same shift.
+    const hasOwnValue = identifyingColumns.some(column => {
+      const cell = row.getCell(column);
+      return Number(cell.master.row) === rowNumber && normalizeCellText(cell.value) !== "";
+    });
+    if (!hasOwnValue) return;
+    const dateCell = sectionLayout.dateColumns.map(column => row.getCell(column))
+      .find(cell => normalizeDateText(cell.value) !== "");
+    const rawDate = normalizeDateText(dateCell?.value);
     const dateParts = /^(\d{4})\s*(?:[./-]|년)\s*(\d{1,2})\s*(?:[./-]|월)\s*(\d{1,2})\s*(?:일|\.)?$/.exec(rawDate);
     const workDate = dateParts ? `${dateParts[1]}-${dateParts[2].padStart(2, "0")}-${dateParts[3].padStart(2, "0")}` : "";
     const employeeName = getRowText(worksheet, rowNumber, sectionLayout.workerColumns ?? []);

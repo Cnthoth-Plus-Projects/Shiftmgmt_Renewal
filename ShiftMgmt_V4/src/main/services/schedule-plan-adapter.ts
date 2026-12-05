@@ -872,34 +872,42 @@ export const assertScheduleWorkbookProtectedStructure = (
     overtimeRange
   ].filter(Boolean);
 
-  const intersectsCriticalBlock = (rangeStr: string) => {
-    const parsed = parseRangeString(rangeStr);
-    if (!parsed) return false;
-    return criticalBlocks.some(
-      (b) =>
-        !(
-          parsed.endCol < b.startCol ||
-          parsed.startCol > b.endCol ||
-          parsed.endRow < b.startRow ||
-          parsed.startRow > b.endRow
-        )
-    );
+  const overtime = resolveScheduleSectionLayoutsFromDefinition(definition, worksheet.rowCount).overtime;
+  const editable = {
+    startRow: overtime.startRow,
+    endRow: overtime.endRow,
+    startCol: toColumnNumber(overtime.dateColumns[0]!),
+    endCol: toColumnNumber(overtime.evidenceColumns[overtime.evidenceColumns.length - 1]!)
   };
+  const pairedFields = [overtime.dateColumns, overtime.reasonColumns, overtime.evidenceColumns].map(
+    columns => columns.map(toColumnNumber)
+  );
+  type Range = NonNullable<ReturnType<typeof parseRangeString>>;
+  const overlaps = (a: Range, b: Range) =>
+    a.startCol <= b.endCol && a.endCol >= b.startCol && a.startRow <= b.endRow && a.endRow >= b.startRow;
 
   const getNormalizedMerges = (ws: ExcelJS.Worksheet): Set<string> => {
-    const rawMerges = (ws.model as { merges?: string[] })?.merges ?? [];
-    const set = new Set<string>();
-    for (const m of rawMerges) {
-      if (intersectsCriticalBlock(m)) {
-        const parsed = parseRangeString(m);
-        if (parsed) {
-          set.add(
-            `${toColumnLetter(parsed.startCol)}${parsed.startRow}:${toColumnLetter(parsed.endCol)}${parsed.endRow}`
-          );
+    const protectedMerges = new Set<string>();
+    for (const address of ws.model.merges ?? []) {
+      const range = parseRangeString(address);
+      if (!range) continue;
+      if (overlaps(range, editable)) {
+        const withinBody = range.startRow >= editable.startRow && range.endRow <= editable.endRow
+          && range.startCol >= editable.startCol && range.endCol <= editable.endCol;
+        const sameField = range.startCol === range.endCol || pairedFields.some(
+          columns => columns.includes(range.startCol) && columns.includes(range.endCol)
+        );
+        if (!withinBody || !sameField) {
+          throw new Error(`연장근무 표의 ${address} 병합이 서로 다른 입력칸이나 표 경계에 걸쳐 있습니다. 엑셀에서 ${address}을 선택해 병합 해제한 뒤 날짜·시작 시각·종료 시각·이름을 각각의 칸에 입력하고 다시 읽어 주세요.`);
         }
+        // An editable field may span adjacent rows or the two columns for date, reason or evidence.
+        continue;
+      }
+      if (criticalBlocks.some(block => overlaps(range, block))) {
+        protectedMerges.add(`${toColumnLetter(range.startCol)}${range.startRow}:${toColumnLetter(range.endCol)}${range.endRow}`);
       }
     }
-    return set;
+    return protectedMerges;
   };
 
   const refMerges = getNormalizedMerges(refWorksheet);

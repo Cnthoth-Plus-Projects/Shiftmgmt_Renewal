@@ -107,6 +107,46 @@ describe("schedule-return-performance-parser", () => {
     expect(parsed.alerts.map(a => a.message)).toContainEqual(expect.stringContaining("108, 109행"));
   });
 
+  it.each(["sample1", "sample2"] as const)("reads overtime merges around row 41 without duplicating a continuation in %s", async variant => {
+    const fixture = await prepareReturnedScheduleFixture({rootDir: testRoot, templateVariant: variant});
+    const base = variant === "sample1" ? 53 : 61;
+    await updateReturnedWorkbook(fixture.filePath, sheet => {
+      // Copy row 40's date, reason and evidence formatting into the first extension row.
+      for (const offset of [0, 7, 9]) sheet.mergeCells(41, base + offset, 41, base + offset + 1);
+      // One date applies to two shifts. The last line of the date group is empty.
+      sheet.mergeCells(42, base, 44, base + 1);
+      // One complete entry occupies two physical rows.
+      for (const [first, last] of [[0, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 8], [9, 10]]) {
+        sheet.mergeCells(45, base + first, 46, base + last);
+      }
+      for (const row of [40, 41, 42, 43, 45]) {
+        if (row !== 43) sheet.getCell(row, base).value = "2026-03-04";
+        sheet.getCell(row, base + 2).value = row - 34;
+        sheet.getCell(row, base + 4).value = row - 33;
+        sheet.getCell(row, base + 6).value = fixture.workers.overtime.name;
+      }
+    });
+    const parse = () => parseReturnedSchedulePerformanceFile({filePath: fixture.filePath, fileId: "merge-extension"});
+    const expectedRows = [34, 40, 41, 42, 43, 45];
+    const expectRows = async () => {
+      const overtime = (await parse()).entries.filter(entry => entry.section === "overtime");
+      expect(overtime.map(entry => entry.sourceRowNumber).sort((a, b) => a - b)).toEqual(expectedRows);
+      for (const entry of overtime.filter(item => item.sourceRowNumber !== 34)) {
+        expect(entry).toMatchObject({workDate: "2026-03-04", employeeCode: fixture.workers.overtime.employeeCode, totalWorkMinutes: 60});
+      }
+    };
+    await expectRows();
+    await updateReturnedWorkbook(fixture.filePath, sheet => {
+      sheet.unMergeCells(40, base, 40, base + 1);
+      sheet.unMergeCells(41, base, 41, base + 1);
+      sheet.mergeCells(40, base, 41, base + 1);
+    });
+    await expectRows();
+    await updateReturnedWorkbook(fixture.filePath, sheet => { sheet.mergeCells(110, base, 110, base + 2); });
+    const address = variant === "sample1" ? "BA110:BC110" : "BI110:BK110";
+    await expect(parse()).rejects.toThrow(new RegExp(address + ".*병합 해제"));
+  });
+
   it.each([
     {variant: "sample1", count: 50}, {variant: "sample2", count: 60},
     {variant: "sample1", count: 90}, {variant: "sample2", count: 90}
