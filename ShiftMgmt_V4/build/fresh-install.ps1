@@ -126,7 +126,8 @@ try {
     exit 1
 } finally {
     if ($stage -and $stage -eq [IO.Path]::Combine($parent, $stageName) -and [IO.Directory]::Exists($stageIo)) {
-        [IO.Directory]::Delete($stageIo, $true)
+        # File.Copy preserves read-only attributes from the extracted ZIP.
+        Remove-Item -LiteralPath $stageIo -Recurse -Force -ErrorAction Stop
     }
     if ($temporaryNode) { [IO.File]::Delete($temporaryNode) }
 }
