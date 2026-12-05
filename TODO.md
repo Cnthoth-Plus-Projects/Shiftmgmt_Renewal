@@ -1,5 +1,9 @@
 # TODO — 현재 실행 계획
 
+## 1.0.11 월별 출력과 연장근무 접수 · 2026-12-05
+
+- [x] OUTPUT-DIRECTORY-01 [1.0.11 정식판](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.11) 공개. 근무표·품의·별첨 월별 출력, 인력 정보 중앙 배치, 실적 조회 위치 보존, BA41 병합과 긴 연장근무 접수, 의존성 권고 패치를 검증했다.
+
 ## Windows 설치와 실행 시 업데이트
 
 - [x] REL-INSTALL-UPDATE-01 [1.0.10 정식판](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/tag/v1.0.10)을 공개했다. 새 PC용 EXE와 ZIP을 검증하고, 기존 1.0.9에서 공개 GitHub를 통해 1.0.10으로 업데이트해 같은 자료 폴더와 시험 직원 기록이 유지되는 것을 확인했다. 활동 이력에 패치노트를 추가하고 이전 사용자 테스트 수정 사항을 포함했다.
