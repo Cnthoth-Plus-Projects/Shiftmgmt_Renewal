@@ -1,7 +1,7 @@
 {
   "version": "1.0.11",
   "headline": "근무표 Excel 자동 저장과 월별 문서 폴더",
-  "publishedAt": "2026-12-04",
+  "publishedAt": "2026-12-05",
   "required": false,
   "requiresDbBackup": false,
   "summary": "근무표 생성에서 설정한 업무 폴더에 Excel을 함께 저장합니다. 품의서와 별첨도 같은 연도와 월로 모을 수 있습니다.",
