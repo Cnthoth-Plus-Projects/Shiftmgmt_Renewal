@@ -594,7 +594,8 @@ export interface SchedulePlanSectionTableLayout {
 }
 
 export const resolveScheduleSectionLayoutsFromDefinition = (
-  definition: DocumentLayoutDefinition
+  definition: DocumentLayoutDefinition,
+  lastWorksheetRow?: number
 ): { substitute: SchedulePlanSectionTableLayout; overtime: SchedulePlanSectionTableLayout } => {
   const { targetRanges } = computeDocumentLayoutActualBlockRanges(definition);
   const subRange = targetRanges.get("schedule.substitute");
@@ -623,10 +624,15 @@ export const resolveScheduleSectionLayoutsFromDefinition = (
     evidenceColumns: [toColumnLetter(subStartCol + 9), toColumnLetter(subStartCol + 10)]
   };
 
-  // overtime: startRow + 3부터 67행 scan window 유지
+  // The overtime table can grow downwards until another configured block uses its columns.
   const otStartCol = otRange.startCol;
   const otStartRow = otRange.startRow + 3;
-  const otEndRow = otStartRow + 67 - 1;
+  let otEndRow = lastWorksheetRow ?? otRange.endRow;
+  for (const range of targetRanges.values()) {
+    if (range.startRow > otRange.endRow && range.startCol <= otRange.endCol && range.endCol >= otStartCol) {
+      otEndRow = Math.min(otEndRow, range.startRow - 1);
+    }
+  }
 
   const overtime: SchedulePlanSectionTableLayout = {
     dateColumns: [toColumnLetter(otStartCol), toColumnLetter(otStartCol + 1)],

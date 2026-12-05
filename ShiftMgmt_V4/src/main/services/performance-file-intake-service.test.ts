@@ -249,6 +249,30 @@ describe("performance-file-intake-service", () => {
     expect(getSqliteDatabase()!.prepare("SELECT COUNT(*) AS n FROM allowance_calculations").get()?.n).toBe(0);
   });
 
+  it("rechecks a long unchanged workbook cached by an older parser without forcing a refresh", async () => {
+    const fixture = await prepareReturnedScheduleFixture({rootDir: testRoot, templateVariant: "sample1"});
+    const settings = {pendingDir: fixture.pendingDir, approvedDir: fixture.approvedDir};
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.readFile(fixture.filePath);
+    const sheet = book.worksheets[0];
+    for (const col of ["BA", "BC", "BD", "BE", "BF", "BG"]) sheet.getCell(col + "124").value = sheet.getCell(col + "34").value;
+    sheet.getCell("BA124").value = "2026-03-13";
+    await book.xlsx.writeFile(fixture.filePath);
+    const full = (await buildPerformanceFileDetailFromPath({filePath: fixture.filePath, settings}))!;
+    expect(full.entries.some(e => e.section === "overtime" && e.sourceRowNumber === 124)).toBe(true);
+    const oldEntries = full.entries.filter(e => e.sourceRowNumber !== 124);
+    upsertPerformanceFileDetail({...full, entryCount: full.entryCount - 1, entries: oldEntries});
+    const parse = vi.spyOn(returnedParser, "parseReturnedSchedulePerformanceFile");
+    try {
+      expect(await syncPendingPerformanceFilesToStorage({settings, scheduleMonth: "2026-03"})).toEqual([]);
+      expect(getStoredPerformanceFileDetail(full.id)?.entries.some(e => e.section === "overtime" && e.sourceRowNumber === 124)).toBe(true);
+      expect(await syncPendingPerformanceFilesToStorage({settings, scheduleMonth: "2026-03"})).toEqual([]);
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
   it.each(["파일명", "폴더"])("FLOW-03: detects a mismatched %s 근무월 with zero stored work", async source => {
     const fixture = await prepareReturnedScheduleFixture({rootDir: testRoot});
     const renamed = source === "폴더"

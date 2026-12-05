@@ -60,8 +60,31 @@ export function renderPerformanceToolbar(
   syncStatusText: string,
   callbacks: PerformanceViewCallbacks
 ): void {
-  const detailsOpen = container.querySelector<HTMLDetailsElement>(".workspace-more-filters")?.open === true;
   const extraCount = Number(Boolean(filter.workDate)) + Number(filter.density !== "normal");
+  const siteSelect = container.querySelector<HTMLSelectElement>("#perf-filter-site");
+  if (siteSelect) {
+    const sites = Array.from(siteSelect.options).slice(1);
+    if (sites.length !== availableSites.length || sites.some((option, i) => option.value !== availableSites[i])) {
+      siteSelect.replaceChildren(new Option("근무지 전체", "all"), ...availableSites.map(site => new Option(site, site)));
+    }
+    const values = {
+      scope: filter.approvalScope, month: filter.scheduleMonth, site: filter.siteName,
+      status: filter.statusFilter, search: filter.searchQuery, date: filter.workDate, density: filter.density
+    };
+    for (const [key, value] of Object.entries(values)) {
+      const control = container.querySelector<HTMLInputElement | HTMLSelectElement>(`#perf-filter-${key}`);
+      if (control && control.value !== (value ?? "")) control.value = value ?? "";
+    }
+    container.querySelectorAll<HTMLButtonElement>(".perf-tab-btn").forEach(tab => {
+      tab.classList.toggle("active", tab.dataset.section === filter.section);
+    });
+    const sync = container.querySelector("#perf-sync-text");
+    if (sync && sync.textContent !== syncStatusText) sync.textContent = syncStatusText;
+    const summary = container.querySelector(".workspace-more-filters summary");
+    const summaryText = `상세 조건${extraCount ? ` · ${extraCount}개 적용` : ""}`;
+    if (summary && summary.textContent !== summaryText) summary.textContent = summaryText;
+    return;
+  }
   const sitesOptions = [
     `<option value="all" ${filter.siteName === "all" ? "selected" : ""}>근무지 전체</option>`,
     ...availableSites.map(
@@ -149,7 +172,7 @@ export function renderPerformanceToolbar(
         )}" aria-label="실적 검색">
       </div>
 
-      <details class="workspace-more-filters"${detailsOpen ? " open" : ""}>
+      <details class="workspace-more-filters">
         <summary>상세 조건${extraCount ? ` · ${extraCount}개 적용` : ""}</summary>
         <div class="workspace-more-fields">
           <div class="perf-control-group">
@@ -200,9 +223,9 @@ export function renderPerformanceToolbar(
   });
 
   // 근무지 변경
-  const siteSelect = container.querySelector<HTMLSelectElement>("#perf-filter-site");
-  siteSelect?.addEventListener("change", () => {
-    callbacks.onFilterChange({ siteName: siteSelect.value });
+  const siteFilter = container.querySelector<HTMLSelectElement>("#perf-filter-site");
+  siteFilter?.addEventListener("change", () => {
+    callbacks.onFilterChange({ siteName: siteFilter.value });
   });
 
   // 상태 변경

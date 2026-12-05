@@ -271,6 +271,19 @@ const getMonthPolicyFingerprint = (scheduleMonth: string): string | null => {
   });
 };
 
+// A previous release cached only the first 67 overtime rows. Recheck a long pending source
+// once per running application, retaining signed approvals and using the normal intake writes.
+const refreshedLongPending = new Map<string, string>();
+const pendingCacheVersion = (detail: PerformanceFileDetail) =>
+  `${detail.id}:${detail.modifiedTimeMs}:${detail.fileSize}:${detail.entryCount}`;
+
+function storePendingDetail(detail: PerformanceFileDetail): void {
+  upsertPerformanceFileDetail(detail);
+  if (detail.status !== "error" && detail.templateKind === "schedule-plan" && detail.rowCount > 67) {
+    refreshedLongPending.set(detail.filePath, pendingCacheVersion(detail));
+  }
+}
+
 const canReuseStoredDetail = (detail: PerformanceFileDetail, fileStats: Stats) => {
   if (!hasSameFileVersion(detail, fileStats)) {
     return false;
@@ -282,6 +295,8 @@ const canReuseStoredDetail = (detail: PerformanceFileDetail, fileStats: Stats) =
     return false;
   }
   if (detail.directoryType === "pending") {
+    if (detail.templateKind === "schedule-plan" && detail.rowCount > 67 &&
+        refreshedLongPending.get(detail.filePath) !== pendingCacheVersion(detail)) return false;
     if (detail.entries.some(entry => entry.workDate.slice(0, 7) !== detail.scheduleMonth ||
       (entry.section === "overtime" && entry.startTime === entry.endTime))) return false;
     if (!detail.scheduleMonth || !detail.policyContextFingerprint) {
@@ -657,6 +672,7 @@ export const applyPerformanceFileWatchEventToStorage = async (input: {
   }
 
   if (input.type === "file-removed") {
+    refreshedLongPending.delete(input.filePath);
     deleteStoredPerformanceFileByPath(input.filePath, "pending");
     return null;
   }
@@ -671,7 +687,7 @@ export const applyPerformanceFileWatchEventToStorage = async (input: {
   }
 
   try {
-    upsertPerformanceFileDetail(detail);
+    storePendingDetail(detail);
     return detail.status === "error"
       ? createSyncIssue({
           detail,
@@ -842,7 +858,7 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
       activeFileIds.add(detail.id);
 
       try {
-        upsertPerformanceFileDetail(detail);
+        storePendingDetail(detail);
 
         if (detail.status === "error") {
           issues.push(

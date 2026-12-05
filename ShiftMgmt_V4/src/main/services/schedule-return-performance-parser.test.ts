@@ -88,6 +88,49 @@ const calculateTestAllowanceAmount = (entry: PerformanceEntryRecord) => {
 };
 
 describe("schedule-return-performance-parser", () => {
+  it("reads Korean and unpadded overtime dates and reports incomplete rows without losing valid entries", async () => {
+    const fixture = await prepareReturnedScheduleFixture({rootDir: testRoot, templateVariant: "sample1"});
+    await updateReturnedWorkbook(fixture.filePath, sheet => {
+      const dates = ["2026년 3월 5일", "2026. 3. 6.", "2026-02-30", ""];
+      dates.forEach((date, index) => {
+        const row = 106 + index;
+        sheet.getCell("BA" + row).value = date;
+        sheet.getCell("BG" + row).value = fixture.workers.overtime.name;
+        sheet.getCell("BC" + row).value = 18;
+        sheet.getCell("BD" + row).value = 0;
+        sheet.getCell("BE" + row).value = 20;
+        sheet.getCell("BF" + row).value = 0;
+      });
+    });
+    const parsed = await parseReturnedSchedulePerformanceFile({filePath: fixture.filePath, fileId: "incomplete-overtime"});
+    expect(parsed.entries.filter(e => e.section === "overtime").map(e => e.workDate)).toEqual(["2026-03-03", "2026-03-05", "2026-03-06"]);
+    expect(parsed.alerts.map(a => a.message)).toContainEqual(expect.stringContaining("108, 109행"));
+  });
+
+  it.each([
+    {variant: "sample1", count: 50}, {variant: "sample2", count: 60},
+    {variant: "sample1", count: 90}, {variant: "sample2", count: 90}
+  ] as const)("reads all $count overtime entries, including gaps and extended rows in $variant", async ({variant, count}) => {
+    const fixture = await prepareReturnedScheduleFixture({rootDir: testRoot, templateVariant: variant});
+    const sourceRows: number[] = [];
+    await updateReturnedWorkbook(fixture.filePath, sheet => {
+      const cols = variant === "sample1" ? ["BA", "BC", "BD", "BE", "BF", "BG"] : ["BI", "BK", "BL", "BM", "BN", "BO"];
+      for (let i = 0; i < count; i++) {
+        const row = i === 0 ? 34 : 48 + 2 * i;
+        const startHour = 7 + 3 * Math.floor(i / 30);
+        const day = String(i % 30 + 1).padStart(2, "0");
+        const values = [`2026-03-${day}`, startHour, 0, startHour + 1, 0, fixture.workers.overtime.name];
+        cols.forEach((col, index) => { sheet.getCell(col + row).value = values[index]; });
+        sourceRows.push(row);
+      }
+    });
+    const parsed = await parseReturnedSchedulePerformanceFile({filePath: fixture.filePath, fileId: "long-overtime"});
+    const overtime = parsed.entries.filter(entry => entry.section === "overtime");
+    expect(overtime.map(entry => entry.sourceRowNumber).sort((a, b) => a - b)).toEqual(sourceRows);
+    expect(new Set(overtime.map(entry => entry.id)).size).toBe(count);
+    expect(overtime.every(entry => entry.employeeCode === fixture.workers.overtime.employeeCode && entry.totalWorkMinutes === 60)).toBe(true);
+  });
+
   it.each(["sample1", "sample2"] as const)("FLOW-01: %s rejects missing hours but preserves midnight and omitted whole-hour minutes", async variant => {
     const fixture = await prepareReturnedScheduleFixture({rootDir: testRoot, templateVariant: variant});
     const original = await new ExcelJS.Workbook().xlsx.readFile(fixture.filePath);

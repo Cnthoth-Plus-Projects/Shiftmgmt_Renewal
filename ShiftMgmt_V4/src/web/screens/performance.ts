@@ -97,6 +97,7 @@ export class PerformanceScreen {
   private fileRows: PerformanceOverviewRow[] = [];
   private dutyContext: PerformanceDutyContext = { sites: [], patterns: [], schedules: [] };
   private loading: Promise<void> | null = null;
+  private renderedSnapshot = "";
   private queued = false;
   private queuedForce = false;
   private poll: ReturnType<typeof setInterval> | null = null;
@@ -175,10 +176,10 @@ export class PerformanceScreen {
       const month = this.guide.month;
       kpiEl.before(guideButton("같은 달 수당 목록으로 돌아가기", () => this.openWorkflow?.({menu: "allowance-calc", month, status: "all"})));
     }
-    this.poll = setInterval(() => { if (!document.activeElement?.closest(".workflow-guide, #btn-perf-intake-status") && !this.loading && !this.actionManager.getBusy() && !document.querySelector(".perf-modal-backdrop")) void this.loadData(); }, 5000);
+    this.poll = setInterval(() => { if (!document.activeElement?.closest(".workflow-guide, #btn-perf-intake-status") && !this.loading && !this.actionManager.getBusy() && !document.querySelector(".perf-modal-backdrop")) void this.loadData(false, true); }, 5000);
   }
 
-  public async loadData(forceReparse = false): Promise<void> {
+  public async loadData(forceReparse = false, background = false): Promise<void> {
     if (this.isDestroyed) return;
     this.container.querySelector(".performance-screen")?.setAttribute("aria-busy", "true");
     if (this.loading) {
@@ -189,11 +190,13 @@ export class PerformanceScreen {
     }
     this.loading = (async () => {
       let force = forceReparse;
+      let passive = background;
       do {
         this.queued = false;
         this.queuedForce = false;
-        await this.readData(force);
+        await this.readData(force, passive);
         force = this.queuedForce;
+        passive = false;
       } while (this.queued && !this.isDestroyed);
     })();
     try { await this.loading; } finally {
@@ -202,12 +205,12 @@ export class PerformanceScreen {
     }
   }
 
-  private async readData(forceReparse = false): Promise<void> {
+  private async readData(forceReparse: boolean, background: boolean): Promise<void> {
     if (this.isDestroyed) return;
     const currentGen = ++this.generationId;
 
     const tableCard = this.container.querySelector<HTMLElement>("#perf-table-container");
-    if (tableCard && !this.allRows.length) {
+    if (tableCard && !this.dataReady) {
       renderPerformanceStateBox(tableCard, "loading");
     }
 
@@ -223,6 +226,7 @@ export class PerformanceScreen {
       if (this.isDestroyed || currentGen !== this.generationId) return;
 
       if (!overviewRes.ok) {
+        if (background && this.dataReady) throw new Error(overviewRes.message);
         this.dataReady = false;
         this.container.querySelector("#perf-workflow-guide")?.replaceChildren();
         this.allRows = []; this.filteredRows = []; this.selectedRowId = null;
@@ -291,7 +295,18 @@ export class PerformanceScreen {
         }
       }
 
+      // Only a change to displayed data should disturb a reader. Sync timestamps change on every scan.
+      const signature = JSON.stringify([this.filter.scheduleMonth, this.filter.section, this.filter.approvalScope,
+        snapshot.groups, this.reapprovalFiles, calcRes.data, this.pendingFiles, this.approvalHistory,
+        fileRes.data === snapshot ? null : fileRes.data.groups, this.dutyContext, this.watchStatus, this.hasIntakeIssue()]);
+      const unchanged = this.dataReady && signature === this.renderedSnapshot;
+      this.renderedSnapshot = signature;
       this.dataReady = true;
+      if (background && unchanged) {
+        const toolbar = this.container.querySelector<HTMLElement>("#perf-toolbar-container");
+        if (toolbar) this.renderToolbar(toolbar);
+        return;
+      }
       // 4. 필터링 및 뷰 업데이트 (단순 재조회 시 페이지 보존)
       this.applyFilterAndRender(true);
       if (this.proposalEntryPending) {
@@ -305,6 +320,11 @@ export class PerformanceScreen {
       }
     } catch (err: unknown) {
       if (this.isDestroyed || currentGen !== this.generationId) return;
+      if (background && this.dataReady) {
+        const status = this.container.querySelector("#perf-sync-text");
+        if (status) status.textContent = "자동 갱신이 지연됐습니다. 기존 실적을 보고 있습니다. 다시 읽기로 재시도할 수 있습니다.";
+        return;
+      }
       this.dataReady = false;
       this.container.querySelector("#perf-workflow-guide")?.replaceChildren();
       this.allRows = []; this.filteredRows = []; this.selectedRowId = null;
@@ -415,8 +435,12 @@ export class PerformanceScreen {
   private applyFilterAndRender(preservePage = false): void {
     if (!this.isInitialRendered || this.isDestroyed || !this.dataReady) return;
 
-    const focused = document.activeElement as HTMLInputElement | null;
-    const caret = focused?.id === "perf-filter-search" ? focused.selectionStart : null;
+    const previousSelection = this.selectedRowId;
+    const oldDetail = this.container.querySelector<HTMLElement>(".perf-detail-body");
+    const detailTop = oldDetail?.scrollTop ?? 0;
+    const oldViewport = this.container.querySelector<HTMLElement>(".perf-table-viewport");
+    const tableLeft = oldViewport?.scrollLeft ?? 0;
+    const tableTop = oldViewport?.scrollTop ?? 0;
     // 필터링 적용 (D08: scheduleMonth 필터링 포함)
     this.filteredRows = this.allRows.filter(row => matchPerformanceRow(row, this.filter));
 
@@ -451,14 +475,17 @@ export class PerformanceScreen {
       this.selectedRowId,
       this.filter.density,
       targetPage ?? 1,
-      this.dutyContext, false, this.unmatchedCorrection
+      this.dutyContext, preservePage && Boolean(previousSelection && selected?.rowId === previousSelection), this.unmatchedCorrection
     );
 
     // 상세 패널 갱신
     this.selectedRowId = this.table?.getSelectedRowId() || null;
     this.updateDetailPanel(this.filteredRows.find(row => row.rowId === this.selectedRowId) || null);
     this.renderGuide();
-    if (caret !== null) { const input = this.container.querySelector<HTMLInputElement>("#perf-filter-search"); input?.focus(); input?.setSelectionRange(caret,caret); }
+    if (preservePage) {
+      this.container.querySelector<HTMLElement>(".perf-table-viewport")?.scrollTo(tableLeft, tableTop);
+      if (previousSelection === this.selectedRowId) this.container.querySelector<HTMLElement>(".perf-detail-body")?.scrollTo(0, detailTop);
+    }
   }
 
   private renderGuide(): void {

@@ -21,6 +21,7 @@ import {
   type SubstituteEligibilityRuleKey,
   RULE_KEY_METADATA,
   computeMonthPolicyFingerprint,
+  isValidDateString,
   computePolicyApplicationFingerprint,
   selectPolicyForWorkDate,
 } from "../../shared/domain/policy-history";
@@ -202,33 +203,6 @@ const substituteLayoutByVariant: Record<SchedulePlanTemplateVariant, SectionTabl
     originalWorkerColumns: ["BK", "BL"],
     substituteWorkerColumns: ["BM", "BN"],
     reasonColumns: ["BO", "BP", "BQ"],
-    evidenceColumns: ["BR", "BS"]
-  }
-};
-
-const overtimeLayoutByVariant: Record<SchedulePlanTemplateVariant, SectionTableLayout> = {
-  sample1: {
-    dateColumns: ["BA", "BB"],
-    startRow: 34,
-    endRow: 100,
-    startHourColumn: "BC",
-    startMinuteColumn: "BD",
-    endHourColumn: "BE",
-    endMinuteColumn: "BF",
-    workerColumns: ["BG"],
-    reasonColumns: ["BH", "BI"],
-    evidenceColumns: ["BJ", "BK"]
-  },
-  sample2: {
-    dateColumns: ["BI", "BJ"],
-    startRow: 34,
-    endRow: 100,
-    startHourColumn: "BK",
-    startMinuteColumn: "BL",
-    endHourColumn: "BM",
-    endMinuteColumn: "BN",
-    workerColumns: ["BO"],
-    reasonColumns: ["BP", "BQ"],
     evidenceColumns: ["BR", "BS"]
   }
 };
@@ -1688,31 +1662,27 @@ const toTimeText = (hourText: string, minuteText: string) => {
 
 const buildOvertimeEntries = (
   worksheet: ExcelJS.Worksheet,
-  variant: SchedulePlanTemplateVariant,
   context: RowParseContext,
-  customSectionLayout?: SectionTableLayout
+  sectionLayout: SectionTableLayout,
+  fileAlerts: PerformanceAlert[]
 ) => {
-  const sectionLayout = customSectionLayout ?? overtimeLayoutByVariant[variant];
   const entries: PerformanceEntryRecord[] = [];
-  const finalRow = Math.min(sectionLayout.endRow, worksheet.rowCount);
-
-  for (let rowNumber = sectionLayout.startRow; rowNumber <= finalRow; rowNumber += 1) {
-    const workDate = normalizeDateText(
-      worksheet.getCell(`${sectionLayout.dateColumns[0]}${rowNumber}`).value
-    );
+  const incompleteRows: number[] = [];
+  worksheet.eachRow((row, rowNumber) => {
+    if (rowNumber < sectionLayout.startRow || rowNumber > sectionLayout.endRow) return;
+    const rawDate = normalizeDateText(row.getCell(sectionLayout.dateColumns[0]!).value);
+    const dateParts = /^(\d{4})\s*(?:[./-]|년)\s*(\d{1,2})\s*(?:[./-]|월)\s*(\d{1,2})\s*(?:일|\.)?$/.exec(rawDate);
+    const workDate = dateParts ? `${dateParts[1]}-${dateParts[2].padStart(2, "0")}-${dateParts[3].padStart(2, "0")}` : "";
     const employeeName = getRowText(worksheet, rowNumber, sectionLayout.workerColumns ?? []);
 
-    if (
-      !/^\d{4}-\d{2}-\d{2}$/.test(workDate) ||
-      employeeName.length === 0 ||
-      isNoneActualWorker(employeeName)
-    ) {
-      continue;
+    if (isNoneActualWorker(employeeName)) return;
+    if (!isValidDateString(workDate) || !employeeName) {
+      const hasClock = [sectionLayout.startHourColumn, sectionLayout.endHourColumn]
+        .some(column => column && normalizeCellText(row.getCell(column).value) !== "");
+      if (hasClock && (rawDate || employeeName)) incompleteRows.push(rowNumber);
+      return;
     }
-
-    if (isExcludedReturnedPerformanceEmployeeName(employeeName, context.employeeResolvers)) {
-      continue;
-    }
+    if (isExcludedReturnedPerformanceEmployeeName(employeeName, context.employeeResolvers)) return;
 
     const startTime = toTimeText(
       normalizeCellText(worksheet.getCell(`${sectionLayout.startHourColumn}${rowNumber}`).value),
@@ -1794,6 +1764,9 @@ const buildOvertimeEntries = (
         })
       })
     );
+  });
+  if (incompleteRows.length) {
+    fileAlerts.push({severity: "warning", message: `연장근무 ${incompleteRows.length}행의 근무일 또는 이름을 읽지 못했습니다. 원본 엑셀 ${incompleteRows.slice(0, 5).join(", ")}행을 확인하고 근무일과 실제 근무자 이름을 입력한 뒤 다시 읽어 주세요.`});
   }
 
   return entries;
@@ -1982,13 +1955,12 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
   const metadata = readScheduleLayoutRevisionMetadataFromWorkbook(workbook);
 
   let layout: SchedulePlanTemplateLayout;
-  let customSectionLayouts: { substitute: SectionTableLayout; overtime: SectionTableLayout } | undefined;
+  let historicalDefinition: DocumentLayoutDefinition;
 
   if (metadata !== null) {
     assertScheduleLayoutRevisionMetadata(metadata);
     const key = parseDocumentLayoutStorageKey(metadata.layoutKey);
 
-    let historicalDefinition: DocumentLayoutDefinition;
     if (metadata.revisionKind === "stored") {
       historicalDefinition = getDocumentLayoutDefinitionByRevision(key, metadata.revisionId);
     } else if (metadata.revisionKind === "built-in") {
@@ -2015,19 +1987,18 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
 
     assertScheduleWorkbookProtectedStructure(workbook, historicalDefinition);
     layout = inspectSchedulePlanTemplateFromDefinition(historicalDefinition, workbook);
-    customSectionLayouts = resolveScheduleSectionLayoutsFromDefinition(historicalDefinition);
   } else {
     const baseLayout = inspectSchedulePlanTemplateFromWorkbook(workbook);
-    const defaultDef = getBuiltInDocumentLayoutDefinition({
+    historicalDefinition = getBuiltInDocumentLayoutDefinition({
       documentKind: "schedule-xlsx",
       variant: baseLayout.variant === "sample2" ? "template2" : "template1"
     });
-    assertScheduleWorkbookProtectedStructure(workbook, defaultDef);
+    assertScheduleWorkbookProtectedStructure(workbook, historicalDefinition);
     layout = baseLayout;
-    customSectionLayouts = undefined;
   }
 
   const worksheet = workbook.getWorksheet(layout.sheetName) ?? workbook.worksheets[0];
+  const sectionLayouts = resolveScheduleSectionLayoutsFromDefinition(historicalDefinition, worksheet.rowCount);
   const identity = resolveFileIdentityFromWorksheet(worksheet, layout, path.basename(input.filePath));
   if (input.approvedMonth && input.approvedMonth !== identity.scheduleMonth) {
     throw new Error(`기존 승인 기록의 근무월(${input.approvedMonth})과 엑셀 본문 근무월(${identity.scheduleMonth})이 다릅니다. 승인에 사용한 원본 파일을 다시 넣어 주세요.`);
@@ -2064,10 +2035,11 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
       return proj;
     }
   };
+  const scheduleAlerts = [...scheduleContext.scheduleAlerts];
   const parsedEntries = [
     ...buildHolidayEntries(worksheet, layout, context),
-    ...buildSubstituteEntries(worksheet, layout, context, customSectionLayouts?.substitute),
-    ...buildOvertimeEntries(worksheet, layout.variant, context, customSectionLayouts?.overtime)
+    ...buildSubstituteEntries(worksheet, layout, context, sectionLayouts.substitute),
+    ...buildOvertimeEntries(worksheet, context, sectionLayouts.overtime, scheduleAlerts)
   ].sort(
       (left, right) =>
         left.sortOrder - right.sortOrder ||
@@ -2094,7 +2066,6 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
     }
   }
 
-  const scheduleAlerts = [...scheduleContext.scheduleAlerts];
   if (unassignedCodeCount > 0) {
     scheduleAlerts.push({
       severity: "warning",

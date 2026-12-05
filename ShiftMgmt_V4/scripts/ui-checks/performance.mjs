@@ -279,7 +279,13 @@ async function run() {
     const selected=await page.locator('.perf-data-row.selected').getAttribute('data-row-id');
     assert.ok(selected,'page navigation selects a row on the displayed page');
     const secondPage=await page.locator('.perf-footer-info').innerText();
+    const search = await page.locator('#perf-filter-search').elementHandle();
+    const detailBody = await page.locator('.perf-detail-body').elementHandle();
+    await search.focus();
+    const scrollBefore = await detailBody.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
     await page.waitForTimeout(11000); // More than two real five-second refresh intervals.
+    assert.ok(await search.evaluate(el => el.isConnected && el === document.activeElement), 'background refresh must keep the active filter control');
+    assert.ok(await detailBody.evaluate((el, offset) => el.isConnected && el.scrollTop === offset, scrollBefore), 'a reader must keep their place in unchanged details');
     await ready();
     assert.equal(await page.locator('.perf-footer-info').innerText(),secondPage,'polling must retain page two');
     assert.equal(await page.locator('.perf-data-row.selected').getAttribute('data-row-id'),selected);
