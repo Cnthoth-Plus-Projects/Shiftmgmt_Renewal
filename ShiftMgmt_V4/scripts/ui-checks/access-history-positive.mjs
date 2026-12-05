@@ -258,6 +258,7 @@ if (entryReal && selfReal === entryReal) {
         collector.expectEqual("live-admin-home-reentry-ok", 1, reentryTableCount);
 
         await page.locator(".btn-logout").click();
+        await page.locator('#exit-without-backup').click();
         await page.locator("#login-id").waitFor();
         const logoutLoginCount = await page.locator("#login-id").count();
         const logoutTableCount = await page.locator("#table-access-logs").count();
@@ -455,6 +456,7 @@ if (entryReal && selfReal === entryReal) {
 
           state.setPhase("scenario");
           await page.locator(".btn-logout").click();
+          await page.locator('#exit-without-backup').click();
           await page.locator("#login-id").waitFor();
         };
 
@@ -470,6 +472,7 @@ if (entryReal && selfReal === entryReal) {
           await window.appBridge.saveOperationUser({ loginId: "reviewer1", displayName: "리뷰어1", role: "reviewer", status: "active", password });
         }, rolePassword);
         await page.locator(".btn-logout").click();
+        await page.locator('#exit-without-backup').click();
         await page.locator("#login-id").waitFor();
 
         // 3. planner

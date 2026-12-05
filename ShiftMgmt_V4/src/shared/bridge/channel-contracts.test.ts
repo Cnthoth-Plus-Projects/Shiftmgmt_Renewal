@@ -64,7 +64,7 @@ describe("channel-contracts", () => {
     }
   });
 
-  it("matches expected counts for recordsActivity (63), dialog (8), usesDataDir (27)", () => {
+  it("matches expected counts for recordsActivity (63), dialog (8), usesDataDir (29 including performance status)", () => {
     const activityCount = CHANNEL_CONTRACTS.filter(
       (contract) => contract.recordsActivity,
     ).length;
@@ -77,7 +77,9 @@ describe("channel-contracts", () => {
 
     expect(activityCount).toBe(63);
     expect(dialogCount).toBe(8);
-    expect(dataDirCount).toBe(27);
+    expect(getChannelContract("auth:sign-out")?.usesDataDir).toBe(true);
+    expect(getChannelContract("performance:get-sync-state")?.usesDataDir).toBe(true);
+    expect(dataDirCount).toBe(29);
   });
 
   it("guards preset writes with existing planner permission", () => {

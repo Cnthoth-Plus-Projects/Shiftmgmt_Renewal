@@ -2,6 +2,7 @@
 import type { BridgeResult } from "./json";
 
 export interface HealthInfo {
+  pid?: number;
   /** 루트 VERSION 파일에 적힌 판 번호 */
   version: string;
   /** 서버를 돌리는 Node 판 번호 */
@@ -21,6 +22,7 @@ export function buildHealthPayload(context: HealthContext): BridgeResult<HealthI
     data: {
       version: context.version,
       node: process.version,
+      ...(process.env.SHIFTMGMT_INSTALLED_LAUNCH === "1" ? { pid: process.pid } : {}),
       dataDir: context.dataDir
     }
   };

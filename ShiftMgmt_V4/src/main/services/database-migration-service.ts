@@ -1555,6 +1555,9 @@ const parseAndValidateBackupJson = (
     }
   }
 
+  if (rawObj.purpose === "before-proposal-approval") {
+    compatibilityWarnings.push("이 파일은 품의 최종 승인 직전의 백업입니다. 복원한 뒤 품의 및 출력 이력에서 마지막 품의를 확인하고 승인해 주세요.");
+  }
   if (legacyReparseRequested) {
     compatibilityWarnings.push("이전 PC의 재분석 진행 정보는 이어 쓰지 않습니다. 새 PC에서 미승인 실적을 다시 확인하도록 요청하며 이미 승인된 금액과 이력은 유지합니다.");
   }

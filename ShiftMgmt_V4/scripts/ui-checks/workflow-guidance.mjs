@@ -41,6 +41,7 @@ export async function verifyFirstSettlement(page, capturesDir) {
   await card.locator("summary").press("Space");
   await card.screenshot({path: path.join(capturesDir, "first-proposal.png")});
   await card.getByRole("button", {name: "실적 접수·확인하기"}).click();
+  await page.getByRole("button", {name: "조회", exact: true}).click();
   await ready();
   assert.equal(await page.locator("#perf-filter-month").inputValue(), month);
   const modal = page.getByRole("dialog", {name: "실적 엑셀 접수"});
@@ -188,7 +189,8 @@ export async function verifyPerformanceGuidance({page, fixture, isolatedRoot, ro
   } finally { await page.clock.setFixedTime(new Date()); }
   await open();
   await page.locator("#perf-filter-search").fill("존재하지않는안내시험검색");
-  await page.getByRole("button", {name: "검색 조건 지우기"}).click();
+  await page.getByRole("button", {name: "조회", exact: true}).click();
+  await page.getByRole("button", {name: "조건 지우고 다시 조회"}).click();
   await ready();
   assert.equal(await page.locator("#perf-filter-search").inputValue(), "");
   const candidates = await rows();

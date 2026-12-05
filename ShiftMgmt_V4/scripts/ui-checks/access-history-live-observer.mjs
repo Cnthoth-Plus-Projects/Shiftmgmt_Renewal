@@ -156,7 +156,7 @@ export function createLiveRun(options) {
   const headers={Origin:context.url.slice(0,-1),Cookie:cookie.name+'='+cookie.value,"Content-Type":"application/json"};
   const probe=async(endpoint,args)=>{const result=await state.fetch(context.url.slice(0,-1)+endpoint,{method:"POST",headers,body:JSON.stringify(args)});await drain();return result;};
   phase("before-logout-probe");await probe(AUTH+"get-session",[]);const beforeSession=publicFor("before-logout-probe",AUTH+"get-session").at(-1);
-  phase("logout");const signOutClickAtMs=Date.now();await page.locator('.btn-logout').click();await page.locator('#login-id').waitFor();await drain();
+  phase("logout");const signOutClickAtMs=Date.now();await page.locator('.btn-logout').click();await page.locator('#exit-without-backup').click();await page.locator('#login-id').waitFor();await drain();
   const dom=await page.evaluate(()=>({loginCount:document.querySelectorAll('#login-id').length,activityDomCount:document.querySelectorAll('.access-history-container').length,tableCount:document.querySelectorAll('#table-access-logs').length}));dom.loginAtMs=Date.now();
   phase("after-logout-probe");await probe(AUTH+"get-session",[]);await probe(LIST,[{}]);
   facts.logout={signOutClickAtMs,signOutRequestId:publicFor("logout",AUTH+"sign-out").at(-1).requestId,...dom,sessionBeforeRequestId:beforeSession.requestId,sessionAfterRequestId:publicFor("after-logout-probe",AUTH+"get-session").at(-1).requestId,protectedAfterRequestId:publicFor("after-logout-probe",LIST).at(-1).requestId,replayedSameSession:true};

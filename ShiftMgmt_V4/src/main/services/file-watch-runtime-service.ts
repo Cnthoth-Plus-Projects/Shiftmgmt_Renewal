@@ -13,6 +13,7 @@ import {
 } from "./file-watch-service";
 import {
   applyPerformanceFileWatchEventToStorage,
+  isSupportedPerformanceFile,
   syncPendingPerformanceFilesToStorage
 } from "./performance-file-intake-service";
 
@@ -34,6 +35,9 @@ interface FileWatchRuntimeState {
 const MAX_RECENT_EVENTS = 20;
 
 let fileWatchRuntimeState: FileWatchRuntimeState | null = null;
+let fileWatchRevision = 0;
+
+export const getFileWatchRevision = () => fileWatchRevision;
 
 let createRuntimeWatchers = (settings: ReturnType<typeof getStoredAppSettingsSnapshot>) =>
   createFileWatchers(settings) as unknown as RuntimeWatcher[];
@@ -108,6 +112,7 @@ const recordRuntimeEvent = async (
 
   if (input.type === "watcher-error") {
     snapshot.lastErrorMessage = input.message ?? "파일 감시 중 오류가 발생했습니다.";
+    fileWatchRevision++;
   }
 
   return snapshotEvent;
@@ -130,6 +135,7 @@ const attachWatcherHandlers = (
       ...input,
       settings
     });
+    if (isSupportedPerformanceFile(input.filePath)) fileWatchRevision++;
 
     if (issue) {
       await recordRuntimeEvent(snapshot, state, {
@@ -230,6 +236,7 @@ export const restartFileWatchRuntime = async (context: {
     watchers,
     snapshot
   };
+  fileWatchRevision++;
 
   return cloneSnapshot(snapshot);
 };
@@ -247,6 +254,7 @@ export const stopFileWatchRuntime = async (context: {
   const currentSnapshot = fileWatchRuntimeState.snapshot;
   await closeRuntimeWatchers(fileWatchRuntimeState.watchers);
   fileWatchRuntimeState = null;
+  fileWatchRevision++;
 
   const settings = getStoredAppSettingsSnapshot(context);
   const stoppedSnapshot: FileWatchStatusSnapshot = {

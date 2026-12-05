@@ -41,7 +41,8 @@ import {
   listAllowanceCalculationHistory,
   listApprovedAllowanceCalculationResults
 } from "./approved-allowance-calculation-service";
-import { saveStoredAllowanceDocumentExport } from "./allowance-document-export-history-service";
+import { pendingProposalKey, proposalInputHash, reusableProposalExport, savePendingProposalExport } from "./pending-proposal-documents";
+import { findStoredAllowanceDocumentExport, saveStoredAllowanceDocumentExport } from "./allowance-document-export-history-service";
 import { writeAllowancePdfDocuments } from "./allowance-document-pdf-service";
 import { fitWorksheetBrandLogoToRange } from "./document-brand-logo-service";
 import { createBuiltInExcelWorkbook } from "./built-in-excel-layout-service";
@@ -2707,6 +2708,7 @@ export const exportAllowanceDocuments = async (
   context: {
     userDataPath: string;
     env?: NodeJS.ProcessEnv;
+    proposalApproval?: boolean;
   }
 ): Promise<BridgeResult<AllowanceDocumentExportRecord>> => {
   let attemptedOutputPaths: string[] = [];
@@ -2725,14 +2727,27 @@ export const exportAllowanceDocuments = async (
     const attachment1Template = resolveTemplate("attachment1");
     const attachment2Template = resolveTemplate("attachment2");
     const outputFormat = input.outputFormat ?? "xlsx";
+    const pendingKey = context.proposalApproval ? pendingProposalKey(input.calculationIds) : undefined;
+    const layouts = outputFormat === "pdf"
+      ? [getDocumentLayout({ documentKind: "proposal-pdf" }).definition]
+      : [getDocumentLayout({ documentKind: "proposal-xlsx" }).definition,
+         getDocumentLayout({ documentKind: "attachment1-xlsx" }).definition,
+         getDocumentLayout({ documentKind: "attachment2-xlsx" }).definition];
+    const fingerprint = pendingKey ? proposalInputHash([
+      outputFormat, resolvedContext, proposalTemplate, attachment1Template, attachment2Template,
+      proposalOutputDir, attachment1OutputDir, attachment2OutputDir, layouts
+    ]) : "";
+    if (pendingKey) {
+      const existing = reusableProposalExport(pendingKey, fingerprint, findStoredAllowanceDocumentExport);
+      if (existing) return { ok: true, data: { ...existing, rankMissingEmployeeNames: resolvedContext.rankMissingEmployeeNames } };
+    }
     let proposalPath: string;
     let attachment1Path: string;
     let attachment2Path: string;
     const reservedOutputPaths = new Set<string>();
 
     if (outputFormat === "pdf") {
-      const proposalPdfSnapshot = getDocumentLayout({ documentKind: "proposal-pdf" });
-      const definition = proposalPdfSnapshot.definition;
+      const definition = layouts[0]!;
 
       const outputs = definition.outputs;
       if (
@@ -2796,22 +2811,20 @@ export const exportAllowanceDocuments = async (
         layoutDefinition: definition
       });
     } else {
-      const proposalSnapshot = getDocumentLayout({ documentKind: "proposal-xlsx" });
-      const attachment1Snapshot = getDocumentLayout({ documentKind: "attachment1-xlsx" });
-      const attachment2Snapshot = getDocumentLayout({ documentKind: "attachment2-xlsx" });
+      const [proposalLayout, attachment1Layout, attachment2Layout] = layouts;
 
       const [yearText, monthText] = resolvedContext.workMonth.split("-");
       const year = Number(yearText);
       const month2 = monthText;
 
       const proposalPattern =
-        proposalSnapshot.definition.outputs[0]?.outputFileNamePattern ??
+        proposalLayout!.outputs[0]?.outputFileNamePattern ??
         "{year}년/{month2}월/{year}_{month2}_품의서.xlsx";
       const attachment1Pattern =
-        attachment1Snapshot.definition.outputs[0]?.outputFileNamePattern ??
+        attachment1Layout!.outputs[0]?.outputFileNamePattern ??
         "{year}년/{month2}월/{year}_{month2}_별첨1.xlsx";
       const attachment2Pattern =
-        attachment2Snapshot.definition.outputs[0]?.outputFileNamePattern ??
+        attachment2Layout!.outputs[0]?.outputFileNamePattern ??
         "{year}년/{month2}월/{year}_{month2}_별첨2.xlsx";
 
       proposalPath = resolveMonthlyDocumentOutputPath(
@@ -2843,7 +2856,7 @@ export const exportAllowanceDocuments = async (
         regularTotalAllowanceAmount: resolvedContext.proposalSections.regularTotalAllowanceAmount,
         earlyPayoutTotalAllowanceAmount:
           resolvedContext.proposalSections.earlyPayoutTotalAllowanceAmount,
-        definition: proposalSnapshot.definition
+        definition: proposalLayout!
       });
       await writeAttachmentOneWorkbook({
         template: attachment1Template,
@@ -2851,7 +2864,7 @@ export const exportAllowanceDocuments = async (
         workMonth: resolvedContext.workMonth,
         rateGuideEntries: resolvedContext.rateGuideEntries,
         rows: resolvedContext.exportRows,
-        definition: attachment1Snapshot.definition
+        definition: attachment1Layout!
       });
       await writeAttachmentTwoWorkbook({
         template: attachment2Template,
@@ -2859,31 +2872,33 @@ export const exportAllowanceDocuments = async (
         workMonth: resolvedContext.workMonth,
         rows: resolvedContext.exportRows,
         totalAllowanceAmount: resolvedContext.totalAllowanceAmount,
-        definition: attachment2Snapshot.definition
+        definition: attachment2Layout!
       });
     }
 
+    const saveRecord = () => saveStoredAllowanceDocumentExport({
+      workMonth: resolvedContext.workMonth,
+      outputFormat,
+      calculationIds: resolvedContext.results.map((item) => item.id),
+      calculationCount: resolvedContext.results.length,
+      employeeCount: resolvedContext.employeeCount,
+      totalAllowanceAmount: resolvedContext.totalAllowanceAmount,
+      proposalTemplateVersionId: proposalTemplate.id,
+      attachment1TemplateVersionId: attachment1Template.id,
+      attachment2TemplateVersionId: attachment2Template.id,
+      proposalFileName: path.basename(proposalPath),
+      proposalPath,
+      attachment1FileName: path.basename(attachment1Path),
+      attachment1Path,
+      attachment2FileName: path.basename(attachment2Path),
+      attachment2Path,
+      exportedAt: new Date().toISOString()
+    });
+    const record = batch.save(() => pendingKey ? savePendingProposalExport(pendingKey, fingerprint, saveRecord) : saveRecord());
     return {
       ok: true,
       data: {
-        ...batch.save(() => saveStoredAllowanceDocumentExport({
-          workMonth: resolvedContext.workMonth,
-          outputFormat,
-          calculationIds: resolvedContext.results.map((item) => item.id),
-          calculationCount: resolvedContext.results.length,
-          employeeCount: resolvedContext.employeeCount,
-          totalAllowanceAmount: resolvedContext.totalAllowanceAmount,
-          proposalTemplateVersionId: proposalTemplate.id,
-          attachment1TemplateVersionId: attachment1Template.id,
-          attachment2TemplateVersionId: attachment2Template.id,
-          proposalFileName: path.basename(proposalPath),
-          proposalPath,
-          attachment1FileName: path.basename(attachment1Path),
-          attachment1Path,
-          attachment2FileName: path.basename(attachment2Path),
-          attachment2Path,
-          exportedAt: new Date().toISOString()
-        })),
+        ...record,
         rankMissingEmployeeNames: resolvedContext.rankMissingEmployeeNames
       }
     };

@@ -313,12 +313,25 @@ await runScreenCheck({
       throw new Error(`상태줄 DB 설정 표시 불일치: UI='${dbCellText}', 기대='${expectedDbText}'`);
     }
 
-    const syncStatus = await page.evaluate(async () => await window.appBridge.getPerformanceSyncState());
+    // Compare the displayed label with the snapshot the footer actually received. The worker
+    // may finish an import between two independent status requests.
+    const syncResponses = [];
+    const recordSync = response => {
+      if (new URL(response.url()).pathname === "/api/performance:get-sync-state" &&
+          response.request().postDataJSON()?.[0]?.includeRefresh === true) syncResponses.push(response);
+    };
+    page.on("response", recordSync);
+    try { await page.evaluate(() => window.statusBar.refresh()); }
+    finally { page.off("response", recordSync); }
+    if (!syncResponses.length) throw new Error("상태줄에서 동기화 상태를 조회하지 않았습니다.");
+    const syncStatus = await syncResponses.at(-1).json();
     if (!syncStatus.ok || !syncStatus.data) {
       throw new Error(`getPerformanceSyncState API 호출 실패: ${JSON.stringify(syncStatus)}`);
     }
-    const syncCellText = (await page.locator("#sb-sync").textContent()) || "";
-    const expectedSyncText = syncStatus.data.status === "idle" ? "처리 이력 없음" : syncStatus.data.status;
+    const syncCellText = (await page.locator("#sb-sync .sb-label").textContent()) || "";
+    const expectedSyncText = {
+      idle: "처리 이력 없음", scanning: "가져오기 진행 중", parsing: "가져오기 진행 중", completed: "완료", error: "오류"
+    }[syncStatus.data.status];
     if (!syncCellText.includes(expectedSyncText)) {
       throw new Error(`상태줄 동기화 상태 표시 불일치: UI='${syncCellText}', 기대='${expectedSyncText}'`);
     }
@@ -502,6 +515,7 @@ await runScreenCheck({
 
     // 11. 운영자 로그아웃 및 실제 서버 세션 무효화 후 새로고침 검증 (C31-07)
     await logoutBtn.click();
+    await page.locator('#exit-without-backup').click();
     await idInput.waitFor({ state: "visible", timeout: 10_000 });
 
     // 실제 서버 세션 무효화 뒤 새로고침 -> getSession: null 및 L1 확인

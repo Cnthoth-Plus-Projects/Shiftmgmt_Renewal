@@ -257,7 +257,7 @@ export const CHANNEL_CONTRACTS = [
     group: "core",
     guard: "none",
     recordsActivity: true,
-    usesDataDir: false,
+    usesDataDir: true,
   },
   {
     method: "exportDashboardChartData",
@@ -845,7 +845,7 @@ export const CHANNEL_CONTRACTS = [
     group: "performance",
     guard: "session",
     recordsActivity: false,
-    usesDataDir: false,
+    usesDataDir: true,
   },
   {
     method: "hideApprovedRow",

@@ -566,7 +566,12 @@
 .header-workspace-tools:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .header-workspace-tools[hidden], .app-shell:has(#sites-wizard-container) .header-workspace-tools { display: none; }
 #main-content[data-folded-workspace] :is(#sites-kpis, #workforce-kpis, #schedule-kpi-container, #perf-kpi-container, #allowance-kpi-container, #dashboard-kpis, #access-history-summary) { display: none; }
-#main-content[data-folded-workspace="tools"] :is(#sites-toolbar-container, #workforce-list-container, #schedule-toolbar-container, #perf-toolbar-container, #allowance-toolbar-container, #dashboard-filters, #access-history-filters):not(:has([role="alert"]:not(:empty))) { display: none; }
+#main-content[data-folded-workspace="tools"] :is(#sites-toolbar-container, #workforce-list-container, #schedule-toolbar-container, #allowance-toolbar-container, #dashboard-filters, #access-history-filters):not(:has([role="alert"]:not(:empty))) { display: none; }
+#main-content[data-folded-workspace="tools"] #perf-toolbar-container .perf-toolbar-row-top,
+#main-content[data-folded-workspace="tools"] #perf-toolbar-container .perf-toolbar-row-bottom > :not(.perf-search-form) { display: none; }
+#perf-toolbar-container .perf-search-form { max-width: 100%; margin: 0; }
+#perf-toolbar-container .perf-search-form input { min-width: 0; }
+#perf-toolbar-container .perf-search-form button { flex: none; height: 32px; }
 @media (min-width: 1101px) {
   #main-content .dashboard-filter-card { flex-flow: row wrap; align-items: center; justify-content: space-between; }
   #main-content .dashboard-filter-top { flex: 1 1 auto; }

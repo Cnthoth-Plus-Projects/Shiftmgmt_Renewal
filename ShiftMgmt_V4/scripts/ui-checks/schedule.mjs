@@ -423,7 +423,7 @@ async function main() {
         await page.click(button); await page.click('#btn-confirm-ok'); await page.waitForFunction(() => window.__ui04HeldCalls === 1);
         assert(await page.locator('#select-schedule-site').isDisabled()); assert(await page.locator('#btn-schedule-preview').isDisabled());
         await page.click('button[data-id="workforce"]'); await page.locator('#btn-notice-close').waitFor(); assert((await page.locator('#operations-notice-modal').innerText()).includes('진행 중')); await page.click('#btn-notice-close');
-        await page.click('.btn-logout'); await page.locator('#btn-notice-close').waitFor(); await page.click('#btn-notice-close'); assert(await page.locator('#schedule-screen').isVisible()); assert(take(await api('getSession'),'busy session'));
+        await page.click('.btn-logout');await page.locator('#exit-without-backup').click();await page.getByText('다른 작업을 처리하고 있습니다.',{exact:false}).waitFor();await page.locator('#exit-cancel').click(); assert(await page.locator('#schedule-screen').isVisible()); assert(take(await api('getSession'),'busy session'));
         assert(await page.evaluate(() => { const event = new Event('beforeunload', { cancelable: true }); dispatchEvent(event); return event.defaultPrevented; }), 'beforeunload lock');
         assert.equal(await page.evaluate(() => window.__ui04HeldCalls), 1); await page.evaluate(() => { void window.__ui04Release(); }); await closeNotice();
         assert(await page.locator('#select-schedule-site').isEnabled());

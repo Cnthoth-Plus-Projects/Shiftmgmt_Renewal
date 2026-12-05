@@ -1,4 +1,5 @@
 import type { AuthSession } from "../../shared/domain/model";
+import type { PerformanceSyncStatus } from "../../shared/bridge/contracts";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
 import { canPerformAction } from "../../shared/domain/authorization";
 import type {
@@ -41,6 +42,7 @@ export interface PerformanceScreenOptions {
   container: HTMLElement;
   session: AuthSession;
   onSessionExpired?: () => void;
+  onQueryStatus?: (state: PerformanceSyncStatus) => void;
 }
 
 export class PerformanceScreen {
@@ -55,6 +57,7 @@ export class PerformanceScreen {
   private dataReady = false;
   private unmatchedCorrection = false;
 
+  private onQueryStatus?: PerformanceScreenOptions["onQueryStatus"];
   private bridge: BrowserAppBridge;
   private actionManager: PerformanceActionManager;
   private comparisonModal = new PerformanceComparisonModal();
@@ -80,6 +83,8 @@ export class PerformanceScreen {
     density: "normal"
   };
 
+  private draftFilter = { ...this.filter };
+  private lastQueryTime = "";
   private allRows: PerformanceOverviewRow[] = [];
   private filteredRows: PerformanceOverviewRow[] = [];
   private availableSites: string[] = [];
@@ -97,10 +102,10 @@ export class PerformanceScreen {
   private fileRows: PerformanceOverviewRow[] = [];
   private dutyContext: PerformanceDutyContext = { sites: [], patterns: [], schedules: [] };
   private loading: Promise<void> | null = null;
-  private renderedSnapshot = "";
+  private queuedResetPage = false;
   private queued = false;
   private queuedForce = false;
-  private poll: ReturnType<typeof setInterval> | null = null;
+  private dutyRevision: string | null = null;
 
   constructor(options: PerformanceScreenOptions) {
     this.container = options.container;
@@ -110,6 +115,8 @@ export class PerformanceScreen {
     this.proposalEntryPending = Boolean(this.guide?.fromProposal);
     this.openWorkflow = options.onOpenWorkflow;
     if (this.guide) this.filter.scheduleMonth = this.guide.month;
+    this.draftFilter = { ...this.filter };
+    this.onQueryStatus = options.onQueryStatus;
     const source = window.appBridge as BrowserAppBridge;
     this.bridge = new Proxy(source, { get: (target, key) => {
       const member = Reflect.get(target, key);
@@ -129,7 +136,7 @@ export class PerformanceScreen {
   public render(): void {
     if (this.isDestroyed) return;
     this.container.innerHTML = `
-      <div class="performance-screen" id="perf-screen-root">
+      <div class="performance-screen" id="perf-screen-root" aria-busy="false">
         <div class="perf-kpi-bar" id="perf-kpi-container"></div>
         <div class="perf-toolbar" id="perf-toolbar-container"></div>
         <div id="perf-workflow-guide" aria-live="polite"></div>
@@ -145,7 +152,8 @@ export class PerformanceScreen {
     const kpiEl = this.container.querySelector<HTMLElement>("#perf-kpi-container")!;
     const toolbarEl = this.container.querySelector<HTMLElement>("#perf-toolbar-container")!;
 
-    renderPerformanceKpiBar(kpiEl, calculatePerformanceKpi([]));
+    renderPerformanceKpiBar(kpiEl, null);
+    renderPerformanceStateBox(tableEl, "unqueried");
     this.renderToolbar(toolbarEl);
 
     this.table = new PerformanceTable(tableEl, {
@@ -165,6 +173,8 @@ export class PerformanceScreen {
       onReturnToPending: fileId => this.handleReturnToPending(fileId)
     });
 
+    this.detailPanel.setData(null, null, false);
+
     if (this.guide?.fromHome && this.openWorkflow) {
       kpiEl.before(guideButton("홈의 할 일로 돌아가기", () => this.openWorkflow?.({menu: "home"})));
     }
@@ -176,27 +186,40 @@ export class PerformanceScreen {
       const month = this.guide.month;
       kpiEl.before(guideButton("같은 달 수당 목록으로 돌아가기", () => this.openWorkflow?.({menu: "allowance-calc", month, status: "all"})));
     }
-    this.poll = setInterval(() => { if (!document.activeElement?.closest(".workflow-guide, #btn-perf-intake-status") && !this.loading && !this.actionManager.getBusy() && !document.querySelector(".perf-modal-backdrop")) void this.loadData(false, true); }, 5000);
   }
 
-  public async loadData(forceReparse = false, background = false): Promise<void> {
+  private async submitQuery(): Promise<void> {
+    const changed = JSON.stringify(this.filter) !== JSON.stringify(this.draftFilter);
+    if (this.loading && !changed) return;
+    if (changed) {
+      this.approvedMonth = "";
+      this.unmatchedCorrection = false;
+      this.selectionMessage = "";
+    }
+    this.filter = { ...this.draftFilter };
+    await this.loadData(false, changed);
+  }
+
+  private async loadData(forceReparse = false, resetPage = false): Promise<void> {
     if (this.isDestroyed) return;
     this.container.querySelector(".performance-screen")?.setAttribute("aria-busy", "true");
     if (this.loading) {
       this.generationId++;
       this.queued = true;
       this.queuedForce ||= forceReparse;
+      this.queuedResetPage ||= resetPage;
       return this.loading;
     }
     this.loading = (async () => {
       let force = forceReparse;
-      let passive = background;
+      let reset = resetPage;
       do {
         this.queued = false;
         this.queuedForce = false;
-        await this.readData(force, passive);
+        this.queuedResetPage = false;
+        await this.readData(force, reset);
         force = this.queuedForce;
-        passive = false;
+        reset = this.queuedResetPage;
       } while (this.queued && !this.isDestroyed);
     })();
     try { await this.loading; } finally {
@@ -205,7 +228,7 @@ export class PerformanceScreen {
     }
   }
 
-  private async readData(forceReparse: boolean, background: boolean): Promise<void> {
+  private async readData(forceReparse: boolean, resetPage: boolean): Promise<void> {
     if (this.isDestroyed) return;
     const currentGen = ++this.generationId;
 
@@ -225,48 +248,39 @@ export class PerformanceScreen {
 
       if (this.isDestroyed || currentGen !== this.generationId) return;
 
-      if (!overviewRes.ok) {
-        if (background && this.dataReady) throw new Error(overviewRes.message);
-        this.dataReady = false;
-        this.container.querySelector("#perf-workflow-guide")?.replaceChildren();
-        this.allRows = []; this.filteredRows = []; this.selectedRowId = null;
-        this.detailPanel?.setData(null, null, false);
-        if (tableCard) {
-          renderPerformanceStateBox(
-            tableCard,
-            "error",
-            overviewRes.message,
-            () => void this.loadData(true)
-          );
-        }
-        return;
-      }
+      if (!overviewRes.ok) throw new Error(overviewRes.message);
 
       const snapshot = overviewRes.data;
-      this.reapprovalFiles = snapshot.reapprovalFiles || [];
 
       // Admin-only paths are not requested for other roles.
-      const [calcRes, syncRes, recoveryRes, pendingRes, historyRes, watchRes, fileRes, sitesRes, patternsRes, schedulesRes] = await Promise.all([
-        this.bridge.listCalculationResults(), this.bridge.getPerformanceSyncState(),
+      const [calcRes, syncRes, recoveryRes, pendingRes, historyRes, fileRes] = await Promise.all([
+        this.bridge.listCalculationResults(), this.bridge.getPerformanceSyncState({ includeRefresh: true }),
         this.bridge.getPerformanceStartupRecoveryStatus(),
         this.bridge.listPerformanceFiles({scheduleMonth:this.filter.scheduleMonth || undefined,status:this.filter.approvalScope}),
         this.bridge.listApprovalHistory(),
-        this.session.role === "admin" ? this.bridge.getFileWatchStatus() : Promise.resolve(null),
-        this.filter.section === "all" ? Promise.resolve(overviewRes) : this.bridge.listPerformanceOverview({scheduleMonth:this.filter.scheduleMonth || undefined,approvalScope:this.filter.approvalScope,section:"all"}),
-        this.bridge.listSites(), this.bridge.listShiftPatterns(), this.bridge.listMonthlySchedules()
+        this.filter.section === "all" ? Promise.resolve(overviewRes) : this.bridge.listPerformanceOverview({scheduleMonth:this.filter.scheduleMonth || undefined,approvalScope:this.filter.approvalScope,section:"all"})
       ]);
       if (this.isDestroyed || currentGen !== this.generationId) return;
-      for (const [label, result] of [["수당",calcRes],["읽기 진행",syncRes],["복구",recoveryRes],["파일",pendingRes],["승인 이력",historyRes],["파일 잠금",fileRes],["감시",watchRes],["근무지",sitesRes],["근무 유형",patternsRes],["근무표",schedulesRes]] as const) {
+      for (const [label, result] of [["수당",calcRes],["읽기 진행",syncRes],["복구",recoveryRes],["파일",pendingRes],["승인 이력",historyRes],["파일 잠금",fileRes]] as const) {
         if (result && !result.ok) throw new Error(`${label} 조회에 실패했습니다. 다시 조회해 주세요.`);
       }
-      if (!calcRes.ok || !syncRes.ok || !recoveryRes.ok || !pendingRes.ok || !historyRes.ok || !fileRes.ok || !sitesRes.ok || !patternsRes.ok || !schedulesRes.ok) return;
-      this.dutyContext = { sites: sitesRes.data, patterns: patternsRes.data, schedules: schedulesRes.data };
+      if (!calcRes.ok || !syncRes.ok || !recoveryRes.ok || !pendingRes.ok || !historyRes.ok || !fileRes.ok) return;
+      const refresh = syncRes.data.refresh;
+      if (!refresh) throw new Error("실적 접수 상태를 확인하지 못했습니다. 다시 조회해 주세요.");
+      if (this.dutyRevision !== refresh.dutyRevision || forceReparse) {
+        const duty = await this.readDutyContext();
+        if (this.isDestroyed || currentGen !== this.generationId) return;
+        this.dutyContext = duty;
+        this.dutyRevision = refresh.dutyRevision;
+      }
+      this.reapprovalFiles = snapshot.reapprovalFiles || [];
+      this.onQueryStatus?.(syncRes.data);
       this.calculationsMap.clear();
       for (const calc of calcRes.data) this.calculationsMap.set(`${calc.fileId}_${calc.entryId}`,calc);
       this.syncState = syncRes.data; this.recoveryStatus = recoveryRes.data;
       this.pendingFiles = pendingRes.data; this.approvalHistory = historyRes.data;
       this.fileRows = fileRes.data.groups.flatMap(g=>g.rows);
-      this.watchStatus = watchRes?.ok ? {isWatching:watchRes.data.isRunning,watchFolder:watchRes.data.pendingDir,message:watchRes.data.lastErrorMessage} : {isWatching:null,message:"감시 상태는 관리자만 조회할 수 있습니다"};
+      this.watchStatus = refresh.watch ? {isWatching:refresh.watch.isRunning,watchFolder:refresh.watch.pendingDir,message:refresh.watch.lastErrorMessage} : {isWatching:null,message:"감시 상태는 관리자만 조회할 수 있습니다"};
       this.watchStatus.issues = snapshot.syncIssues.map(i=>`${i.fileName}: ${i.message}`);
 
       // 3. 행 추출 및 정렬
@@ -292,23 +306,13 @@ export class PerformanceScreen {
         const detected = extractedRows[0].entry.workDate?.slice(0, 7);
         if (detected) {
           this.filter.scheduleMonth = detected;
+          if (!this.draftFilter.scheduleMonth) this.draftFilter.scheduleMonth = detected;
         }
       }
 
-      // Only a change to displayed data should disturb a reader. Sync timestamps change on every scan.
-      const signature = JSON.stringify([this.filter.scheduleMonth, this.filter.section, this.filter.approvalScope,
-        snapshot.groups, this.reapprovalFiles, calcRes.data, this.pendingFiles, this.approvalHistory,
-        fileRes.data === snapshot ? null : fileRes.data.groups, this.dutyContext, this.watchStatus, this.hasIntakeIssue()]);
-      const unchanged = this.dataReady && signature === this.renderedSnapshot;
-      this.renderedSnapshot = signature;
+      this.lastQueryTime = new Date().toLocaleTimeString("ko-KR");
       this.dataReady = true;
-      if (background && unchanged) {
-        const toolbar = this.container.querySelector<HTMLElement>("#perf-toolbar-container");
-        if (toolbar) this.renderToolbar(toolbar);
-        return;
-      }
-      // 4. 필터링 및 뷰 업데이트 (단순 재조회 시 페이지 보존)
-      this.applyFilterAndRender(true);
+      this.applyFilterAndRender(!resetPage);
       if (this.proposalEntryPending) {
         this.proposalEntryPending = false;
         const month = this.guide?.month;
@@ -320,30 +324,41 @@ export class PerformanceScreen {
       }
     } catch (err: unknown) {
       if (this.isDestroyed || currentGen !== this.generationId) return;
-      if (background && this.dataReady) {
-        const status = this.container.querySelector("#perf-sync-text");
-        if (status) status.textContent = "자동 갱신이 지연됐습니다. 기존 실적을 보고 있습니다. 다시 읽기로 재시도할 수 있습니다.";
-        return;
-      }
-      this.dataReady = false;
-      this.container.querySelector("#perf-workflow-guide")?.replaceChildren();
-      this.allRows = []; this.filteredRows = []; this.selectedRowId = null;
-      this.detailPanel?.setData(null, null, false);
-      if (tableCard) {
-        renderPerformanceStateBox(
-          tableCard,
-          "error",
-          err instanceof Error && /[가-힣]/.test(err.message) ? err.message : "실적 조회에 실패했습니다. 연결 상태를 확인하고 다시 조회해 주세요.",
-          () => void this.loadData(true)
-        );
-      }
+      const message = err instanceof Error && /[가-힣]/.test(err.message) ? err.message : "연결 상태를 확인한 뒤 다시 조회해 주세요.";
+      this.clearResults("error", message);
     }
+  }
+
+  private clearResults(state: "unqueried" | "error", message: string): void {
+    this.generationId++;
+    this.queued = false;
+    this.dataReady = false;
+    this.allRows = [];
+    this.filteredRows = [];
+    this.selectedRowId = null;
+    this.table?.destroy();
+    this.detailPanel?.setData(null, null, false);
+    const kpi = this.container.querySelector<HTMLElement>("#perf-kpi-container");
+    if (kpi) renderPerformanceKpiBar(kpi, null);
+    const table = this.container.querySelector<HTMLElement>("#perf-table-container");
+    if (table) renderPerformanceStateBox(table, state, message, () => void this.submitQuery());
+    this.renderGuide();
+    this.updateToolbar();
+  }
+
+  private async readDutyContext(): Promise<PerformanceDutyContext> {
+    const [sites, patterns, schedules] = await Promise.all([
+      this.bridge.listSites(), this.bridge.listShiftPatterns(), this.bridge.listMonthlySchedules()
+    ]);
+    if (!sites.ok) throw new Error("근무지 조회에 실패했습니다. 다시 조회해 주세요.");
+    if (!patterns.ok) throw new Error("근무 유형 조회에 실패했습니다. 다시 조회해 주세요.");
+    if (!schedules.ok) throw new Error("근무표 조회에 실패했습니다. 다시 조회해 주세요.");
+    return { sites: sites.data, patterns: patterns.data, schedules: schedules.data };
   }
 
   public destroy(): void {
     this.isDestroyed = true;
     this.generationId++;
-    if (this.poll) clearInterval(this.poll); this.poll = null;
     this.actionManager.destroy(); // D04: 액션 매니저 및 열려있는 모달/대기 완전 정리
     this.table?.destroy();
     this.table = null;
@@ -355,38 +370,38 @@ export class PerformanceScreen {
     this.container.innerHTML = "";
   }
 
-  private renderToolbar(toolbarEl: HTMLElement): void {
-    const syncText = this.watchStatus?.isWatching === true ? `감시 중 · 파일 ${this.pendingFiles.length}건` : this.watchStatus?.isWatching === false ? `감시 중지 · 파일 ${this.pendingFiles.length}건` : this.watchStatus?.message || "감시 상태 조회 중";
+  private updateToolbar(): void {
+    const toolbar = this.container.querySelector<HTMLElement>("#perf-toolbar-container");
+    if (toolbar) this.renderToolbar(toolbar);
+  }
 
-    renderPerformanceToolbar(toolbarEl, this.filter, this.availableSites, syncText, {
-      onTabChange: sec => {
-        this.unmatchedCorrection = false;
-        this.selectionMessage = ""; this.approvedMonth = "";
-        this.filter.section = sec;
-        this.applyFilterAndRender(false);
-        this.voidSafeLoadData();
-      },
+  private renderToolbar(toolbarEl: HTMLElement): void {
+    const changed = JSON.stringify(this.filter) !== JSON.stringify(this.draftFilter);
+    const label = changed ? "변경한 조건은 조회를 누르면 적용됩니다."
+      : this.dataReady ? `마지막 조회 ${this.lastQueryTime}` : "수동 조회";
+    const sites = this.draftFilter.siteName !== "all" && !this.availableSites.includes(this.draftFilter.siteName)
+      ? [...this.availableSites, this.draftFilter.siteName] : this.availableSites;
+    renderPerformanceToolbar(toolbarEl, this.draftFilter, sites, label, {
       onFilterChange: changed => {
-        this.unmatchedCorrection = false;
-        this.selectionMessage = ""; this.approvedMonth = "";
-        const previousMonth = this.filter.scheduleMonth;
         if (changed.workDate) changed.scheduleMonth = changed.workDate.slice(0, 7);
-        if (changed.scheduleMonth !== undefined && (changed.workDate ?? this.filter.workDate)?.slice(0, 7) !== changed.scheduleMonth) {
+        if (changed.scheduleMonth !== undefined && (changed.workDate ?? this.draftFilter.workDate)?.slice(0, 7) !== changed.scheduleMonth) {
           changed.workDate = "";
         }
-        Object.assign(this.filter, changed);
-        if (this.filter.scheduleMonth !== previousMonth || changed.approvalScope !== undefined) {
-          this.applyFilterAndRender(false);
-          this.voidSafeLoadData();
-        } else {
-          this.applyFilterAndRender(false); // 필터 검색 변경 시 1페이지로
+        Object.assign(this.draftFilter, changed);
+        if (changed.density && this.filter.density !== changed.density) {
+          this.filter.density = changed.density;
+          this.applyFilterAndRender(true);
         }
+        this.updateToolbar();
       },
-      onForceReparse: () => {
-        void this.loadData(true);
-      },
+      onQuery: () => { void this.submitQuery(); },
       onOpenIntakeModal: () => this.openIntake(this.hasIntakeIssue() || this.filesInScope().length > 0),
     });
+    const intake = toolbarEl.querySelector<HTMLButtonElement>("#btn-perf-intake-status");
+    if (intake) {
+      intake.disabled = !this.dataReady;
+      intake.title = this.dataReady ? "폴더 감시 및 대기 파일 상태 확인" : "조회를 누른 뒤 접수 현황을 확인할 수 있습니다.";
+    }
   }
 
   private filesInScope(): PerformanceQueueItem[] {
@@ -400,7 +415,7 @@ export class PerformanceScreen {
 
   private openIntake(showStatus = false): void {
     if (!this.dataReady) {
-      void this.actionManager.promptNotice("실적 접수 현황", "조회를 마친 뒤 접수 현황을 열 수 있습니다. 조회 오류가 표시된 경우 ‘다시 조회’를 눌러 주세요.");
+      this.container.querySelector<HTMLButtonElement>("#btn-perf-query")?.focus();
       return;
     }
     this.intakeModal.show(this.syncState, this.recoveryStatus, this.filesInScope(), this.watchStatus, {
@@ -409,7 +424,7 @@ export class PerformanceScreen {
         const result = await this.bridge.retryPerformanceStartupRecovery();
         if (this.isDestroyed || gen !== this.generationId) return;
         if (!result.ok) { await this.actionManager.promptNotice("복구 실패", result.message); return; }
-        await this.loadData(true);
+        this.clearResults("unqueried", "복구를 마쳤습니다. 접수 결과를 조회해 주세요.");
       },
       onSelectFile: file => { void this.selectFile(file); },
       onReadFiles: () => { void this.readIntakeFiles(); },
@@ -418,9 +433,9 @@ export class PerformanceScreen {
 
   private async readIntakeFiles(): Promise<void> {
     this.selectionMessage = "";
-    const scope = JSON.stringify(this.filter);
+    const queryGeneration = this.generationId + 1;
     await this.loadData(true);
-    if (this.isDestroyed || !this.dataReady || JSON.stringify(this.filter) !== scope) return;
+    if (this.isDestroyed || !this.dataReady || this.generationId !== queryGeneration) return;
     const count = this.filteredRows.length;
     const issue = this.hasIntakeIssue();
     this.selectionMessage = count
@@ -441,6 +456,7 @@ export class PerformanceScreen {
     const oldViewport = this.container.querySelector<HTMLElement>(".perf-table-viewport");
     const tableLeft = oldViewport?.scrollLeft ?? 0;
     const tableTop = oldViewport?.scrollTop ?? 0;
+    const previousViewportWidth = oldViewport?.offsetWidth ?? 0;
     // 필터링 적용 (D08: scheduleMonth 필터링 포함)
     this.filteredRows = this.allRows.filter(row => matchPerformanceRow(row, this.filter));
 
@@ -483,7 +499,14 @@ export class PerformanceScreen {
     this.updateDetailPanel(this.filteredRows.find(row => row.rowId === this.selectedRowId) || null);
     this.renderGuide();
     if (preservePage) {
-      this.container.querySelector<HTMLElement>(".perf-table-viewport")?.scrollTo(tableLeft, tableTop);
+      const viewport = this.container.querySelector<HTMLElement>(".perf-table-viewport");
+      const table = viewport?.querySelector("table");
+      // Different rows temporarily narrow auto-sized columns while the page is measured.
+      if (tableLeft > 0 && viewport && table) {
+        table.style.minWidth = `${Math.ceil(Math.max(previousViewportWidth, viewport.offsetWidth) + tableLeft)}px`;
+      }
+      if (tableLeft || tableTop) this.table?.fitToHeight();
+      viewport?.scrollTo(tableLeft, tableTop);
       if (previousSelection === this.selectedRowId) this.container.querySelector<HTMLElement>(".perf-detail-body")?.scrollTo(0, detailTop);
     }
   }
@@ -492,7 +515,6 @@ export class PerformanceScreen {
     const mount = this.container.querySelector("#perf-workflow-guide");
     if (!mount) return;
     mount.replaceChildren();
-    if (!this.dataReady) return;
     if (this.selectionMessage && this.filteredRows.length) {
       guidePanel(mount, this.selectionMessage, guideButton("접수 현황 열기", () => this.openIntake(this.hasIntakeIssue() || this.filesInScope().length > 0)));
     }
@@ -501,6 +523,7 @@ export class PerformanceScreen {
       guidePanel(mount, `${month} 실적을 승인했습니다. 수당 관리에서 대상자와 계산 금액을 확인하세요.`,
         guideButton("이 근무월의 수당 확인", () => this.openWorkflow?.({menu: "allowance-calc", month, status: "all"})));
     }
+    if (!this.dataReady) return;
     if (this.filteredRows.length) {
       if (this.guide?.fromProposal && !this.selectionMessage && !this.approvedMonth) {
         guidePanel(mount, "접수한 실적이 있습니다. 아래 목록에서 직원을 눌러 근무일과 시간을 확인하세요. 승인 담당자가 실적을 승인하면 수당을 검토할 수 있습니다.");
@@ -511,10 +534,10 @@ export class PerformanceScreen {
     const narrowed = Boolean(f.searchQuery || f.workDate || f.siteName !== "all" || f.statusFilter !== "all" || f.section !== "all");
     if (narrowed) {
       guidePanel(mount, this.selectionMessage || "선택한 검색 조건에 맞는 실적이 없습니다. 근무월과 승인 범위를 유지하고 다른 조건을 지울 수 있습니다.",
-        guideButton("검색 조건 지우기", () => {
-          Object.assign(f, {workDate: "", siteName: "all", section: "all", statusFilter: "all", searchQuery: ""});
+        guideButton("조건 지우고 다시 조회", () => {
+          Object.assign(this.draftFilter, this.filter, {workDate: "", siteName: "all", section: "all", statusFilter: "all", searchQuery: ""});
           this.selectionMessage = "";
-          void this.loadData();
+          void this.submitQuery();
         }));
       return;
     }
@@ -525,13 +548,13 @@ export class PerformanceScreen {
     const intake = guideButton(intakeLabel, () => this.openIntake(hasFileIssue || hasFilesInMonth));
     const buttons = [intake];
     if (f.approvalScope === "approved") buttons.unshift(guideButton("같은 달 대기 실적 보기", () => {
-      f.approvalScope = "pending";
-      void this.loadData();
+      this.draftFilter = { ...f, approvalScope: "pending" };
+      void this.submitQuery();
     }));
     if (f.approvalScope === "pending" && this.approvalHistory.some(record => record.decision === "approved" && (!f.scheduleMonth || record.workDate.startsWith(f.scheduleMonth)))) {
       buttons.push(guideButton("같은 달 승인 실적 보기", () => {
-        f.approvalScope = "approved";
-        void this.loadData();
+        this.draftFilter = { ...f, approvalScope: "approved" };
+        void this.submitQuery();
       }));
     }
     const scope = f.approvalScope === "approved" ? "승인된" : "승인 대기 중인";
@@ -563,10 +586,6 @@ export class PerformanceScreen {
     this.selectedRowId = row.rowId;
     this.table?.setData(this.filteredRows, this.collapsedSites, row.rowId, this.filter.density, 1, this.dutyContext, true);
     this.updateDetailPanel(row);
-  }
-
-  private voidSafeLoadData(): void {
-    void this.loadData(false);
   }
 
   private updateDetailPanel(row: PerformanceOverviewRow | null): void {
@@ -628,7 +647,7 @@ export class PerformanceScreen {
     await this.actionManager.promptApprove(row, async () => {
       if (this.isDestroyed) return;
       this.approvedMonth = row.entry.workDate.slice(0, 7);
-      await this.loadData(false);
+      this.clearResults("unqueried", "실적을 승인했습니다.");
     });
   }
 
@@ -674,7 +693,7 @@ export class PerformanceScreen {
     if (this.isDestroyed) return;
     await this.actionManager.promptHideRow(row, async () => {
       if (this.isDestroyed) return;
-      await this.loadData(false);
+      this.clearResults("unqueried", "선택한 실적의 표시 상태를 변경했습니다.");
     });
   }
 
@@ -691,7 +710,8 @@ export class PerformanceScreen {
     if(file.scheduleMonth)this.filter.scheduleMonth=file.scheduleMonth;
     if(file.siteName)this.filter.siteName=file.siteName;
     this.filter.section="all";this.filter.statusFilter="all";this.filter.searchQuery="";this.filter.workDate="";
-    await this.loadData();
+    this.draftFilter = { ...this.filter };
+    await this.loadData(false, true);
     if(this.isDestroyed)return;
     const row=this.filteredRows.find(r=>r.fileId===file.id);
     if(row){this.showFileRow(row);}else{await this.actionManager.promptNotice("실적 확인",res.data.errorMessage || "해석된 실적이 없습니다. 원본과 접수 오류를 확인해 주세요.");}
@@ -704,7 +724,7 @@ export class PerformanceScreen {
     const fileName = file ? file.fileName : "실적 엑셀 파일";
     await this.actionManager.promptFinalizeReapproval(fileId, fileName, async () => {
       if (this.isDestroyed) return;
-      await this.loadData(false);
+      this.clearResults("unqueried", "파일의 재승인을 확정했습니다.");
     });
   }
 
@@ -714,7 +734,7 @@ export class PerformanceScreen {
     const fileName = file ? file.fileName : "실적 엑셀 파일";
     await this.actionManager.promptReturnToPending(fileId, fileName, async () => {
       if (this.isDestroyed) return;
-      await this.loadData(false);
+      this.clearResults("unqueried", "파일을 승인 대기로 되돌렸습니다.");
     });
   }
 }

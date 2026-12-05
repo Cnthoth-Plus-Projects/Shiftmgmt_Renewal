@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,6 +22,8 @@ import {
   listStoredAllowanceDocumentExports,
   resetAllowanceDocumentExportHistoryForTest
 } from "./allowance-document-export-history-service";
+import { checkDatabaseMigrationRequirements } from "./database-migration-service";
+import { exportAllowanceDocuments } from "./allowance-document-export-service";
 import { getStoredAppSettingsSnapshot } from "./app-settings-storage-service";
 import { approvePerformanceFile } from "./performance-approval-flow-service";
 import { resetPerformanceApprovalStateForTest } from "./performance-approval-service";
@@ -202,6 +204,42 @@ describe("allowance-proposal-approval-service", () => {
       .map((record) => record.status);
 
     expect(latestStatuses).toEqual(Array.from({ length: calculatedIds.length }, () => "proposal-approved"));
+  });
+
+  it.each([false, true])("resumes an approval after backup failure, with an edited output: %s", async (edited) => {
+    const { fixture, calculatedIds } = await prepareApprovedAllowanceProposalFixture();
+    const context = { userDataPath: fixture.userDataPath };
+    const input = { calculationIds: calculatedIds, outputFormat: "xlsx" as const };
+    const directory = getStoredAppSettingsSnapshot(context).databaseBackupDir;
+    mkdirSync(directory, { recursive: true });
+    const blocked = path.join(directory, "json");
+    writeFileSync(blocked, "test", { flag: "wx" });
+    const manual = await exportAllowanceDocuments(input, context);
+    if (!manual.ok) throw new Error(manual.message);
+    const first = await approveAllowanceProposal(input, testAdminSession, context);
+    expect(first).toMatchObject({ ok: false, message: expect.stringContaining("백업") });
+    const original = listStoredAllowanceDocumentExports().find(row => row.id !== manual.data.id)!;
+    expect(original).toBeDefined();
+    expect(listStoredAllowanceDocumentExports()).toHaveLength(2);
+    expect(listAllowanceProposalApprovalHistory()).toHaveLength(0);
+    if (edited) writeFileSync(original.attachment1Path, "사용자가 수정한 사본");
+    unlinkSync(blocked);
+    const results = await Promise.all([
+      approveAllowanceProposal({ ...input, calculationIds: [...calculatedIds].reverse() }, testAdminSession, context),
+      approveAllowanceProposal(input, testAdminSession, context)
+    ]);
+    expect(results.map(item => item.ok)).toEqual([true, false]);
+    const result = results[0];
+    if (!result.ok) throw new Error(result.message);
+    expect(listAllowanceProposalApprovalHistory()).toHaveLength(1);
+    expect(listStoredAllowanceDocumentExports()).toHaveLength(edited ? 3 : 2);
+    expect(result.data.exportRecordId === original.id).toBe(!edited);
+    if (edited) expect(readFileSync(original.attachment1Path, "utf8")).toBe("사용자가 수정한 사본");
+    const backupFilePath = result.data.backupSummary.jsonBackupPath;
+    const snapshot = JSON.parse(readFileSync(backupFilePath, "utf8"));
+    expect(snapshot.purpose).toBe("before-proposal-approval");
+    expect(snapshot.tables.allowance_proposal_approvals).toHaveLength(0);
+    expect(checkDatabaseMigrationRequirements({ backupFilePath }).details.join(" ")).toContain("품의 최종 승인 직전");
   });
 
   it("should roll back proposal approval DB changes when finalization fails after export and backup", async () => {

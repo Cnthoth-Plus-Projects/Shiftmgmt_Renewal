@@ -6,9 +6,8 @@ import type {
 } from "./performance-model";
 
 export interface PerformanceViewCallbacks {
-  onTabChange: (section: PerformanceEntrySection | "all") => void;
   onFilterChange: (filters: Partial<PerformanceFilterState>) => void;
-  onForceReparse: () => void;
+  onQuery: () => void;
   onOpenIntakeModal: () => void;
 }
 
@@ -22,32 +21,32 @@ export function escapeHtml(str: string | null | undefined): string {
 /** KPI 바 렌더링 */
 export function renderPerformanceKpiBar(
   container: HTMLElement,
-  kpi: PerformanceKpiSummary
+  kpi: PerformanceKpiSummary | null
 ): void {
   container.innerHTML = `
     <div class="perf-kpi-card" id="kpi-total">
       <span class="perf-kpi-card-label">조회 결과</span>
-      <span class="perf-kpi-card-value">${kpi.totalRows.toLocaleString("ko-KR")}</span>
+      <span class="perf-kpi-card-value">${kpi?.totalRows.toLocaleString("ko-KR") ?? "—"}</span>
     </div>
     <div class="perf-kpi-card kpi-pending" id="kpi-pending">
       <span class="perf-kpi-card-label">승인 대기</span>
-      <span class="perf-kpi-card-value">${kpi.pendingCount.toLocaleString("ko-KR")}</span>
+      <span class="perf-kpi-card-value">${kpi?.pendingCount.toLocaleString("ko-KR") ?? "—"}</span>
     </div>
     <div class="perf-kpi-card kpi-approved" id="kpi-approved">
       <span class="perf-kpi-card-label">승인 완료</span>
-      <span class="perf-kpi-card-value">${kpi.approvedCount.toLocaleString("ko-KR")}</span>
+      <span class="perf-kpi-card-value">${kpi?.approvedCount.toLocaleString("ko-KR") ?? "—"}</span>
     </div>
     <div class="perf-kpi-card kpi-reapproval" id="kpi-reapproval">
       <span class="perf-kpi-card-label">재승인 대기</span>
-      <span class="perf-kpi-card-value">${kpi.needsReapprovalCount.toLocaleString("ko-KR")}</span>
+      <span class="perf-kpi-card-value">${kpi?.needsReapprovalCount.toLocaleString("ko-KR") ?? "—"}</span>
     </div>
     <div class="perf-kpi-card kpi-rejected" id="kpi-rejected">
       <span class="perf-kpi-card-label">반려</span>
-      <span class="perf-kpi-card-value">${kpi.rejectedCount.toLocaleString("ko-KR")}</span>
+      <span class="perf-kpi-card-value">${kpi?.rejectedCount.toLocaleString("ko-KR") ?? "—"}</span>
     </div>
     <div class="perf-kpi-card kpi-locked" id="kpi-locked">
       <span class="perf-kpi-card-label">변경 불가</span>
-      <span class="perf-kpi-card-value">${kpi.changeLockedCount.toLocaleString("ko-KR")}</span>
+      <span class="perf-kpi-card-value">${kpi?.changeLockedCount.toLocaleString("ko-KR") ?? "—"}</span>
     </div>
   `;
 }
@@ -81,7 +80,7 @@ export function renderPerformanceToolbar(
     const sync = container.querySelector("#perf-sync-text");
     if (sync && sync.textContent !== syncStatusText) sync.textContent = syncStatusText;
     const summary = container.querySelector(".workspace-more-filters summary");
-    const summaryText = `상세 조건${extraCount ? ` · ${extraCount}개 적용` : ""}`;
+    const summaryText = `상세 조건${extraCount ? ` · ${extraCount}개 선택` : ""}`;
     if (summary && summary.textContent !== summaryText) summary.textContent = summaryText;
     return;
   }
@@ -113,15 +112,10 @@ export function renderPerformanceToolbar(
       </div>
 
       <div class="perf-sync-status-box">
-        <span class="perf-sync-indicator" aria-hidden="true"></span>
         <span id="perf-sync-text">${escapeHtml(syncStatusText)}</span>
         <button type="button" class="perf-btn-secondary" id="btn-perf-intake-status" title="폴더 감시 및 대기 파일 상태 확인">
           <span class="material-symbols-outlined icon-18" aria-hidden="true">folder_open</span>
           <span>접수 현황</span>
-        </button>
-        <button type="button" class="perf-btn-secondary" id="btn-perf-reparse" title="엑셀 파일 다시 읽기">
-          <span class="material-symbols-outlined icon-18" aria-hidden="true">refresh</span>
-          <span>다시 읽기</span>
         </button>
       </div>
     </div>
@@ -165,15 +159,18 @@ export function renderPerformanceToolbar(
         </select>
       </div>
 
-      <div class="perf-control-group">
+      <form class="perf-control-group perf-search-form" role="search" aria-label="실적 검색">
         <label for="perf-filter-search" class="perf-control-label">검색</label>
-        <input type="text" id="perf-filter-search" class="perf-input perf-search-input" placeholder="사번, 이름, 근무일, 파일명, 사유..." value="${escapeHtml(
+        <input type="search" id="perf-filter-search" class="perf-input perf-search-input" placeholder="사번, 이름, 근무일 등" value="${escapeHtml(
           filter.searchQuery
         )}" aria-label="실적 검색">
-      </div>
+        <button type="submit" id="btn-perf-query" class="perf-btn-primary">
+          <span class="material-symbols-outlined icon-18" aria-hidden="true">search</span>조회
+        </button>
+      </form>
 
       <details class="workspace-more-filters">
-        <summary>상세 조건${extraCount ? ` · ${extraCount}개 적용` : ""}</summary>
+        <summary>상세 조건${extraCount ? ` · ${extraCount}개 선택` : ""}</summary>
         <div class="workspace-more-fields">
           <div class="perf-control-group">
             <label for="perf-filter-date" class="perf-control-label">근무일</label>
@@ -199,7 +196,7 @@ export function renderPerformanceToolbar(
       const sec = btn.dataset.section as PerformanceEntrySection | "all";
       tabBtns.forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
-      callbacks.onTabChange(sec);
+      callbacks.onFilterChange({ section: sec });
     });
   });
 
@@ -236,7 +233,6 @@ export function renderPerformanceToolbar(
     });
   });
 
-  // Local filtering is immediate; no detached input timer survives a render.
   const searchInput = container.querySelector<HTMLInputElement>("#perf-filter-search");
   searchInput?.addEventListener("input", () => {
     callbacks.onFilterChange({ searchQuery: searchInput.value });
@@ -250,10 +246,9 @@ export function renderPerformanceToolbar(
     });
   });
 
-  // 다시 읽기 버튼
-  const reparseBtn = container.querySelector<HTMLButtonElement>("#btn-perf-reparse");
-  reparseBtn?.addEventListener("click", () => {
-    callbacks.onForceReparse();
+  container.querySelector("form")?.addEventListener("submit", event => {
+    event.preventDefault();
+    callbacks.onQuery();
   });
 
   // 접수 현황 버튼
@@ -266,7 +261,7 @@ export function renderPerformanceToolbar(
 /** 상태 안내 박스 렌더링 */
 export function renderPerformanceStateBox(
   container: HTMLElement,
-  kind: "loading" | "empty" | "error" | "unauthorized",
+  kind: "unqueried" | "loading" | "empty" | "error" | "unauthorized",
   message?: string,
   onRetry?: () => void
 ): void {
@@ -275,6 +270,11 @@ export function renderPerformanceStateBox(
   let desc = message || "";
 
   switch (kind) {
+    case "unqueried":
+      icon = "search";
+      title = message || "실적을 조회해 주세요";
+      desc = "조회 버튼을 누르면 최신 실적을 볼 수 있습니다. 특정 직원을 찾으려면 이름이나 사번을 입력하고 Enter를 누르세요.";
+      break;
     case "loading":
       icon = "sync";
       title = "실적 정보를 불러오는 중입니다";
@@ -304,7 +304,7 @@ export function renderPerformanceStateBox(
       <p class="perf-state-desc">${escapeHtml(desc)}</p>
       ${
         kind === "error" && onRetry
-          ? `<button type="button" class="perf-btn-secondary" id="btn-perf-retry">다시 시도</button>`
+          ? `<button type="button" class="perf-btn-secondary" id="btn-perf-retry">다시 조회</button>`
           : ""
       }
     </div>

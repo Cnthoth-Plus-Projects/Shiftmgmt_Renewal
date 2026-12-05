@@ -19,6 +19,10 @@ import {
 import { runDatabaseBackupNow } from "./database-backup-service";
 import { getSqliteDatabase, isSqliteStorageReady } from "./sqlite-storage-service";
 
+import { pendingProposalKey } from "./pending-proposal-documents";
+
+const approvalsInProgress = new Set<string>();
+
 interface AllowanceProposalApprovalRow {
   id: string;
   work_month: string;
@@ -188,7 +192,7 @@ const updateProposalApprovedStatusesInDatabase = (
   const updateStatement = database.prepare(`
     UPDATE allowance_calculations
     SET status = ?
-    WHERE id = ?
+    WHERE id = ? AND status = 'approved'
   `);
 
   calculationIds.forEach((calculationId) => {
@@ -212,6 +216,7 @@ const persistProposalApprovalResult = (input: {
     try {
       insertProposalApprovalRecord(database, input.record);
       updateProposalApprovedStatusesInDatabase(database, input.calculationIds);
+      database.prepare("DELETE FROM app_setting_entries WHERE setting_key = ?").run(pendingProposalKey(input.calculationIds));
       database.exec("COMMIT");
     } catch (error) {
       database.exec("ROLLBACK");
@@ -240,7 +245,7 @@ const buildProposalApprovalFailureMessage = (input: {
       : "";
 
   if (input.stage === "backup") {
-    return `품의 문서는 출력했지만 자동 백업을 완료하지 못했습니다. 백업 경로를 확인한 뒤 다시 시도해 주세요.${detail}`;
+    return `품의 문서는 출력했지만 자동 백업을 완료하지 못했습니다. 운영 관리에서 백업 폴더를 확인한 뒤 같은 대상을 다시 승인해 주세요. 출력한 문서와 내용이 그대로면 기존 문서를 사용합니다.${detail}`;
   }
 
   if (input.stage === "database-finalization") {
@@ -264,9 +269,12 @@ export const approveAllowanceProposal = async (
 ): Promise<BridgeResult<AllowanceProposalApprovalRecord>> => {
   let failureStage: ProposalApprovalFailureStage = "preview";
 
+  const calculationIds = [...new Set(input.calculationIds)].sort();
+  if (calculationIds.some(id => approvalsInProgress.has(id))) {
+    return { ok: false, errorCode: "ALLOWANCE_PROPOSAL_APPROVAL_FAILED", message: "선택한 수당의 품의를 처리하고 있습니다. 완료 후 이력을 확인해 주세요." };
+  }
+  calculationIds.forEach(id => approvalsInProgress.add(id));
   try {
-    const calculationIds = [...new Set(input.calculationIds)];
-
     if (calculationIds.length === 0) {
       return {
         ok: false,
@@ -296,7 +304,7 @@ export const approveAllowanceProposal = async (
         calculationIds,
         outputFormat: input.outputFormat ?? "pdf"
       },
-      context
+      { ...context, proposalApproval: true }
     );
 
     if (!exportResult.ok) {
@@ -304,7 +312,7 @@ export const approveAllowanceProposal = async (
     }
 
     failureStage = "backup";
-    const backupSummary = await runDatabaseBackupNow(context);
+    const backupSummary = await runDatabaseBackupNow({ ...context, purpose: "before-proposal-approval" });
     const record = buildProposalApprovalRecord({
       calculationIds,
       exportRecordId: exportResult.data.id,
@@ -334,6 +342,8 @@ export const approveAllowanceProposal = async (
         error
       })
     };
+  } finally {
+    calculationIds.forEach(id => approvalsInProgress.delete(id));
   }
 };
 

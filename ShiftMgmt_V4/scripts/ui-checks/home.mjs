@@ -963,6 +963,7 @@ for (const currentCase of casesToRun) {
         await page.unroute("**/api/operations:get-file-watch-status*");
         const logoutBtn = page.locator(".btn-logout");
         await logoutBtn.click();
+        await page.locator('#exit-without-backup').click();
         await page.locator("#login-id").waitFor({ state: "visible", timeout: 10_000 });
 
         // 6. 운영자(operator) 로그인 시 watch API 호출 0건 계측

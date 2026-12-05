@@ -1,10 +1,12 @@
 // 실제 API 기반 하단 상태줄 컴포넌트
 import type { AuthSession } from "../../shared/domain/model";
+import type { PerformanceSyncStatus } from "../../shared/bridge/contracts";
 
 export interface StatusBarOptions {
   container: HTMLElement;
   session: AuthSession;
   onSessionExpired?: () => void;
+  manualOnly?: () => boolean;
 }
 
 export class StatusBar {
@@ -15,9 +17,11 @@ export class StatusBar {
   private generation = 0;
   private isDestroyed = false;
   private pollInterval: number | null = null;
-  private isFetching = false;
+  private fetching: Promise<void> | null = null;
+  private lastStaticCheck = 0;
+  private readonly onVisible = () => { if (this.canAutoRefresh()) void this.refresh(true); };
 
-  constructor(options: StatusBarOptions) {
+  constructor(private readonly options: StatusBarOptions) {
     this.container = options.container;
     this.session = options.session;
     this.onSessionExpired = options.onSessionExpired;
@@ -73,18 +77,22 @@ export class StatusBar {
 
     (window as unknown as { statusBar?: StatusBar }).statusBar = this;
 
-    // 2.5초마다 주기적 새로고침
+    document.addEventListener("visibilitychange", this.onVisible);
     this.pollInterval = window.setInterval(() => {
-      if (this.isDestroyed || this.isFetching) return;
-      void this.fetchStatusData(this.generation, footer);
+      if (this.canAutoRefresh() && !this.fetching) void this.runCheck(footer, false);
     }, 2500);
 
     // 실제 데이터 비동기 조회
-    await this.fetchStatusData(currentGen, footer);
+    if (!this.isStale(currentGen) && this.canAutoRefresh()) await this.refresh(true);
+  }
+
+  private canAutoRefresh(): boolean {
+    return !document.hidden && !this.isDestroyed && !this.options.manualOnly?.();
   }
 
   public destroy(): void {
     this.isDestroyed = true;
+    document.removeEventListener("visibilitychange", this.onVisible);
     this.generation++;
     if (this.pollInterval !== null) {
       window.clearInterval(this.pollInterval);
@@ -94,11 +102,11 @@ export class StatusBar {
     this.container.innerHTML = "";
   }
 
-  public async refresh(): Promise<void> {
+  public async refresh(automatic = false): Promise<void> {
+    if (this.fetching) await this.fetching;
+    if (automatic && !this.canAutoRefresh()) return;
     const footer = this.container.querySelector("footer");
-    if (footer) {
-      await this.fetchStatusData(this.generation, footer);
-    }
+    if (footer && !document.hidden && !this.isDestroyed) await this.runCheck(footer, true);
   }
 
   private handleAuthError(res: { ok: boolean; errorCode?: string }): boolean {
@@ -113,198 +121,99 @@ export class StatusBar {
     return false;
   }
 
-  private async fetchStatusData(gen: number, footer: HTMLElement): Promise<void> {
-    if (this.isFetching) return;
-    this.isFetching = true;
-    try {
-      const bridge = window.appBridge;
-      if (!bridge) return;
 
-      const isAdmin = this.session.role === "admin";
-
-    // 1. DB 상태 (getAppHealth)
-    try {
-      const healthRes = await bridge.getAppHealth();
-      if (this.isStale(gen)) return;
-
-      const version = footer.querySelector("#sb-version");
-      if (version) {
-        const appVersion = healthRes.ok ? healthRes.data?.appVersion?.trim() : "";
-        version.textContent = appVersion ? `버전 ${appVersion}` : "버전 확인 불가";
-      }
-
-      const dbCell = footer.querySelector("#sb-db");
-      if (dbCell) {
-        if (healthRes.ok && healthRes.data) {
-          const isConfigured = Boolean(healthRes.data.databaseConfigured);
-          dbCell.innerHTML = `
-            <span class="${isConfigured ? "status-dot-green" : "status-dot-red"}"></span>
-            <span class="sb-label">DB: ${isConfigured ? "경로 설정됨" : "확인 필요"}</span>
-          `;
-        } else {
-          dbCell.innerHTML = `
-            <span class="status-dot-red"></span>
-            <span class="sb-label">DB: 확인 실패</span>
-          `;
-        }
-      }
-    } catch {
-      if (this.isStale(gen)) return;
-      const version = footer.querySelector("#sb-version");
-      if (version) version.textContent = "버전 확인 불가";
-      const dbCell = footer.querySelector("#sb-db");
-      if (dbCell) {
-        dbCell.innerHTML = `
-          <span class="status-dot-red"></span>
-          <span class="sb-label">DB: 확인 실패</span>
-        `;
-      }
-    }
-
-    // 2. 최근 인테이크 / 동기화 상태 (getPerformanceSyncState)
-    try {
-      const syncRes = await bridge.getPerformanceSyncState();
-      if (this.isStale(gen)) return;
-      if (this.handleAuthError(syncRes)) return;
-
-      const syncCell = footer.querySelector("#sb-sync");
-      if (syncCell) {
-        if (syncRes.ok && syncRes.data) {
-          const status = syncRes.data.status;
-          let label = "동기화: 처리 이력 없음";
-          if (status === "scanning" || status === "parsing") {
-            label = "동기화: 가져오기 진행 중";
-          } else if (status === "completed") {
-            label = syncRes.data.updatedAt
-              ? `동기화: 완료 (${syncRes.data.updatedAt})`
-              : "동기화: 완료";
-          } else if (status === "error") {
-            label = "동기화: 오류";
-          }
-          syncCell.innerHTML = `<span class="sb-label">${this.escape(label)}</span>`;
-        } else {
-          syncCell.innerHTML = `<span class="sb-label">동기화: 확인 실패</span>`;
-        }
-      }
-    } catch {
-      if (this.isStale(gen)) return;
-      const syncCell = footer.querySelector("#sb-sync");
-      if (syncCell) {
-        syncCell.innerHTML = `<span class="sb-label">동기화: 확인 실패</span>`;
-      }
-    }
-
-    // 3. 대기 파일 수 (listPendingFiles)
-    try {
-      const pendingRes = await bridge.listPendingFiles();
-      if (this.isStale(gen)) return;
-      if (this.handleAuthError(pendingRes)) return;
-
-      const pendingCell = footer.querySelector("#sb-pending");
-      if (pendingCell) {
-        if (pendingRes.ok && Array.isArray(pendingRes.data)) {
-          const count = pendingRes.data.length;
-          pendingCell.innerHTML = `<span class="sb-label">대기 파일: ${count}개</span>`;
-        } else {
-          pendingCell.innerHTML = `<span class="sb-label">대기 파일: 확인 실패</span>`;
-        }
-      }
-    } catch {
-      if (this.isStale(gen)) return;
-      const pendingCell = footer.querySelector("#sb-pending");
-      if (pendingCell) {
-        pendingCell.innerHTML = `<span class="sb-label">대기 파일: 확인 실패</span>`;
-      }
-    }
-
-    // 4 & 5. admin 전용: 파일 감시 상태 및 업데이트 상태
-    if (isAdmin) {
-      // 파일 감시 상태 (getFileWatchStatus)
-      try {
-        const watchRes = await bridge.getFileWatchStatus();
-        if (this.isStale(gen)) return;
-        if (this.handleAuthError(watchRes)) return;
-
-        const watchCell = footer.querySelector("#sb-watch");
-        if (watchCell) {
-          if (watchRes.ok && watchRes.data) {
-            const isRunning = Boolean(watchRes.data.isRunning);
-            if (isRunning) {
-              watchCell.innerHTML = `
-                <span class="status-dot-green"></span>
-                <span class="sb-label">폴더 감시 중</span>
-              `;
-            } else {
-              watchCell.innerHTML = `
-                <span class="status-dot-red"></span>
-                <span class="sb-label">감시 중단</span>
-                <button type="button" class="btn-statusbar-restart" id="btn-restart-watch">다시 시작</button>
-              `;
-              const restartBtn = watchCell.querySelector("#btn-restart-watch") as HTMLButtonElement;
-              restartBtn?.addEventListener("click", async () => {
-                restartBtn.disabled = true;
-                restartBtn.textContent = "시작 중…";
-                try {
-                  await bridge.restartFileWatch();
-                  await this.fetchStatusData(gen, footer);
-                } catch {
-                  restartBtn.textContent = "실패";
-                  restartBtn.disabled = false;
-                }
-              });
-            }
-          } else {
-            watchCell.innerHTML = `
-              <span class="status-dot-red"></span>
-              <span class="sb-label">감시: 확인 실패</span>
-            `;
-          }
-        }
-      } catch {
-        if (this.isStale(gen)) return;
-        const watchCell = footer.querySelector("#sb-watch");
-        if (watchCell) {
-          watchCell.innerHTML = `
-            <span class="status-dot-red"></span>
-            <span class="sb-label">감시: 확인 실패</span>
-          `;
-        }
-      }
-
-      // 업데이트 상태 (getUpdateState)
-      try {
-        const updateRes = await bridge.getUpdateState();
-        if (this.isStale(gen)) return;
-        if (this.handleAuthError(updateRes)) return;
-
-        const updateCell = footer.querySelector("#sb-update");
-        if (updateCell) {
-          if (updateRes.ok && updateRes.data) {
-            updateCell.textContent = updateRes.data.checksOnLaunch ? "업데이트: 실행 시 자동 확인" : "설치판은 실행 시 자동 확인";
-          } else {
-            updateCell.innerHTML = `<span class="sb-label">업데이트: 확인 실패</span>`;
-          }
-        }
-      } catch {
-        if (this.isStale(gen)) return;
-        const updateCell = footer.querySelector("#sb-update");
-        if (updateCell) {
-          updateCell.innerHTML = `<span class="sb-label">업데이트: 확인 실패</span>`;
-        }
-      }
-    }
-  } finally {
-    this.isFetching = false;
+  private runCheck(footer: HTMLElement, forceStatic: boolean): Promise<void> {
+    if (this.fetching) return this.fetching;
+    const gen = this.generation;
+    const refreshStatic = forceStatic || Date.now() - this.lastStaticCheck >= 60_000;
+    if (refreshStatic) this.lastStaticCheck = Date.now();
+    this.fetching = Promise.all([
+      this.readPerformanceStatus(gen, footer),
+      refreshStatic ? this.readInstallationStatus(gen, footer) : undefined
+    ]).then(() => {}).finally(() => { this.fetching = null; });
+    return this.fetching;
   }
-}
 
+  private async readPerformanceStatus(gen: number, footer: HTMLElement): Promise<void> {
+    const result = await window.appBridge?.getPerformanceSyncState({
+      includeRefresh: true
+    }).catch(() => null);
+    if (this.isStale(gen) || (result && this.handleAuthError(result))) return;
+    const state = result?.ok ? result.data : null;
+    this.showPerformanceStatus(state, footer);
+  }
+
+  public showPerformanceStatus(state: PerformanceSyncStatus | null, footer = this.container.querySelector("footer")): void {
+    if (!footer || this.isDestroyed) return;
+    const info = state?.refresh;
+    let label = "동기화: 확인 실패";
+    if (state) {
+      if (state.status === "scanning" || state.status === "parsing") label = "동기화: 가져오기 진행 중";
+      else if (state.status === "completed") label = state.updatedAt ? `동기화: 완료 (${state.updatedAt})` : "동기화: 완료";
+      else if (state.status === "error") label = "동기화: 오류";
+      else label = "동기화: 처리 이력 없음";
+    }
+    this.setLabel(footer, "#sb-sync", label);
+    this.setLabel(footer, "#sb-pending", info ? `대기 파일: ${info.pendingCount}개` : "대기 파일: 확인 실패");
+    if (this.session.role === "admin") this.showWatchStatus(footer, info?.watch?.isRunning);
+  }
+
+  private async readInstallationStatus(gen: number, footer: HTMLElement): Promise<void> {
+    const [health, update] = await Promise.all([
+      window.appBridge?.getAppHealth().catch(() => null),
+      this.session.role === "admin" ? window.appBridge?.getUpdateState().catch(() => null) : null
+    ]);
+    if (this.isStale(gen) || (health && this.handleAuthError(health)) || (update && this.handleAuthError(update))) return;
+    const version = footer.querySelector("#sb-version");
+    const appVersion = health?.ok && health.data.appVersion?.trim();
+    if (version) version.textContent = appVersion ? `버전 ${appVersion}` : "버전 확인 불가";
+    const configured = health?.ok && health.data.databaseConfigured;
+    this.setLabel(footer, "#sb-db", health?.ok ? (configured ? "DB: 경로 설정됨" : "DB: 확인 필요") : "DB: 확인 실패");
+    const dot = footer.querySelector("#sb-db > span");
+    if (dot) dot.className = configured ? "status-dot-green" : "status-dot-red";
+    if (this.session.role === "admin") {
+      this.setLabel(footer, "#sb-update", update?.ok
+        ? (update.data.checksOnLaunch ? "업데이트: 실행 시 자동 확인" : "설치판은 실행 시 자동 확인") : "업데이트: 확인 실패");
+    }
+  }
+
+  private setLabel(footer: HTMLElement, id: string, label: string): void {
+    const cell = footer.querySelector(`${id} .sb-label`);
+    if (cell && cell.textContent !== label) cell.textContent = label;
+  }
+
+  private showWatchStatus(footer: HTMLElement, running: boolean | undefined): void {
+    const cell = footer.querySelector<HTMLElement>("#sb-watch");
+    if (!cell || cell.dataset.running === String(running)) return;
+    cell.dataset.running = String(running);
+    cell.replaceChildren();
+    const dot = document.createElement("span");
+    dot.className = running ? "status-dot-green" : "status-dot-red";
+    const label = document.createElement("span");
+    label.className = "sb-label";
+    label.textContent = running === undefined ? "감시: 확인 실패" : running ? "폴더 감시 중" : "감시 중단";
+    cell.append(dot, label);
+    if (running !== false) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "btn-restart-watch";
+    button.className = "btn-statusbar-restart";
+    button.textContent = "다시 시작";
+    button.onclick = async () => {
+      button.disabled = true;
+      button.textContent = "시작 중…";
+      const result = await window.appBridge?.restartFileWatch().catch(() => null);
+      if (this.isDestroyed || (result && this.handleAuthError(result))) return;
+      if (result?.ok) await this.refresh();
+      if (button.isConnected) {
+        button.textContent = "다시 시도";
+        button.disabled = false;
+      }
+    };
+    cell.append(button);
+  }
   private isStale(gen: number): boolean {
     return this.isDestroyed || this.generation !== gen;
   }
 
-  private escape(str: string): string {
-    const div = document.createElement("div");
-    div.textContent = str;
-    return div.innerHTML;
-  }
 }

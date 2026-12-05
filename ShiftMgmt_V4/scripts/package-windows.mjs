@@ -96,6 +96,7 @@ try {
   const zipBytes = readFileSync(zipPath);
   const releaseManifest = { ...currentNote, autoUpdate };
   writeFileSync(path.join(output, "RELEASE_MANIFEST.json"), JSON.stringify(releaseManifest, null, 2) + "\n");
+  writeFileSync(path.join(output, "RELEASE_NOTES.md"), releaseMarkdown);
   writeFileSync(path.join(output, "SHA256SUMS.txt"), `${sha256(zipBytes)}  ${path.basename(zipPath)}\n`);
   writeFileSync(path.join(output, "BUILD_RECEIPT.json"), JSON.stringify({ version, sourceCommit, productTree: git(["rev-parse", "HEAD:ShiftMgmt_V4"]), nodeVersion: process.version, nodeSha256: official, lockSha256: sha256(readFileSync(path.join(root, "package-lock.json"))), files: files.length, zip: path.basename(zipPath), zipBytes: zipBytes.length, zipSha256: sha256(zipBytes), builtAt: new Date().toISOString() }, null, 2) + "\n");
   console.log(`5/5 PACKAGE_BUILT ${zipPath}\nSHA256 ${sha256(zipBytes)}`);

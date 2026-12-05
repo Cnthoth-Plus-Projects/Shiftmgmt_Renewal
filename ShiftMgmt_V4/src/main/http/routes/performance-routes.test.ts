@@ -21,6 +21,9 @@ const mocks = vi.hoisted(() => {
     returnApprovedPerformanceFileToPending: vi.fn(async () => ({ ok: true, data: { returned: true } })),
     hideApprovedPerformanceOverviewRow: vi.fn(async () => ({ ok: true, data: { hidden: true } })),
     getPerformanceFileSyncStateSnapshot: vi.fn(() => ({ status: "idle" })),
+    getPerformanceRefreshInfo: vi.fn(async (_dir: string, _admin: boolean, _observeFiles: boolean) => ({
+      revision: "files-1", dutyRevision: "duty-1", pendingCount: 2
+    })),
     getPerformanceComparison: vi.fn((query: unknown) => ({ query })),
     listPerformanceOverview: vi.fn(async () => []),
     getPerformanceFileDetail: vi.fn(async () => ({
@@ -55,6 +58,9 @@ vi.mock("../../services/performance-approved-row-management-service", () => ({
 }));
 vi.mock("../../services/performance-file-intake-service", () => ({
   getPerformanceFileSyncStateSnapshot: mocks.getPerformanceFileSyncStateSnapshot,
+}));
+vi.mock("../../services/performance-refresh-service", () => ({
+  getPerformanceRefreshInfo: mocks.getPerformanceRefreshInfo,
 }));
 vi.mock("../../services/performance-management-service", () => ({
   getPerformanceComparison: mocks.getPerformanceComparison,
@@ -197,11 +203,28 @@ describe("performance-routes", () => {
       "performance:approve",
       "performance:finalize-reapproved-file",
       "performance:get-file-detail",
+      "performance:get-sync-state",
       "performance:list-files",
       "performance:list-overview",
       "performance:retry-startup-recovery",
       "performance:return-to-pending",
     ]);
+  });
+
+  it("only adds refresh details on request and derives watcher access from the signed-in role", async () => {
+    const channel = "performance:get-sync-state";
+    const operator = setup({ ...adminSession, role: "operator" });
+    expect((await dispatch(operator, channel, [])).result.body).toEqual({ ok: true, data: { status: "idle" } });
+    expect(mocks.getPerformanceRefreshInfo).not.toHaveBeenCalled();
+    const result = await dispatch(operator, channel, [{ includeRefresh: true, observeFiles: true, isAdmin: true }]);
+    expect(result.result.body).toMatchObject({ ok: true, data: { refresh: { pendingCount: 2 } } });
+    expect(mocks.getPerformanceRefreshInfo).toHaveBeenCalledWith(operator.dataDir, false, true);
+    await dispatch(setup(), channel, [{ includeRefresh: true }]);
+    expect(mocks.getPerformanceRefreshInfo).toHaveBeenLastCalledWith(operator.dataDir, true, false);
+    mocks.getPerformanceRefreshInfo.mockClear();
+    const guest = await dispatch(setup(null), channel, [{ includeRefresh: true }]);
+    expect(guest.result.body).toMatchObject({ ok: false, errorCode: "AUTH_SESSION_REQUIRED" });
+    expect(mocks.getPerformanceRefreshInfo).not.toHaveBeenCalled();
   });
 
   it("return commit guard remains tied to the original authenticated cookie", async () => {

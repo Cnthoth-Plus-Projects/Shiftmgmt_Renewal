@@ -1,5 +1,6 @@
 import type { Stats } from "node:fs";
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 
 import type {
@@ -83,7 +84,7 @@ const createPerformanceFileId = (
   return `${normalizeFileId(relativePath)}::${versionToken}`;
 };
 
-const isSupportedPerformanceFile = (filePath: string) =>
+export const isSupportedPerformanceFile = (filePath: string) =>
   supportedFileExtensions.has(path.extname(filePath).toLowerCase()) &&
   !path.basename(filePath).startsWith("~$");
 
@@ -205,6 +206,18 @@ const listDirectFiles = async (directoryPath: string): Promise<string[]> => {
   return entries
     .filter((entry) => entry.isFile())
     .map((entry) => path.resolve(directoryPath, entry.name));
+};
+
+// When the watcher is stopped, changes must still be discoverable without parsing workbooks.
+export const getPerformanceFolderRevision = async (folders: { pendingDir: string; approvedDir: string }) => {
+  const paths = (await Promise.all([listFilesRecursive(folders.pendingDir), listFilesRecursive(folders.approvedDir)]))
+    .flat().filter(isSupportedPerformanceFile).sort();
+  const hash = createHash("sha256");
+  for (const file of paths) {
+    const info = await stat(file).catch(() => null);
+    hash.update(JSON.stringify([file, info?.size, info?.mtimeMs, info?.ctimeMs]));
+  }
+  return hash.digest("hex");
 };
 
 const createUniqueFileList = (filePaths: string[]) => [...new Set(filePaths.map((filePath) => path.resolve(filePath)))];

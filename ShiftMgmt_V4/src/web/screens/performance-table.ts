@@ -60,13 +60,14 @@ export class PerformanceTable {
     this.collapsedSites = collapsedSites;
     this.selectedRowId = selectedRowId;
     this.holdEmptySelection = holdEmptySelection;
-    this.density = density;
+    if (density !== this.density) {
+      const heights = getDensityHeights(density);
+      this.rowHeight = heights.rowHeight;
+      this.groupHeight = heights.groupHeight;
+      this.density = density;
+    }
     this.currentPage = page;
     this.dutyContext = dutyContext;
-
-    const heights = getDensityHeights(this.density);
-    this.rowHeight = heights.rowHeight;
-    this.groupHeight = heights.groupHeight;
 
     this.rebuildPages();
     if (revealSelection && selectedRowId) {

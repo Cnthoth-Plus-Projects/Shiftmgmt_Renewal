@@ -43,6 +43,12 @@ const toRecord = (row: AllowanceDocumentExportRow): AllowanceDocumentExportRecor
   exportedAt: row.exported_at
 });
 
+export function findStoredAllowanceDocumentExport(id: string): AllowanceDocumentExportRecord | undefined {
+  const row = getSqliteDatabase()?.prepare("SELECT * FROM allowance_document_exports WHERE id = ?")
+    .get(id) as unknown as AllowanceDocumentExportRow | undefined;
+  return row && toRecord(row);
+}
+
 export const listStoredAllowanceDocumentExports = (): AllowanceDocumentExportRecord[] => {
   const database = getSqliteDatabase();
 

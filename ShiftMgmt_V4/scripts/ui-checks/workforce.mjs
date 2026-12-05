@@ -186,6 +186,7 @@ async function main() {
     const logoutBtn = page.locator(".btn-logout");
     if (await logoutBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
       await logoutBtn.click();
+      await page.locator('#exit-without-backup').click();
     }
     const idInput = page.locator("#login-id");
     await idInput.waitFor({ state: "visible", timeout: 10000 });
@@ -215,6 +216,7 @@ async function main() {
     const logoutBtn = page.locator(".btn-logout");
     if (await logoutBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
       await logoutBtn.click();
+      await page.locator('#exit-without-backup').click();
       await page.waitForSelector("#login-id", { timeout: 10000 });
     }
   };

@@ -313,7 +313,7 @@ export class AllowanceProposalManager {
               </label>
             </div>
             <div class="allowance-subtext">
-              확정 시 선택한 형식의 문서 3종과 운영 DB JSON 백업이 즉시 생성되며, 대상 ${preview.calculationCount}건은 '품의 승인(마감)' 상태로 변경 잠금됩니다.
+              먼저 품의서와 별첨 2개를 준비한 뒤 품의 최종 승인 직전의 자료를 백업합니다. 이어서 ${preview.calculationCount}건을 마감합니다. 이 백업을 복원하면 마지막 품의는 다시 승인해야 합니다.
             </div>
             <div class="allowance-control-stack">
               <label for="allowance-prop-comment" class="allowance-control-label">품의 결재 비고 (선택 사항)</label>
@@ -388,7 +388,7 @@ export class AllowanceProposalManager {
                 if (!res.ok) {
                   // L03 & S20 & N10: 문서 출력/JSON 백업 이후 DB 반영 실패 시 잔여 산출 가능성 안내, 자동 원복/자동 재시도 없음
                   if (errorDiv) {
-                    errorDiv.textContent = `${res.message || "품의 결재 승인 처리 중 오류가 발생했습니다."} (품의 결재가 완료되지 않았습니다. 문서 출력 또는 백업 단계 이후 실패한 경우 생성된 파일이 남아 있을 수 있으므로 이력 및 폴더를 확인한 뒤 명시적으로 재시도해 주십시오.)`;
+                    errorDiv.textContent = `${res.message || "품의 결재 승인 처리 중 오류가 발생했습니다."}`;
                     errorDiv.hidden = false;
                   }
                   return;

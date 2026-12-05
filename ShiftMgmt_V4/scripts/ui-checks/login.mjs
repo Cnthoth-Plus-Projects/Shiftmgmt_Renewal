@@ -164,6 +164,7 @@ await runScreenCheck({
       await logoutBtn.waitFor({ state: "visible", timeout: 15_000 });
       await waitForFontsReady(15_000);
       await logoutBtn.click();
+      await page.locator('#exit-without-backup').click();
       await idInput.waitFor({ state: "visible", timeout: 10_000 });
     };
 

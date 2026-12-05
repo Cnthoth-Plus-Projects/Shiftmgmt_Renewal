@@ -19,7 +19,6 @@ $port = 8734
 if ($env:SHIFTMGMT_PORT) {
     if (![int]::TryParse($env:SHIFTMGMT_PORT, [ref]$port) -or $port -lt 1 -or $port -gt 65535) { exit 1 }
 }
-$url = 'http://127.0.0.1:' + $port + '/'
 
 function Read-Utf8Json([string]$File) {
     Get-Content -LiteralPath $File -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -27,11 +26,16 @@ function Read-Utf8Json([string]$File) {
 
 function Find-RunningVersion {
     try {
-        $response = Invoke-RestMethod -Uri ($url + 'api/health') -TimeoutSec 2
+        $config = Read-Utf8Json (Join-Path $base 'installation.json')
+        $lock = Read-Utf8Json (Join-Path $config.dataRoot 'launcher.lock')
+        $actualPort = $port
+        if ($null -ne $lock.port) {
+            if (![int]::TryParse([string]$lock.port, [ref]$actualPort) -or $actualPort -lt 1 -or $actualPort -gt 65535) { return }
+        }
+        $response = Invoke-RestMethod -Uri ("http://127.0.0.1:" + $actualPort + "/api/health") -TimeoutSec 2 -MaximumRedirection 0
         $version = [string]$response.data.version
         if ($response.ok -ne $true -or $version -notmatch '^\d+\.\d+\.\d+$') { return }
 
-        $config = Read-Utf8Json (Join-Path $base 'installation.json')
         if (![IO.Path]::IsPathRooted($config.dataRoot) -or ![IO.Path]::IsPathRooted($response.data.dataDir)) { return }
         $dataRoot = [IO.Path]::GetFullPath($config.dataRoot)
         if ([IO.Path]::GetFullPath($response.data.dataDir) -ine $dataRoot) { return }
@@ -50,11 +54,10 @@ function Find-RunningVersion {
                 (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash -ine $active.manifestHash) { return }
         }
 
-        $lock = Read-Utf8Json (Join-Path $dataRoot 'launcher.lock')
         if ($lock.pid -le 0) { return }
         $running = Get-Process -Id $lock.pid
         if ($running.Path -ine (Join-Path $runtimeRoot 'runtime\node.exe')) { return }
-        if (!(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $port -State Listen -OwningProcess $lock.pid -ErrorAction SilentlyContinue)) { return }
+        if (!(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $actualPort -State Listen -OwningProcess $lock.pid -ErrorAction SilentlyContinue)) { return }
         $version
     } catch {
         # A stopped service or an update still being activated uses the ordinary startup path.
@@ -92,7 +95,12 @@ function Update-DesktopShortcut([string]$Version) {
 }
 
 if ($RefreshOnly) {
-    $runningVersion = Find-RunningVersion
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        $runningVersion = Find-RunningVersion
+        if ($runningVersion) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
     if (!$runningVersion) { exit 1 }
     Update-DesktopShortcut $runningVersion
     $runningVersion

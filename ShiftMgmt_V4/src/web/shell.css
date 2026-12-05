@@ -419,3 +419,7 @@
   .header-user-actions #btn-self-account { max-width:130px; }
 }
 @media(prefers-reduced-motion:reduce) { .sidebar { transition:none; } }
+
+#logout-backup-dialog .workforce-modal-footer { flex-wrap: wrap; gap: .5rem; }
+#logout-backup-dialog [role="alert"]:empty { display: none; }
+#logout-backup-dialog [role="alert"] { font-weight: 600; }

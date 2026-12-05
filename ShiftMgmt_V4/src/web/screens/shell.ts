@@ -11,6 +11,7 @@ import { ScheduleScreen } from "./schedule";
 import { PerformanceScreen } from "./performance";
 import { AllowanceScreen } from "./allowance";
 import { DashboardScreen } from "./dashboard";
+import { WorkforceDialog } from "./workforce-dialog";
 import { showConfirm, showNotice } from "./operations-ui";
 import { SelfAccount } from "./self-account";
 import { APP_LOGO_ALT_TEXT } from "../../shared/config/app-brand";
@@ -67,6 +68,7 @@ export class ShellScreen {
   private destroyThemeControl?: () => void;
   private container: HTMLElement;
   private session: AuthSession;
+  private readonly exitDialog = new WorkforceDialog();
   private onSignOut: () => void;
   private onSessionExpired?: () => void;
   private readonly narrowViewport = window.matchMedia("(max-width: 600px)");
@@ -213,6 +215,7 @@ export class ShellScreen {
     this.statusBar = new StatusBar({
       container: statusContainer,
       session: this.session,
+      manualOnly: () => this.performanceScreen !== null,
       onSessionExpired: () => {
         this.destroy();
         if (this.onSessionExpired) {
@@ -227,6 +230,7 @@ export class ShellScreen {
   }
 
   public destroy(): void {
+    this.exitDialog.close();
     this.narrowViewport.removeEventListener("change", this.syncSidebarSize);
     this.smallWorkspace.removeEventListener("change", this.syncWorkspaceSize);
     this.shortWorkspace.removeEventListener("change", this.syncWorkspaceSize);
@@ -277,6 +281,64 @@ export class ShellScreen {
       this.statusBar = null;
     }
     this.container.innerHTML = "";
+  }
+
+  private confirmExit(trigger: HTMLButtonElement): void {
+    const content = document.createElement("div");
+    const message = document.createElement("p");
+    message.textContent = "저장한 근무표·실적·수당 등 업무 자료를 백업 파일로 한 번 더 보관할 수 있습니다. 백업하지 않아도 이미 저장한 자료는 PC에 남습니다. 백업 파일은 운영 관리에서 지정한 백업 폴더 안의 json 폴더에 저장합니다.";
+    const dirty = () => this.sitesScreen?.isDirty() || this.operationsScreen?.isDirty();
+    const status = document.createElement("p");
+    status.setAttribute("role", "alert");
+    status.textContent = dirty() ? "이 화면에 저장하지 않은 변경이 있습니다. 내용을 보관하려면 ‘취소’를 누르고 화면의 저장 버튼을 먼저 눌러 주세요." : "";
+    content.append(message, status);
+    let submitting = false;
+    const finish = async (backup: boolean) => {
+      if (submitting) return;
+      if (this.dashboardScreen?.isBusy() || this.scheduleScreen?.isBusy() || this.sitesScreen?.isBusy() || this.allowanceScreen?.isBusy()) {
+        status.textContent = "다른 작업을 처리하고 있습니다. 작업이 끝난 뒤 다시 눌러 주세요.";
+        return;
+      }
+      if (backup && dirty()) {
+        status.textContent = "아직 입력 중인 내용은 백업에 담을 수 없습니다. ‘취소’를 누르고 화면에서 저장한 뒤 다시 로그아웃해 주세요.";
+        return;
+      }
+      submitting = true;
+      this.exitDialog.setProcessing(true, backup ? "백업 파일을 저장하고 확인하고 있습니다…" : "로그아웃하고 있습니다…");
+      try {
+        const result = await window.appBridge?.signOut({ closeApplication: true, backup });
+        if (!result?.ok) throw new Error(result?.message || "프로그램에 연결할 수 없습니다. 잠시 후 다시 눌러 주세요.");
+        if (!result.data?.applicationClosed) {
+          this.exitDialog.close();
+          this.onSignOut();
+          return;
+        }
+        this.destroy();
+        const card = document.createElement("main");
+        card.className = "login-card card-center";
+        const title = document.createElement("h1");
+        title.textContent = "로그아웃했습니다";
+        const detail = document.createElement("p");
+        detail.textContent = (backup ? "백업 파일을 저장했습니다. " : "") + "이 창을 닫으세요. 다시 사용할 때는 바탕화면의 교대근무관리 시스템을 여세요.";
+        card.append(title, detail);
+        this.container.replaceChildren(card);
+        window.close();
+      } catch (error) {
+        status.textContent = error instanceof Error ? error.message : "종료하지 못했습니다. 다시 시도해 주세요.";
+      } finally {
+        submitting = false;
+        this.exitDialog.setProcessing(false);
+      }
+    };
+    this.exitDialog.open({
+      id: "logout-backup-dialog", title: "종료하기 전에 백업할까요?", width: "520px",
+      triggerElement: trigger, content, initialFocusSelector: "#exit-cancel",
+      buttons: [
+        { id: "exit-cancel", label: "취소", variant: "secondary", onClick: () => this.exitDialog.close() },
+        { id: "exit-without-backup", label: "저장 안하고 닫기", variant: "secondary", onClick: () => finish(false) },
+        { id: "exit-with-backup", label: "저장 후 닫기", variant: "primary", onClick: () => finish(true) }
+      ]
+    });
   }
 
   private navigateWithDirtyCheck(onNavigate: () => void): void {
@@ -578,60 +640,8 @@ export class ShellScreen {
     logoutBtn.type = "button";
     logoutBtn.className = "btn-secondary btn-logout";
     logoutBtn.textContent = "로그아웃";
-    logoutBtn.addEventListener("click", () => this.navigateWithDirtyCheck(async () => {
-      logoutBtn.disabled = true;
-      this.dashboardScreen?.destroy(); this.dashboardScreen = null;
-      this.sitesScreen?.destroy();this.sitesScreen=null;this.scheduleScreen?.destroy();this.scheduleScreen=null;this.performanceScreen?.destroy();this.performanceScreen=null;this.allowanceScreen?.destroy();this.allowanceScreen=null;
-      if (this.homeScreen) {
-        this.homeScreen.destroy();
-        this.homeScreen = null;
-      }
-      if (this.accessHistoryScreen) {
-        this.accessHistoryScreen.destroy();
-        this.accessHistoryScreen = null;
-      }
-      if (this.workforceScreen) {
-        this.workforceScreen.destroy();
-        this.workforceScreen = null;
-      }
-      if (this.operationsScreen) {
-        this.operationsScreen.destroy();
-        this.operationsScreen = null;
-      }
-      if (this.statusBar) {
-        this.statusBar.destroy();
-        this.statusBar = null;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 200));
-
-      const bridge = window.appBridge;
-      if (!bridge) {
-        logoutBtn.textContent = "연결 오류";
-        setTimeout(() => {
-          logoutBtn.disabled = false;
-          logoutBtn.textContent = "로그아웃";
-        }, 2000);
-        return;
-      }
-      try {
-        const res = await bridge.signOut();
-        if (res.ok) {
-          this.onSignOut();
-        } else {
-          logoutBtn.textContent = "실패: 재시도";
-          setTimeout(() => {
-            logoutBtn.disabled = false;
-            logoutBtn.textContent = "로그아웃";
-          }, 2000);
-        }
-      } catch {
-        logoutBtn.textContent = "오류: 재시도";
-        setTimeout(() => {
-          logoutBtn.disabled = false;
-          logoutBtn.textContent = "로그아웃";
-        }, 2000);
-      }
-    }));
+    logoutBtn.title = "백업 여부를 선택하고 프로그램을 종료합니다";
+    logoutBtn.addEventListener("click", () => this.confirmExit(logoutBtn));
 
     right.appendChild(roleBadge);
     right.appendChild(userText);
@@ -685,8 +695,9 @@ export class ShellScreen {
       return main;
     }
 
-        if (this.currentTitle === "실적 관리") {
+    if (this.currentTitle === "실적 관리") {
       this.performanceScreen = new PerformanceScreen({
+        onQueryStatus: state => this.statusBar?.showPerformanceStatus(state),
         onOpenWorkflow: this.openWorkflow,
         guide: workflow?.menu === "performance-intake" ? workflow : undefined,
         container: main,
@@ -700,8 +711,7 @@ export class ShellScreen {
           }
         },
       });
-      void this.performanceScreen.render();
-      void this.performanceScreen.loadData();
+      this.performanceScreen.render();
       return main;
     }
 

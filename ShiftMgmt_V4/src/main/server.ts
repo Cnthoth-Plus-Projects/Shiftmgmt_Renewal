@@ -88,6 +88,7 @@ export function resolvePort(): number {
 }
 
 export interface CreateServerOptions {
+  onApplicationExit?: () => void;
   /** 판 번호(기본값 = 루트 VERSION 파일) */
   version?: string;
   /** 데이터 폴더(기본값 = %LOCALAPPDATA%\ShiftMgmt_V4) */
@@ -311,6 +312,9 @@ export function createServer(options: CreateServerOptions = {}): Server {
             version,
             dataDir,
             dialogBridge,
+            requestApplicationExit: options.onApplicationExit && (() => {
+              res.once("finish", () => setImmediate(() => options.onApplicationExit?.()));
+            }),
           },
         );
 
@@ -382,6 +386,10 @@ export function startServer(options: StartServerOptions = {}): Server {
     version,
     dataDir,
     runtime,
+    onApplicationExit: options.onApplicationExit ?? (process.env.SHIFTMGMT_INSTALLED_LAUNCH === "1" ? () => {
+      server.emit("application-exit");
+      void shutdown("logout");
+    } : undefined),
     routeRegistry: runtime.registry,
     sessionManager: runtime.sessionManager,
     dialogBridge: runtime.dialogBridge,
@@ -401,7 +409,7 @@ export function startServer(options: StartServerOptions = {}): Server {
     });
   });
 
-  server.listen(port, "127.0.0.1", () => {
+  server.once("listening", () => {
     const actual = currentPort(server);
 
     runtime.startBackground();
@@ -410,6 +418,8 @@ export function startServer(options: StartServerOptions = {}): Server {
       `서버 실행 중 — http://127.0.0.1:${actual} · 판 ${version} · Node ${process.version} · 데이터 폴더: ${dataDir}\n`
     );
   });
+
+  server.listen(port, "127.0.0.1");
 
   let shutdownCoordinatorPromise: Promise<void> | null = null;
 
@@ -421,11 +431,10 @@ export function startServer(options: StartServerOptions = {}): Server {
     shutdownCoordinatorPromise = (async () => {
       process.stdout.write(`서버를 종료합니다(${signal}).\n`);
 
-      for (const socket of openSockets) {
-        socket.resetAndDestroy();
+      if (signal !== "logout") {
+        for (const socket of openSockets) socket.resetAndDestroy();
+        server.closeAllConnections();
       }
-
-      server.closeAllConnections();
 
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -439,6 +448,8 @@ export function startServer(options: StartServerOptions = {}): Server {
 
     return shutdownCoordinatorPromise;
   };
+
+  server.once("request-local-exit", () => { void shutdown("logout"); });
 
   const sigintListener = () => {
     void shutdown("SIGINT");

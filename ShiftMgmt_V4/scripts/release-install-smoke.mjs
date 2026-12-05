@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createServer } from "node:net";
@@ -22,6 +22,7 @@ const checks = [];
 const chrome = findChrome();
 let child;
 let browser;
+let occupiedPort;
 let captured = ""; // 임시 비밀번호를 포함하므로 디스크/보고서에 기록하지 않는다.
 function passed(name) { checks.push({ name, ok: true }); console.log(`PASS ${name}`); }
 function ps(script, env = {}) {
@@ -62,9 +63,9 @@ async function freePort() {
   await new Promise(resolve => server.close(resolve));
   return port;
 }
-async function start(root, port) {
+async function start(root, port, args = []) {
   captured = "";
-  child = spawn(path.join(root, "runtime/node.exe"), [path.join(root, "scripts/start-installed.mjs"), "--no-browser"], {
+  child = spawn(path.join(root, "runtime/node.exe"), [path.join(root, "scripts/start-installed.mjs"), "--no-browser", ...args], {
     cwd: os.tmpdir(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
     env: { ...process.env, SHIFTMGMT_PORT: String(port), SHIFTMGMT_CHROME_PATH: chrome.path, DATABASE_PATH: path.join(work, "must-not-use.sqlite"), NODE_ENV: "development" }
   });
@@ -74,9 +75,12 @@ async function start(root, port) {
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`설치본 시작 실패(rc=${child.exitCode}). 비밀번호가 포함된 출력은 저장하지 않았습니다.`);
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1000) });
+      const config = JSON.parse(readFileSync(path.join(root, "installation.json"), "utf8"));
+      const owner = JSON.parse(readFileSync(path.join(config.dataRoot, "launcher.lock"), "utf8"));
+      const actualPort = owner.port ?? port;
+      const response = await fetch(`http://127.0.0.1:${actualPort}/api/health`, { signal: AbortSignal.timeout(1000) });
       const health = await response.json();
-      if (response.ok && health.ok && captured.includes("프로그램을 끝내려면")) return health.data;
+      if (response.ok && health.ok && captured.includes("프로그램을 끝내려면")) return { ...health.data, port: actualPort };
     } catch { /* 시작 대기 */ }
     await new Promise(resolve => setTimeout(resolve, 200));
   }
@@ -245,8 +249,76 @@ try {
   await savedNote.waitFor();
   assert.equal(await savedNote.inputValue(), "새 PC 설치 시험");
   passed("재실행 후 버전별 관리자 패치 기록 유지");
+  const settings = await page.evaluate(() => window.appBridge.getAppSettings());
+  assert.equal(settings.ok, true);
+  const backupDir = path.join(settings.data.databaseBackupDir, "json");
+  const relativeBackup = path.relative(data, backupDir);
+  assert.ok(relativeBackup && !relativeBackup.startsWith("..") && !path.isAbsolute(relativeBackup));
+  mkdirSync(path.dirname(backupDir), { recursive: true });
+  const logout = page.getByRole("button", { name: "로그아웃", exact: true });
+  const choices = page.getByRole("dialog", { name: "종료하기 전에 백업할까요?" });
+  await logout.click();
+  for (const name of ["저장 후 닫기", "저장 안하고 닫기", "취소"]) {
+    assert.ok(await choices.getByRole("button", { name, exact: true }).isVisible());
+  }
+  await choices.getByRole("button", { name: "취소" }).click();
+  assert.ok((await page.evaluate(() => window.appBridge.getSession())).data);
+  assert.ok(!existsSync(backupDir));
+  writeFileSync(backupDir, "백업 경로 실패 시험", { flag: "wx" });
+  await logout.click();
+  await choices.getByRole("button", { name: "저장 후 닫기", exact: true }).click();
+  await choices.getByText(/백업 파일을 저장하지 못해/).waitFor();
+  assert.ok((await page.evaluate(() => window.appBridge.getSession())).data);
+  await page.screenshot({ path: path.join(work, "logout-backup-retry.png") });
+  unlinkSync(backupDir);
+  async function exitUsing(action) {
+    const exited = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("종료 시간 초과")), 12000);
+      child.once("exit", code => { clearTimeout(timer); resolve(code); });
+    });
+    const [,code] = await Promise.all([action(), exited]);
+    assert.equal(code, 0);
+    assert.ok(!existsSync(path.join(data, "launcher.lock")));
+    child = undefined;
+  }
+  await exitUsing(() => choices.getByRole("button", { name: "저장 후 닫기", exact: true }).click());
+  const backups = () => readdirSync(backupDir).filter(name => name.endsWith(".json"));
+  assert.equal(backups().length, 1);
+  const saved = JSON.parse(readFileSync(path.join(backupDir, backups()[0]), "utf8"));
+  assert.equal(saved.purpose, "logout");
+  assert.ok(saved.tables.employees && saved.tables.app_setting_entries);
   await context.close();
-  await stop();
+  passed("로그아웃 세 선택·취소 후 세션 유지·백업 실패 후 재시도·실제 JSON 한 개와 종료");
+
+  occupiedPort = createServer(socket => socket.end());
+  await new Promise(resolve => occupiedPort.listen(0, "127.0.0.1", resolve));
+  const preferred = occupiedPort.address().port;
+  const fallback = await start(target, preferred);
+  assert.notEqual(fallback.port, preferred);
+  const progressFile = path.join(work, "duplicate-fallback.jsonl");
+  const reopen = spawnSync(path.join(target, "runtime/node.exe"), [
+    path.join(target, "scripts/start-installed.mjs"), "--progress-file", progressFile, "--no-browser", "--skip-update"
+  ], { env: { ...process.env, SHIFTMGMT_PORT: String(preferred) }, windowsHide: true, timeout: 20000 });
+  assert.equal(reopen.status, 0);
+  const reused = JSON.parse(readFileSync(progressFile, "utf8").trim().split("\n").at(-1));
+  assert.equal(reused.status, "existing");
+  assert.equal(reused.url, `http://127.0.0.1:${fallback.port}/`);
+  const refresh = ps("& (Join-Path $env:SM_TARGET 'scripts/desktop-launcher.ps1') -InstallRoot $env:SM_TARGET -DesktopDirectory $env:SM_DESKTOP -RefreshOnly; exit $LASTEXITCODE",
+    { SM_TARGET: target, SM_DESKTOP: desktop, SHIFTMGMT_PORT: String(preferred) });
+  assert.equal(refresh.status, 0);
+  assert.equal(JSON.parse(readFileSync(path.join(data, "launcher.lock"), "utf8")).pid, child.pid);
+  context = await browser.newContext();
+  page = await context.newPage();
+  await page.goto(reused.url);
+  await page.locator("#login-id").fill("admin");
+  await page.locator("#login-password").fill(nextPassword);
+  await page.getByRole("button", { name: "로그인", exact: true }).click();
+  await page.getByRole("button", { name: "로그아웃", exact: true }).click();
+  await exitUsing(() => page.getByRole("button", { name: "저장 안하고 닫기", exact: true }).click());
+  assert.equal(backups().length, 1);
+  assert.ok(occupiedPort.listening);
+  await context.close();
+  passed("기본 포트 점유·다른 포트 로그인·같은 실행 재연결·바로가기 갱신·백업 생략 종료");
   if (setupExe) {
     const databasePath = path.join(data, "data/shiftmgmt.sqlite");
     const before = sha256(readFileSync(databasePath));
@@ -265,6 +337,7 @@ try {
   console.error(`INSTALL_SMOKE_FAILED ${error.message}\nPrivate evidence: ${work}`);
   process.exitCode = 1;
 } finally {
+  if (occupiedPort?.listening) occupiedPort.close();
   if (browser) await browser.close();
   if (child && child.exitCode === null) { try { await stop(); } catch { child.kill(); } }
   if (setupExe && !uninstalledTestCopy && existsSync(path.join(metadataDir, "unins000.exe"))) uninstallTestCopy();

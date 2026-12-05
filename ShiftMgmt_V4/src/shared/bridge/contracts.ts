@@ -1072,7 +1072,10 @@ export interface AuthBridge {
   recoverAdminAccount: (
     input: AccountRecoveryInput
   ) => Promise<BridgeResult<AccountRecoveryResult>>;
-  signOut: () => Promise<BridgeResult<null>>;
+  signOut: {
+    (): Promise<BridgeResult<null>>;
+    (options: { closeApplication: true; backup: boolean }): Promise<BridgeResult<{ applicationClosed: boolean }>>;
+  };
   getSession: () => Promise<BridgeResult<AuthSession | null>>;
 }
 
@@ -1350,8 +1353,17 @@ export interface AllowanceBridge {
   listAllowanceProposalApprovals: () => Promise<BridgeResult<AllowanceProposalApprovalRecord[]>>;
 }
 
+export interface PerformanceRefreshInfo {
+  revision: string;
+  dutyRevision: string;
+  pendingCount: number;
+  watch?: Pick<FileWatchStatusSnapshot, "isRunning" | "pendingDir" | "lastErrorMessage">;
+}
+
+export type PerformanceSyncStatus = PerformanceFileSyncStateSnapshot & { refresh?: PerformanceRefreshInfo };
+
 export interface PerformanceBridge {
-  getPerformanceSyncState: () => Promise<BridgeResult<PerformanceFileSyncStateSnapshot>>;
+  getPerformanceSyncState: (options?: { includeRefresh: true; observeFiles?: boolean }) => Promise<BridgeResult<PerformanceSyncStatus>>;
   getPerformanceStartupRecoveryStatus: () => Promise<
     BridgeResult<PerformanceStartupRecoveryStatusSnapshot>
   >;

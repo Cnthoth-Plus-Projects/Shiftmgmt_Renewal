@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import * as backupService from "../../services/database-backup-service";
 import { CORE_CHANNELS } from "../../../shared/bridge/channel-contracts";
 import type { AuthSession } from "../../../shared/domain/model";
 import type { DialogBridge } from "../api-types";
@@ -35,6 +36,37 @@ describe("core-routes", () => {
     }
   });
 
+
+  it("requires an active session for exit, keeps it on backup errors, and supports an operator backup", async () => {
+    const manager = new SessionManager();
+    const registry = new RouteRegistry(manager);
+    registerCoreRoutes(registry, manager);
+    const requestApplicationExit = vi.fn();
+    const context = {
+      headers: {}, signal: new AbortController().signal, version: "test", dataDir: "test-data",
+      dialogBridge: { showDialog: vi.fn(), dispose: vi.fn() }, requestApplicationExit
+    };
+    const choice = [{ closeApplication: true, backup: true }];
+    const prepare = vi.spyOn(backupService, "prepareApplicationExit");
+    const signOut = vi.spyOn(manager, "handleSignOut");
+    try {
+      expect((await registry.dispatch("auth:sign-out", choice, context))?.status).toBe(401);
+      expect(prepare).not.toHaveBeenCalled();
+      const session: AuthSession = { userId: "operator", loginId: "operator", displayName: "운영자", role: "operator",
+        issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(), passwordChangeRequired: false };
+      vi.spyOn(manager, "requireOperationalSession").mockReturnValue({ ok: true, session });
+      prepare.mockRejectedValueOnce(new Error("저장 불가")).mockResolvedValueOnce(undefined);
+      expect((await registry.dispatch("auth:sign-out", choice, context))?.body).toMatchObject({ ok: false, errorCode: "EXIT_BACKUP_FAILED" });
+      expect(signOut).not.toHaveBeenCalled();
+      expect(requestApplicationExit).not.toHaveBeenCalled();
+      expect((await registry.dispatch("auth:sign-out", choice, context))?.body).toEqual({ ok: true, data: { applicationClosed: true } });
+      expect(signOut).toHaveBeenCalledOnce();
+      expect(requestApplicationExit).toHaveBeenCalledOnce();
+      expect(prepare).toHaveBeenCalledWith(context.dataDir, true);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 
   it("handles D5 update state channels and records activity only for check-for-update (R5, N6)", async () => {
     const mockSession: AuthSession = {

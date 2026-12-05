@@ -287,6 +287,7 @@ async function main() {
     const logoutBtn = page.locator(".btn-logout");
     if (await logoutBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
       await logoutBtn.click();
+      await page.locator('#exit-without-backup').click();
     }
     const idInput = page.locator("#login-id");
     await idInput.waitFor({ state: "visible", timeout: 10000 });
@@ -330,6 +331,7 @@ async function main() {
     const previewUrl = `${targetUrl}?developmentPreview=1`;
     // 기존 UI-03-DEV-LOGIN 계약: 로그아웃/새 브라우저에서도 하단 자동입력으로 정상 로그인.
     await page.locator(".btn-logout").click();
+    await page.locator('#exit-without-backup').click();
     await page.locator("#btn-development-autofill").waitFor({state:"visible"});
     await page.goto(targetUrl, {waitUntil:"networkidle"});
     await page.locator("#btn-development-autofill").waitFor({state:"visible"});

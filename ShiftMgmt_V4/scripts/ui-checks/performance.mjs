@@ -258,10 +258,11 @@ async function run() {
   const take=r=>{assert.ok(r?.ok,r?.message);return r.data;};
   const rows=async(scope="pending")=>take(await api("listPerformanceOverview",{scheduleMonth:"2026-05",approvalScope:scope})).groups.flatMap(g=>g.rows);
   const ready=()=>page.waitForFunction(()=>document.querySelector('.performance-screen')?.getAttribute('aria-busy')==='false');
-  const open=async()=>{await page.locator('button[data-id="performance-intake"]').click();await ready();};
-  const refresh=async()=>{await page.locator('#btn-perf-reparse').click();await ready();};
+  const enter=async()=>{await page.locator('button[data-id="performance-intake"]').click();await ready();};
+  const refresh=async()=>{await page.getByRole('button',{name:'조회',exact:true}).click();await ready();};
+  const open=async()=>{await enter();await refresh();};
   const clear=async()=>{await page.locator('#perf-tab-all').click();await ready();await page.locator('#perf-filter-status').selectOption('all');await page.locator('#perf-filter-site').selectOption('all');await page.locator('#perf-filter-search').fill('');};
-  const select=async row=>{await clear();await page.locator('#perf-filter-scope').selectOption(row.sourceDirectoryType==='approved'?'approved':'pending');await ready();await page.locator('#perf-filter-search').fill(row.entry.employeeCode);let found=false;for(let n=0;n<30;n++){found=await page.evaluate(id=>{const e=[...document.querySelectorAll('.perf-data-row')].find(x=>x.dataset.rowId===id);if(e)e.click();return !!e;},row.rowId);if(found)break;const next=page.locator('#btn-perf-table-next');if(await next.isDisabled())break;await next.click();}assert.ok(found,'row reachable '+row.rowId);};
+  const select=async row=>{await clear();await page.locator('#perf-filter-scope').selectOption(row.sourceDirectoryType==='approved'?'approved':'pending');await page.locator('#perf-filter-search').fill(row.entry.employeeCode);await refresh();let found=false;for(let n=0;n<30;n++){found=await page.evaluate(id=>{const e=[...document.querySelectorAll('.perf-data-row')].find(x=>x.dataset.rowId===id);if(e)e.click();return !!e;},row.rowId);if(found)break;const next=page.locator('#btn-perf-table-next');if(await next.isDisabled())break;await next.click();}assert.ok(found,'row reachable '+row.rowId);};
   const neg=(id,evidence)=>{expectedRejections[id]=true;negativeEvidence[id]=evidence;};
   const step=async(id,fn)=>{if(focusIDs.size&&!focusIDs.has(id))return;const result=await fn();observations[id]=result||{verified:true};if(result?.blocked)blockedScenarios.push({id,reason:result.blocked});else completedScenarios.push(id);process.stdout.write(id+' '+(result?.blocked?'BLOCKED':'PASS')+'\n');};
   const count=async()=>take(await api('listCalculationResults')).length;
@@ -269,8 +270,48 @@ async function run() {
   await open();
   if(isPreview){const preview={url:targetUrl,userDataDir,resourcesDir,out:resolvedOut,helperPid:process.pid,fixture:fixtureResult};fs.writeFileSync(path.join(resolvedOut,'preview.json'),JSON.stringify(preview,null,2));await page.screenshot({path:path.join(capturesDir,'preview.png')});process.stdout.write('[PREVIEW_READY] '+JSON.stringify({url:targetUrl,out:resolvedOut})+'\n');await new Promise(()=>{});}
   await step("S21", () => verifyPerformanceGuidance({page, fixture: fixtureResult, isolatedRoot: userDataDir, rows, select, ready, open}));
-  await step('S01',async()=>{await page.locator('button[data-id="workforce"]').click();await page.locator('#workforce-root').waitFor();await open();assert.ok(await page.locator('#perf-kpi-container').isVisible());});
-  await step('S02',async()=>{const dims=[];for(const size of [{width:1707,height:825},{width:1920,height:945}]){await page.setViewportSize(size);const a=await page.locator('#perf-table-container').boundingBox(),b=await page.locator('#perf-detail-container').boundingBox();assert.ok(Math.abs(a.y-b.y)<=2&&Math.abs(a.y+a.height-b.y-b.height)<=2);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));dims.push({size,a,b});}await page.setViewportSize({width:1707,height:825});await page.screenshot({path:path.join(capturesDir,'layout.png')});return dims;});
+  await step("S01", async () => {
+    await page.locator('button[data-id="workforce"]').click();
+    await page.locator("#workforce-root").waitFor();
+    await enter();
+    const calls = [];
+    const record = req => { if (new URL(req.url()).pathname.startsWith("/api/")) calls.push(req.url()); };
+    page.on("request", record);
+    try {
+      assert.equal(await page.locator(".perf-data-row").count(), 0);
+      await page.getByRole("heading", {name:"실적을 조회해 주세요"}).waitFor();
+      assert.equal(await page.locator("#kpi-total .perf-kpi-card-value").textContent(), "—");
+      await page.waitForTimeout(3000);
+      assert.deepEqual(calls, []);
+    } finally { page.off("request", record); }
+    await page.setViewportSize({width:390,height:820});
+    assert.ok(await page.locator("#btn-perf-query").isVisible());
+    await page.setViewportSize({width:1707,height:825});
+    await refresh();
+    const toggle = page.locator('button[aria-controls~="perf-kpi-container"]');
+    const folded = await toggle.getAttribute("aria-expanded") === "false";
+    if (folded) await toggle.click();
+    assert.ok(await page.locator("#perf-kpi-container").isVisible());
+    if (folded) await toggle.click();
+  });
+  await step("S02", async () => {
+    const dims = [];
+    for (const size of [{width:1707,height:825}, {width:1920,height:945}]) {
+      await page.setViewportSize(size);
+      const result = await page.evaluate(async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+        return {a:rect("#perf-table-container"), b:rect("#perf-detail-container"), overflow:document.documentElement.scrollWidth - innerWidth};
+      });
+      const {a,b} = result;
+      assert.ok(Math.abs(a.y-b.y)<=2 && Math.abs(a.bottom-b.bottom)<=2, JSON.stringify({size,a,b}));
+      assert.ok(result.overflow<=0);
+      dims.push({size,a,b});
+    }
+    await page.setViewportSize({width:1707,height:825});
+    await page.screenshot({path:path.join(capturesDir,"layout.png")});
+    return dims;
+  });
   await step('S03',async()=>{
     await clear();await page.locator('#perf-filter-scope').selectOption('pending');await ready();
     const expected=(await rows()).map(r=>r.rowId).sort(),seen=[];
@@ -283,7 +324,15 @@ async function run() {
     const detailBody = await page.locator('.perf-detail-body').elementHandle();
     await search.focus();
     const scrollBefore = await detailBody.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
-    await page.waitForTimeout(11000); // More than two real five-second refresh intervals.
+    const idleRequests = [];
+    const countRequest = request => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.startsWith("/api/")) idleRequests.push(pathname);
+    };
+    page.on("request", countRequest);
+    try { await page.waitForTimeout(15000); }
+    finally { page.off("request", countRequest); }
+    assert.deepEqual(idleRequests, [], "the performance screen and footer must wait for an explicit query");
     assert.ok(await search.evaluate(el => el.isConnected && el === document.activeElement), 'background refresh must keep the active filter control');
     assert.ok(await detailBody.evaluate((el, offset) => el.isConnected && el.scrollTop === offset, scrollBefore), 'a reader must keep their place in unchanged details');
     await ready();
@@ -321,12 +370,82 @@ async function run() {
     const colorAfter=await colorHandle.jsonValue();
     fs.writeFileSync(path.join(resolvedOut,'s03-color-timing.json'),JSON.stringify({before:colorBefore,after:colorAfter,expected:'rgb(232, 245, 238)'},null,2));
     assert.equal(colorAfter,'rgb(232, 245, 238)');
-    return {rows:seen.length,pollingPageRetained:true,resizeSelectionRetained:true,configuredName:'1근',configuredColor:'D'};
+    return {rows:seen.length,idleRequests,idlePageRetained:true,resizeSelectionRetained:true,configuredName:'1근',configuredColor:'D'};
   });
   await step('S04',async()=>{const a=await page.locator('#perf-table-container').boundingBox();await page.locator('.perf-group-row').first().click();assert.ok(await page.locator('.perf-group-toggle-icon.collapsed').count());await page.locator('.perf-group-row').first().click();const b=await page.locator('#perf-table-container').boundingBox();assert.equal(a.height,b.height);});
-  await step('S05',async()=>{await page.locator('#perf-filter-site').selectOption('판교연구센터');for(const tab of ['holiday','substitute','overtime','all']){await page.locator('#perf-tab-'+tab).click();await ready();assert.equal(await page.locator('#perf-filter-site').inputValue(),'판교연구센터');}await setAdditionalFiltersOpen(page,true);await page.locator('#perf-filter-density').selectOption('compact');assert.ok(await page.locator('.density-compact').count());await page.locator('#perf-filter-density').selectOption('normal');await setAdditionalFiltersOpen(page,false);await clear();});
-  await step('S06',async()=>{await page.locator('#perf-filter-search').fill('없는사번999');assert.equal(await page.locator('.perf-data-row').count(),0);await page.locator('#perf-filter-search').fill('');const original=await page.evaluate(()=>{window.__ui05Calc=window.appBridge.listCalculationResults;window.appBridge.listCalculationResults=async()=>({ok:false,errorCode:'UI_TEST',message:'수당 조회 시험 오류'});return true;});assert.ok(original);await refresh();assert.ok((await page.locator('#perf-table-container').innerText()).includes('수당 조회에 실패'));await page.evaluate(()=>window.appBridge.listCalculationResults=window.__ui05Calc);await refresh();assert.ok(await page.locator('.perf-data-row').count());return {failureVisible:true,recovered:true};});
-  await step('S07',async()=>{const actual=take(await api('getFileWatchStatus'));await page.locator('#btn-perf-intake-status').click();assert.ok((await page.locator('.perf-dialog-content').innerText()).includes(actual.isRunning?'감시 실행 중':'감시 정지'));await page.keyboard.press('Tab');await page.keyboard.press('Escape');assert.equal(await page.locator('.perf-modal-backdrop').count(),0);return {running:actual.isRunning};});
+  await step('S05',async()=>{await page.locator('#perf-filter-site').selectOption('판교연구센터');for(const tab of ['holiday','substitute','overtime','all']){await page.locator('#perf-tab-'+tab).click();await refresh();assert.equal(await page.locator('#perf-filter-site').inputValue(),'판교연구센터');}await setAdditionalFiltersOpen(page,true);await page.locator('#perf-filter-density').selectOption('compact');assert.ok(await page.locator('.density-compact').count());await page.locator('#perf-filter-density').selectOption('normal');await setAdditionalFiltersOpen(page,false);await clear();});
+  await step("S06", async () => {
+    await clear(); await refresh();
+    const search = page.locator("#perf-filter-search");
+    const first = await page.locator(".perf-data-row").first().getAttribute("data-row-id");
+    const name = await page.locator(".perf-data-row").first().locator("td").nth(3).innerText();
+    const before = await page.locator(".perf-footer-info").innerText();
+    const requests = [];
+    const record = req => { const url = new URL(req.url()); if (url.pathname.startsWith("/api/")) requests.push(url.pathname); };
+    page.on("request", record);
+    try {
+      await search.fill("없는사번999");
+      await page.locator("#perf-filter-scope").selectOption("approved");
+      await page.locator("#perf-tab-overtime").click();
+      await page.waitForTimeout(2700);
+      assert.deepEqual(requests, []);
+      assert.equal(await page.locator(".perf-data-row").first().getAttribute("data-row-id"), first);
+      assert.equal(await page.locator(".perf-footer-info").innerText(), before);
+      await search.press("Enter"); await ready();
+      assert.ok(requests.includes("/api/performance:list-overview"));
+      assert.equal(await page.locator(".perf-data-row").count(), 0);
+      assert.match(await page.locator("#perf-workflow-guide").innerText(), /검색 조건/);
+      await page.locator("#perf-tab-all").click();
+      await page.locator("#perf-filter-scope").selectOption("pending");
+      await search.fill("");
+      assert.equal(await page.locator(".perf-data-row").count(), 0);
+      await refresh();
+      assert.ok(await page.locator(".perf-data-row").count());
+      await search.fill(name); await search.press("Enter"); await ready();
+      assert.ok((await page.locator(".perf-data-row").count()) > 0);
+      assert.equal(await page.locator(".perf-data-row").first().locator("td").nth(3).innerText(), name);
+      await search.fill(""); await refresh();
+    } finally { page.off("request", record); }
+    const overviewPath = "**/api/performance:list-overview";
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    let reads = 0;
+    const pauseFirst = async route => { if (++reads === 1) await held; await route.continue(); };
+    await page.route(overviewPath, pauseFirst);
+    try {
+      const started = page.waitForRequest(overviewPath);
+      await search.fill(name); await search.press("Enter"); await started;
+      await search.press("Enter");
+      await search.fill("다음 조회에 사용할 검색어");
+      release(); await ready();
+      assert.equal(reads, 1, "a second Enter on the same pending query must not repeat it");
+      assert.equal(await search.inputValue(), "다음 조회에 사용할 검색어");
+      assert.equal(await page.locator(".perf-data-row").first().locator("td").nth(3).innerText(), name);
+    } finally { release(); await page.unroute(overviewPath, pauseFirst); }
+    await search.fill("");
+    await page.evaluate(() => {
+      window.__ui05Calc = window.appBridge.listCalculationResults;
+      window.appBridge.listCalculationResults = async () => ({ok:false,errorCode:"UI_TEST",message:"수당 조회 시험 오류"});
+    });
+    await refresh();
+    assert.match(await page.locator("#perf-table-container").innerText(), /수당 조회에 실패/);
+    await page.evaluate(() => { window.appBridge.listCalculationResults = window.__ui05Calc; });
+    await page.getByRole("button", {name:"다시 조회"}).click(); await ready();
+    assert.ok(await page.locator(".perf-data-row").count());
+    return {draftHeld:true, enterApplied:true, nameSearch:true, queryApplied:true, duplicateSuppressed:true, failureVisible:true, recovered:true};
+  });
+  await step("S07", async () => {
+    const actual = take(await api("getFileWatchStatus"));
+    await page.locator("#btn-perf-intake-status").click();
+    const dialog = page.getByRole("dialog", { name: "실적 엑셀 접수" });
+    const status = dialog.locator("details.intake-status");
+    if (!await status.evaluate(el => el.open)) await status.locator("summary").click();
+    assert.ok((await status.innerText()).includes(actual.isRunning ? "감시 실행 중" : "감시 정지"));
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    return { running: actual.isRunning };
+  });
   await step('S08',async()=>{const all=[...await rows(),...await rows('approved')],predicates={approved:r=>r.approvalStatus==='approved',pending:r=>r.approvalStatus==='pending',rejected:r=>r.approvalStatus==='rejected',reapprovalPending:r=>r.reapprovalStatus==='pending'&&r.needsReapproval,reapprovalCompleted:r=>r.reapprovalStatus==='completed',locked:r=>r.isChangeLocked,nonpayable:r=>r.approvalStatus==='non-payable',holiday:r=>r.entry.section==='legal-holiday'};for(const [name,pred]of Object.entries(predicates)){const r=all.find(pred);assert.ok(r,'real fixture '+name);await select(r);assert.ok(await page.locator('#perf-detail-container .perf-badge').count());}return Object.fromEntries(Object.entries(predicates).map(([n,p])=>[n,all.filter(p).length]));});
   await step('S09',async()=>{const calc=take(await api('listCalculationResults'))[0],all=[...await rows(),...await rows('approved')],r=all.find(x=>x.fileId===calc.fileId&&x.entryId===calc.entryId);assert.ok(r);await select(r);const text=await page.locator('#perf-detail-container').innerText();assert.ok(text.includes(r.entry.employeeCode)&&text.includes(calc.snapshot.totalAllowanceAmount.toLocaleString('ko-KR')));return {entry:r.entryId,amount:calc.snapshot.totalAllowanceAmount};});
   await step('S10',async()=>{const r=(await rows()).find(r=>r.reapprovalStatus==='completed');assert.ok(r);await select(r);const c=take(await api('getPerformanceComparison',{fileId:r.fileId,entryId:r.entryId}));assert.ok(c.approvedRecord);await page.locator('#btn-perf-compare').click();await page.locator('#perf-compare-title').waitFor();assert.ok((await page.locator('.perf-dialog-content').innerText()).includes(r.entry.employeeName));await page.keyboard.press('Escape');await page.locator('#btn-perf-history').click();await page.locator('#perf-history-title').waitFor();assert.ok((await page.locator('.perf-dialog-content').innerText()).includes(r.entry.employeeName));await page.keyboard.press('Escape');});
@@ -339,7 +458,7 @@ async function run() {
     await select(r);assert.equal(await page.locator('#btn-perf-reject').count(),0);
     assert.ok((await page.locator('#perf-correction-help').innerText()).includes('원본 엑셀'));
     assert.ok((await page.locator('#perf-correction-help').innerText()).includes('다시 읽기'));
-    assert.ok(await page.locator('#btn-perf-reparse').isVisible());assert.ok(await page.locator('#btn-perf-open-file').isVisible());
+    assert.ok(await page.locator('#btn-perf-query').isVisible());assert.ok(await page.locator('#btn-perf-open-file').isVisible());
     assert.equal(await page.evaluate(()=>window.__ui05RejectAttempts),0);assert.equal(await count(),before);
     assert.deepEqual(take(await api('listApprovalHistory')),historyBefore);
     const response=await api('rejectPendingFile',{fileId:r.fileId,entryId:r.entryId,rejectionReason:'증빙 확인 필요'});
@@ -407,11 +526,21 @@ async function run() {
   });
   await step('S16',async()=>{const all=[...await rows(),...await rows('approved')],locked=all.find(r=>r.isChangeLocked);assert.ok(locked);const n=await count();for(const [method,input]of [['approvePendingFile',{fileId:locked.fileId,entryId:locked.entryId}],['returnApprovedFileToPending',{fileId:locked.fileId,reason:'품의 잠금 검증'}],['hideApprovedRow',{approvalId:locked.latestApprovalId}]]){const res=await api(method,input);assert.equal(res.ok,false);negativeEvidence[method]=res.errorCode;}assert.equal(await count(),n);neg('N07',{lockedOperationsBlocked:true});const r=(await rows('approved')).find(r=>r.approvalStatus==='approved'&&!r.isChangeLocked);assert.ok(r);await select(r);const detail=take(await api('getPerformanceFileDetail',{fileId:r.fileId}));assert.ok(underTemp(detail.filePath));const away=detail.filePath+'.ui05-test-away';fs.renameSync(detail.filePath,away);try{await page.locator('#btn-perf-open-file').click();await page.locator('#btn-notice-confirm').waitFor();assert.ok((await page.locator('.perf-dialog-content').innerText()).includes('파일'));await page.locator('#btn-notice-confirm').click();neg('N10',{missingSourceReported:true});}finally{fs.renameSync(away,detail.filePath);}const calcBefore=await count();assert.ok(await page.locator('#btn-perf-hide-row').isDisabled());const denied=await api('hideApprovedRow',{approvalId:r.latestApprovalId});assert.equal(denied.errorCode,'PERFORMANCE_ALLOWANCE_HISTORY_EXISTS');assert.equal(await count(),calcBefore);assert.ok(fs.existsSync(detail.filePath));return {blocked:'Existing API blocks hiding calculated approvals.',code:denied.errorCode};});
   await step('S17',async()=>{const r=(await rows()).find(r=>r.canApprove);assert.ok(r);const results=[];for(const role of ['operator','planner']){const password='Ui05!'+crypto.randomUUID()+'a7',loginId='ui05-'+role;take(await api('saveOperationUser',{loginId,displayName:'시험 '+role,role,status:'active',password}));take(await api('signOut'));await performLogin(loginId,password);await open();await page.locator("#btn-perf-intake-status").click();await page.getByRole("button",{name:"폴더 위치 요청문 복사"}).click();assert.equal(await page.getByLabel("실적 대기 폴더 경로").count(),0);await page.locator("#btn-intake-ok").click();await select(r);assert.ok(await page.locator('#btn-perf-approve').isDisabled());const before=await count(),res=await api('approvePendingFile',{fileId:r.fileId,entryId:r.entryId});assert.equal(res.errorCode,'AUTH_FORBIDDEN');assert.equal(await count(),before);results.push({role,code:res.errorCode});take(await api('signOut'));await performLogin(adminCreds.loginId,adminPassword);await open();}neg('N01',results);});
-  await step('S18',async()=>{const r=(await rows()).find(r=>r.canApprove);await select(r);await page.locator('#btn-perf-approve').click();await page.evaluate(()=>document.querySelector('button[data-id="workforce"]').click());await page.locator('#workforce-root').waitFor();assert.equal(await page.locator('.perf-modal-backdrop').count(),0);await open();await select(r);await page.evaluate(()=>{const fn=window.appBridge.getPerformanceComparison.bind(window.appBridge);window.appBridge.getPerformanceComparison=async p=>{const result=await fn(p);await new Promise(resolve=>window.__releaseCompare=resolve);return result;};});await page.locator('#btn-perf-compare').click();await page.waitForFunction(()=>typeof window.__releaseCompare==='function');await page.evaluate(()=>document.querySelector('button[data-id="workforce"]').click());await page.evaluate(()=>window.__releaseCompare());await page.locator('#workforce-root').waitFor();assert.equal(await page.locator('.perf-modal-backdrop').count(),0);await page.reload();await page.locator('.btn-logout').waitFor();await open();take(await api('signOut'));await page.locator('#btn-perf-reparse').click();await page.locator('#login-id').waitFor();await performLogin(adminCreds.loginId,adminPassword);await open();neg('N11',{actionClosed:true,lateComparisonIgnored:true,expiredSessionLoggedOut:true});});
-  await step('S19',async()=>{await page.locator('#btn-perf-intake-status').click();for(let i=0;i<5;i++)await page.keyboard.press('Tab');await page.keyboard.press('Escape');assert.equal(await page.locator('.perf-modal-backdrop').count(),0);const pool=(await rows()).find(r=>r.approvalStatus==='non-payable');assert.ok(pool);const before=await count(),res=await api('approvePendingFile',{fileId:pool.fileId,entryId:pool.entryId});assert.equal(res.ok,false);assert.equal(await count(),before);neg('N08',{excludedPoolCode:res.errorCode});const settings=take(await api('getAppSettings')),bad=path.join(settings.pendingDir,'2026_05_잘못된원본.xlsx');assert.ok(underTemp(bad));fs.writeFileSync(bad,'not an Excel workbook');const snapshot=take(await api('listPerformanceOverview',{scheduleMonth:'2026-05',forceReparse:true}));assert.ok(snapshot.syncIssues.some(i=>i.fileName==='2026_05_잘못된원본.xlsx'));const signatures=take(await api('listCalculationResults')).map(c=>c.signature);assert.equal(new Set(signatures).size,signatures.length);await refresh();await page.locator('#btn-perf-intake-status').click();assert.ok((await page.locator('.perf-intake-issues').innerText()).includes('2026_05_잘못된원본.xlsx'));await page.keyboard.press('Escape');neg('N09',{invalidWorkbookReported:true,uniquePaidSignatures:signatures.length});const f=fixtureResult.createdExcelFiles.find(f=>fs.existsSync(f.filePath));assert.ok(f&&underTemp(f.filePath));const book=new ExcelJS.Workbook();await book.xlsx.readFile(f.filePath);book.worksheets[0].getCell('BH35').value='<img src=x onerror="window.__ui05Xss=1">';await book.xlsx.writeFile(f.filePath);await refresh();await page.locator('#perf-filter-search').fill('<img');const text=await page.locator('#perf-table-container').innerText();assert.ok(text.includes('<img'));assert.equal(await page.locator('#perf-table-container img').count(),0);assert.equal(await page.evaluate(()=>window.__ui05Xss),undefined);neg('N12',{literalMarkup:true,execution:false});await clear();});
+  await step('S18',async()=>{const r=(await rows()).find(r=>r.canApprove);await select(r);await page.locator('#btn-perf-approve').click();await page.evaluate(()=>document.querySelector('button[data-id="workforce"]').click());await page.locator('#workforce-root').waitFor();assert.equal(await page.locator('.perf-modal-backdrop').count(),0);await open();await select(r);await page.evaluate(()=>{const fn=window.appBridge.getPerformanceComparison.bind(window.appBridge);window.appBridge.getPerformanceComparison=async p=>{const result=await fn(p);await new Promise(resolve=>window.__releaseCompare=resolve);return result;};});await page.locator('#btn-perf-compare').click();await page.waitForFunction(()=>typeof window.__releaseCompare==='function');await page.evaluate(()=>document.querySelector('button[data-id="workforce"]').click());await page.evaluate(()=>window.__releaseCompare());await page.locator('#workforce-root').waitFor();assert.equal(await page.locator('.perf-modal-backdrop').count(),0);await page.reload();await page.locator('.btn-logout').waitFor();await open();take(await api('signOut'));await page.locator('#btn-perf-query').click();await page.locator('#login-id').waitFor();await performLogin(adminCreds.loginId,adminPassword);await open();neg('N11',{actionClosed:true,lateComparisonIgnored:true,expiredSessionLoggedOut:true});});
+  await step('S19',async()=>{await page.locator('#btn-perf-intake-status').click();for(let i=0;i<5;i++)await page.keyboard.press('Tab');await page.keyboard.press('Escape');assert.equal(await page.locator('.perf-modal-backdrop').count(),0);const pool=(await rows()).find(r=>r.approvalStatus==='non-payable');assert.ok(pool);const before=await count(),res=await api('approvePendingFile',{fileId:pool.fileId,entryId:pool.entryId});assert.equal(res.ok,false);assert.equal(await count(),before);neg('N08',{excludedPoolCode:res.errorCode});const settings=take(await api('getAppSettings')),bad=path.join(settings.pendingDir,'2026_05_잘못된원본.xlsx');assert.ok(underTemp(bad));fs.writeFileSync(bad,'not an Excel workbook');const snapshot=take(await api('listPerformanceOverview',{scheduleMonth:'2026-05',forceReparse:true}));assert.ok(snapshot.syncIssues.some(i=>i.fileName==='2026_05_잘못된원본.xlsx'));const signatures=take(await api('listCalculationResults')).map(c=>c.signature);assert.equal(new Set(signatures).size,signatures.length);await refresh();await page.locator('#btn-perf-intake-status').click();assert.ok((await page.locator('.perf-intake-issues').innerText()).includes('2026_05_잘못된원본.xlsx'));await page.keyboard.press('Escape');neg('N09',{invalidWorkbookReported:true,uniquePaidSignatures:signatures.length});const f=fixtureResult.createdExcelFiles.find(f=>fs.existsSync(f.filePath));assert.ok(f&&underTemp(f.filePath));const book=new ExcelJS.Workbook();await book.xlsx.readFile(f.filePath);book.worksheets[0].getCell('BH35').value='<img src=x onerror="window.__ui05Xss=1">';await book.xlsx.writeFile(f.filePath);await refresh();await page.locator('#perf-filter-search').fill('<img');await refresh();const text=await page.locator('#perf-table-container').innerText();assert.ok(text.includes('<img'));assert.equal(await page.locator('#perf-table-container img').count(),0);assert.equal(await page.evaluate(()=>window.__ui05Xss),undefined);neg('N12',{literalMarkup:true,execution:false});await clear();});
   await step('S20',async()=>{
     // Wage regressions use the docked detail; the current workforce layout docks above 1800px.
     await page.setViewportSize({width:1920,height:945});
+    const rereadFiles = async () => {
+      await page.locator('#btn-perf-intake-status').click();
+      const intake = page.getByRole('dialog', {name:'실적 엑셀 접수'});
+      await intake.getByRole('button', {name:'폴더를 열었어요 · 다음'}).click();
+      await intake.getByRole('button', {name:'파일을 넣었어요 · 다음'}).click();
+      const reparse = page.waitForRequest(req => new URL(req.url()).pathname === '/api/performance:list-overview'
+        && req.postDataJSON()?.[0]?.forceReparse === true);
+      await intake.getByRole('button', {name:'파일 읽고 결과 확인하기'}).click();
+      await reparse; await ready();
+    };
     // W05 uses a real approved XLSX source + public wage API + the screen's re-read action.
     const pendingRows=await rows();
     const clean=pendingRows.find(r=>r.canApprove&&r.entry.section==='overtime'&&pendingRows.filter(x=>x.fileId===r.fileId).every(x=>x.approvalStatus==='non-payable'||x.canApprove));
@@ -434,14 +563,17 @@ async function run() {
     const originalRate=archived.entry.hourlyRate,newRate=originalRate+1111;
     take(await api('saveEmployeeWageRate',{employeeId:employee.id,hourlyRate:newRate,effectiveFrom:archived.entry.workDate,reason:'W05 시급만 변경한 재읽기'}));
     if(path.resolve(source.filePath)!==path.resolve(pendingPath))fs.copyFileSync(source.filePath,pendingPath);
-    await clear();await page.locator('#perf-filter-scope').selectOption('pending');await ready();await refresh();
+    await clear();
+    await page.locator('#perf-filter-scope').selectOption('pending');
+    await refresh();
+    await rereadFiles();
     const current=(await rows()).find(r=>r.logicalKey===archived.logicalKey);
     fs.writeFileSync(path.join(resolvedOut,'w05-reread-evidence.json'),JSON.stringify({archived,current,comparison:current?take(await api('getPerformanceComparison',{fileId:current.fileId,entryId:current.entryId})):null},null,2));
     assert.ok(current);assert.equal(current.approvalStatus,'approved');assert.equal(current.needsReapproval,false);assert.equal(current.reapprovalStatus,'none');assert.equal(current.canApprove,false);assert.equal(current.entry.hourlyRate,originalRate);
     const comparison=take(await api('getPerformanceComparison',{fileId:current.fileId,entryId:current.entryId}));
     assert.equal(comparison.currentEntry.hourlyRate,newRate);assert.equal(comparison.approvedEntry.hourlyRate,originalRate);assert.equal(comparison.approvedCalculation.hourlyRate,originalRate);
     assert.deepEqual(take(await api('listApprovalHistory')),beforeHistory);assert.deepEqual(take(await api('listCalculationResults')),beforeCalculations);
-    const duplicate=await api('approvePendingFile',{fileId:current.fileId,entryId:current.entryId});assert.equal(duplicate.errorCode,'PERFORMANCE_ALREADY_APPROVED');
+    const duplicate=await api('approvePendingFile',{fileId:current.fileId,entryId:current.entryId,expectedPolicyFingerprint:current.entry.appliedPolicies?.fingerprint});assert.equal(duplicate.errorCode,'PERFORMANCE_ALREADY_APPROVED');
     await select(current);await page.locator('#btn-perf-approve').waitFor();assert.ok(await page.locator('#btn-perf-approve').isDisabled());
     assert.ok((await page.locator('#perf-detail-container').innerText()).includes(originalRate.toLocaleString('ko-KR')+'원'));
     const w05={originalRate,rereadRate:newRate,displayedRate:current.entry.hourlyRate,logicalKey:current.logicalKey,approvedSourceUnchanged:true,needsReapproval:false,approvalAndCalculationsUnchanged:true,duplicateCode:duplicate.errorCode,actualUiReparse:true};
@@ -504,7 +636,7 @@ async function run() {
     }finally{
       locker.stdin.end('\n');await Promise.race([new Promise(resolve=>locker.once('exit',resolve)),sleep(2000)]);if(locker.exitCode===null)locker.kill();
     }
-    await open();await refresh();
+    await open();await rereadFiles();
     raw=take(await api('getPerformanceFileDetail',{fileId:pendingTarget.fileId})).entries.find(e=>e.logicalKey===pendingTarget.logicalKey);assert.equal(raw.hourlyRate,failedRate);
     assert.deepEqual(take(await api('listApprovalHistory')),historyBeforeW06);assert.deepEqual(take(await api('listCalculationResults')),calculationsBeforeW06);
     const w06={logicalKey:pendingTarget.logicalKey,singleRate,bulkRate,failedRate,single:singleSaved.pendingPerformanceRefresh,bulk:bulkSaved.pendingPerformanceRefresh,locked:partialSaved.pendingPerformanceRefresh,actualUiBoth:true,noManualReparseBetweenSaves:true,realExclusiveSourceLock:true,cacheRetainedOnFailure:true,manualReparseAfterUnlock:true,approvedHistoryAndCalculationsUnchanged:true};
@@ -523,7 +655,7 @@ async function run() {
     assert.ok(invalidW08.invalidation);assert.equal(invalidW08.pendingPerformanceRefresh.status,'completed');assert.ok(invalidW08.pendingPerformanceRefresh.refreshedFileCount>=1);
     const gapRawW08=take(await api('getPerformanceFileDetail',{fileId:targetW08.fileId})).entries.find(e=>e.id===targetW08.entryId);assert.equal(gapRawW08.hourlyRate,undefined);
     assert.deepEqual(take(await api('listApprovalHistory')),historyW08);assert.deepEqual(take(await api('listCalculationResults')),calculationsW08);
-    const blockedW08=await api('approvePendingFile',{fileId:targetW08.fileId,entryId:targetW08.entryId});assert.equal(blockedW08.ok,false);
+    const blockedW08=await api('approvePendingFile',{fileId:targetW08.fileId,entryId:targetW08.entryId,expectedPolicyFingerprint:targetW08.entry.appliedPolicies?.fingerprint});assert.equal(blockedW08.ok,false);
     assert.deepEqual(take(await api('listCalculationResults')),calculationsW08);
     await page.screenshot({path:path.join(capturesDir,'w08-void-pending-result.png')});
     // W08 native preview stops here before dismissing the actual result notice.
@@ -549,7 +681,7 @@ async function run() {
     assert.ok(retiredW09.retirementChange);assert.equal(retiredW09.retirementChange.pendingPerformanceRefresh.status,'completed');assert.ok(retiredW09.retirementChange.pendingPerformanceRefresh.refreshedFileCount>=1);
     const unavailableW09=take(await api('getPerformanceFileDetail',{fileId:targetW09.fileId})).entries.find(e=>e.id===targetW09.entryId);assert.equal(unavailableW09.hourlyRate,undefined);
     assert.deepEqual(take(await api('listApprovalHistory')),historyW09);assert.deepEqual(take(await api('listCalculationResults')),calculationsW09);
-    const blockedW09=await api('approvePendingFile',{fileId:targetW09.fileId,entryId:targetW09.entryId,manualHourlyRate:20000,comment:'W09 퇴사일 이후 수동 우회 차단'});assert.equal(blockedW09.ok,false);assert.equal(blockedW09.errorCode,'PERFORMANCE_EMPLOYEE_RETIRED');
+    const blockedW09=await api('approvePendingFile',{fileId:targetW09.fileId,entryId:targetW09.entryId,expectedPolicyFingerprint:targetW09.entry.appliedPolicies?.fingerprint,manualHourlyRate:20000,comment:'W09 퇴사일 이후 수동 우회 차단'});assert.equal(blockedW09.ok,false);assert.equal(blockedW09.errorCode,'PERFORMANCE_EMPLOYEE_RETIRED');
     await page.screenshot({path:path.join(capturesDir,'w09-retirement-pending-result.png')});
     // W09 native preview stops here with the actual retirement result notice open.
     await page.locator('#btn-close-retirement-result').click();await page.waitForFunction(()=>document.querySelector('#e2-current-rate')?.textContent.includes('적용 중인 시급 없음'));await page.locator('#btn-edit-employee').click();
@@ -571,7 +703,7 @@ async function run() {
     const startW10=new Date(Date.parse(targetW10.entry.workDate+'T00:00:00Z')+2*86400000).toISOString().slice(0,10);await page.locator('#rehire-date').fill(startW10);await page.locator('#rehire-rate').fill('18500');await page.locator('#rehire-site').selectOption(siteW10);await page.waitForFunction(()=>document.querySelector('#rehire-group')?.disabled===false);await page.locator('#rehire-group').selectOption(groupW10);await page.locator('#rehire-next').click();
     const responseW10=page.waitForResponse(r=>r.url().includes('/api/employees:save')&&r.request().method()==='POST');await page.locator('#rehire-save').click();const savedW10=take(await(await responseW10).json());await page.locator('#modal-rehire-result').waitFor();assert.equal(savedW10.id,employeeW10.id);assert.equal(savedW10.hireDate,employeeW10.hireDate);assert.equal(savedW10.rehireChange.pendingPerformanceRefresh.status,'completed');
     const rawW10=take(await api('getPerformanceFileDetail',{fileId:targetW10.fileId})).entries.find(e=>e.id===targetW10.entryId);assert.equal(rawW10.hourlyRate,undefined);assert.deepEqual(take(await api('listApprovalHistory')),historyW10);assert.deepEqual(take(await api('listCalculationResults')),calculationsW10);await page.screenshot({path:path.join(capturesDir,'w10-rehire-pending-result.png')});await page.locator('#rehire-done').click();
-    const manualW10=await api('approvePendingFile',{fileId:targetW10.fileId,entryId:targetW10.entryId,manualHourlyRate:20000,comment:'W10 employment gap backstop'});assert.equal(manualW10.errorCode,'PERFORMANCE_EMPLOYEE_NOT_EMPLOYED');await open();const overviewW10=(await rows()).find(r=>r.fileId===targetW10.fileId&&r.entryId===targetW10.entryId);assert.ok(overviewW10);assert.equal(overviewW10.canApprove,false);await select(overviewW10);assert.ok(await page.locator('#btn-perf-approve').isDisabled());await page.screenshot({path:path.join(capturesDir,'w10-rehire-gap-blocked.png')});
+    const manualW10=await api('approvePendingFile',{fileId:targetW10.fileId,entryId:targetW10.entryId,expectedPolicyFingerprint:targetW10.entry.appliedPolicies?.fingerprint,manualHourlyRate:20000,comment:'W10 employment gap backstop'});assert.equal(manualW10.errorCode,'PERFORMANCE_EMPLOYEE_NOT_EMPLOYED');await open();const overviewW10=(await rows()).find(r=>r.fileId===targetW10.fileId&&r.entryId===targetW10.entryId);assert.ok(overviewW10);assert.equal(overviewW10.canApprove,false);await select(overviewW10);assert.ok(await page.locator('#btn-perf-approve').isDisabled());await page.screenshot({path:path.join(capturesDir,'w10-rehire-gap-blocked.png')});
     const w10={file:targetW10.fileId,entry:targetW10.entryId,retirement:retiredW10.retirementChange,rehire:savedW10.rehireChange,sameIdentity:true,firstHirePreserved:true,actualUi:true,actualXlsxReparse:true,gapBlocksCachedManualApproval:true,approvedSnapshotsPreserved:true};
 
 

@@ -23,6 +23,7 @@ import {
 } from "../../services/performance-approval-flow-service";
 import { hideApprovedPerformanceOverviewRow } from "../../services/performance-approved-row-management-service";
 import { getPerformanceFileSyncStateSnapshot } from "../../services/performance-file-intake-service";
+import { getPerformanceRefreshInfo } from "../../services/performance-refresh-service";
 import {
   getPerformanceComparison,
   listPerformanceOverview,
@@ -79,9 +80,12 @@ export const registerPerformanceRoutes = (
   });
 
   // 2. performance:get-sync-state
-  registry.register("performance:get-sync-state", () =>
-    createIpcSuccess(getPerformanceFileSyncStateSnapshot()),
-  );
+  registry.register("performance:get-sync-state", async (args, context) => {
+    const options = args[0] as { includeRefresh?: boolean; observeFiles?: boolean } | undefined;
+    if (options?.includeRefresh !== true) return createIpcSuccess(getPerformanceFileSyncStateSnapshot());
+    const refresh = await getPerformanceRefreshInfo(context.dataDir, context.session?.role === "admin", options.observeFiles === true);
+    return createIpcSuccess({ ...getPerformanceFileSyncStateSnapshot(), refresh });
+  });
 
   // 3. performance:get-startup-recovery-status
   registry.register("performance:get-startup-recovery-status", () =>

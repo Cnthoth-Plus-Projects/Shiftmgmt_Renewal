@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { createServer as createNetServer } from "node:net";
+import { appendFileSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
+import os from "node:os";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { findChrome } from "./lib/find-chrome.mjs";
@@ -18,6 +19,31 @@ function report(percent, stage, message, status = "loading", extra = {}) {
   appendFileSync(progressFile, JSON.stringify({ percent: progress, stage, message, status, version: runningVersion, url: runningUrl, pid: process.pid, ...extra }) + "\n");
 }
 let lockPath;
+const startedAt = new Date().toISOString();
+function liveOwner(dataRoot) {
+  let lock;
+  try { lock = JSON.parse(readFileSync(path.join(dataRoot, "launcher.lock"), "utf8")); }
+  catch { return; }
+  if (!Number.isSafeInteger(lock.pid) || lock.pid <= 0) return;
+  try { process.kill(lock.pid, 0); } catch { return; }
+  return lock;
+}
+
+async function findRunningPort(dataRoot, preferredPort, updateContext) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const owner = liveOwner(dataRoot);
+    if (!owner) return;
+    const port = owner.port ?? preferredPort;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return;
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/api/health`, { redirect: "error", signal: AbortSignal.timeout(500) });
+      const health = (await response.json()).data;
+      if (response.ok && matchesRunningInstallation({ ...updateContext, health }) &&
+          (owner.port === undefined ? health.pid === undefined || health.pid === owner.pid : health.pid === owner.pid)) return { port, health };
+    } catch { /* The other launcher may still be preparing its DB. */ }
+    await delay(200);
+  }
+}
 let ownsLock = false;
 const restartId = newRestartId();
 const restartRequest = restartFile(restartId);
@@ -36,7 +62,7 @@ function acquireLock(dataRoot) {
   }
   const handle = openSync(lockPath, "wx");
   ownsLock = true;
-  writeFileSync(handle, JSON.stringify({ pid: process.pid, restartId, startedAt: new Date().toISOString() }));
+  writeFileSync(handle, JSON.stringify({ pid: process.pid, restartId, startedAt }));
   closeSync(handle);
 }
 
@@ -53,55 +79,87 @@ try {
   const chrome = findChrome();
   report(28, "실행 환경 준비", "Chrome과 실행 포트를 확인합니다.");
   const dataRoot = path.resolve(config.dataRoot);
-  const port = Number(process.env.SHIFTMGMT_PORT ?? "8734");
+  let port = Number(process.env.SHIFTMGMT_PORT ?? "8734");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("실행 포트 설정을 확인해 주세요.");
-  const occupied = await new Promise(resolve => {
-    const probe = createNetServer();
-    probe.once("error", () => resolve(true));
-    probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(false)));
-  });
   const updateContext = updateBaseContext(root, config, manifest);
+  // An already running 1.0.11 native window cannot display the new backup choices.
+  // Transfer its first update to the new native window before it takes any user work.
+  if (updateContext.root !== root && progressFile && controlFile && process.argv.includes("--skip-update") &&
+      !process.argv.includes("--native-exit-prompt")) {
+    const windowSession = newRestartId();
+    const sessionDirectory = path.join(os.tmpdir(), "shiftmgmt-start-" + windowSession.replaceAll("-", ""));
+    const args = ["-NoLogo", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File",
+      path.join(root, "scripts/start-window.ps1"), "-HandoffSession", windowSession];
+    if (process.argv.includes("--no-browser")) args.push("-NoBrowser");
+    report(36, "새 실행 창 열기", "업데이트된 종료·백업 창을 준비하고 있습니다.");
+    // Windows PowerShell 5.1 can exit without running -File under DETACHED_PROCESS.
+    // unref plus independent stdio lets the native window outlive this short handoff.
+    const powershell = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
+    const host = spawn(powershell, args, { windowsHide: true, stdio: "ignore" });
+    await new Promise((resolve, reject) => { host.once("spawn", resolve); host.once("error", reject); });
+    host.unref();
+    const progressPath = path.join(sessionDirectory, "progress.jsonl");
+    const deadline = Date.now() + 75000;
+    while (Date.now() < deadline && host.exitCode === null) {
+      let packet;
+      try { packet = JSON.parse(readFileSync(progressPath, "utf8").trimEnd().split("\n").at(-1)); }
+      catch { /* The first record or its final line may still be being written. */ }
+      if (packet?.status === "error") throw new Error(packet.message);
+      if (packet?.status === "ready" || packet?.status === "existing") {
+        const owner = await findRunningPort(dataRoot, port, { root, config, manifest });
+        if (owner?.health.version === manifest.version && packet.url === `http://127.0.0.1:${owner.port}/`) {
+          runningUrl = packet.url;
+          report(100, "새 버전 준비 완료", "새 창의 로그아웃 또는 알림 영역에서 백업하고 종료할 수 있습니다.", "existing");
+          await new Promise(resolve => process.stdout.write("프로그램을 끝내려면 새 실행 창에서 프로그램 종료를 선택하세요.\n", resolve));
+          process.exit(0);
+        }
+        break;
+      }
+      await delay(200);
+    }
+    if (existsSync(sessionDirectory) && host.exitCode === null) {
+      writeFileSync(path.join(sessionDirectory, "stop.request"), "stop");
+    }
+    throw new Error("새 창이 준비되지 않았습니다. 바탕화면 바로가기를 다시 열어 주세요.");
+  }
   const checkUpdate = () => resolveInstalledUpdate({ ...updateContext, log: message => { console.log(message); report(42, "업데이트 확인", message); } });
   let prepared;
   let replacingRunning = false;
-  if (occupied) {
-    if (progressFile) {
-      try {
-        const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) });
-        const health = await response.json();
-        if (response.ok && health.ok && matchesRunningInstallation({ ...updateContext, health: health.data })) {
-          runningVersion = health.data.version;
-          if (!process.argv.includes("--skip-update")) {
-            report(38, "업데이트 확인", "GitHub에서 최신 정식 버전을 확인합니다.");
-            prepared = await checkUpdate();
-            if (prepared && isNewerVersion(prepared.version, runningVersion)) {
-              report(52, "새 버전 준비 완료", "실행 중인 프로그램을 정상 종료하고 새 버전을 엽니다.");
-              try { replacingRunning = await stopForUpdate(config.dataRoot); }
-              catch { console.log("실행 중인 프로그램을 종료하면 새 버전이 적용됩니다."); }
-            }
-          }
-          if (!replacingRunning) {
-            runningUrl = `http://127.0.0.1:${port}/`;
-            if (!process.argv.includes("--no-browser")) {
-              const child = spawn(chrome.path, ["--new-window", runningUrl], { detached: true, stdio: "ignore", windowsHide: true });
-              child.on("error", () => {}); child.unref();
-            }
-            report(100, "이미 실행 중입니다", prepared && isNewerVersion(prepared.version, runningVersion)
-              ? "업데이트가 준비됐습니다. 기존 프로그램을 종료하고 바로가기를 열어 주세요." : "열려 있는 프로그램으로 연결합니다.", "existing");
-            process.exit(0);
-          }
+  try {
+    acquireLock(dataRoot);
+  } catch (lockError) {
+    if (!progressFile) throw lockError;
+    report(32, "실행 중인 창 확인", "먼저 연 프로그램이 준비되는 동안 잠시 기다려 주세요.");
+    const running = await findRunningPort(dataRoot, port, updateContext);
+    if (!running) {
+      if (liveOwner(dataRoot)) throw new Error("먼저 연 교대근무관리 창이 아직 준비 중입니다. 알림 영역에서 실행 상태를 확인해 주세요.");
+      acquireLock(dataRoot);
+    } else {
+      port = running.port;
+      runningVersion = running.health.version;
+      if (!process.argv.includes("--skip-update")) {
+        report(38, "업데이트 확인", "GitHub에서 최신 정식 버전을 확인합니다.");
+        prepared = await checkUpdate();
+        if (prepared && isNewerVersion(prepared.version, runningVersion)) {
+          report(52, "새 버전 준비 완료", "실행 중인 프로그램을 정상 종료하고 새 버전을 엽니다.");
+          try { replacingRunning = await stopForUpdate(config.dataRoot); }
+          catch { console.log("실행 중인 프로그램을 종료하면 새 버전이 적용됩니다."); }
         }
-      } catch { /* An unrelated service or unverified update cannot be reused. */ }
+      }
+      if (!replacingRunning) {
+        runningUrl = `http://127.0.0.1:${port}/`;
+        if (!process.argv.includes("--no-browser")) {
+          const child = spawn(chrome.path, ["--new-window", runningUrl], { detached: true, stdio: "ignore", windowsHide: true });
+          child.on("error", () => {}); child.unref();
+        }
+        report(100, "이미 실행 중입니다", prepared && isNewerVersion(prepared.version, runningVersion)
+          ? "업데이트가 준비됐습니다. 기존 프로그램을 종료하고 바로가기를 열어 주세요." : "열려 있는 프로그램으로 연결합니다.", "existing");
+        process.exit(0);
+      }
     }
-    if (!replacingRunning) throw new Error("이미 실행 중이거나 실행 포트를 사용 중입니다. 기존 교대근무관리 프로그램을 종료한 뒤 다시 실행해 주세요.");
   }
   runningVersion = manifest.version;
-  acquireLock(dataRoot);
-  if (controlFile && path.isAbsolute(controlFile)) controlPoll = setInterval(() => {
-    if (!existsSync(controlFile)) return;
-    clearInterval(controlPoll);
-    if (process.listenerCount("SIGINT")) process.emit("SIGINT", "SIGINT"); else process.exit(0);
-  }, 250);
+  if (!ownsLock) acquireLock(dataRoot);
   report(38, "업데이트 확인", "사용 가능한 버전을 확인합니다. 연결되지 않아도 현재 버전으로 시작합니다.");
   if (!process.argv.includes("--skip-update")) {
     let update = prepared ?? await checkUpdate();
@@ -116,6 +174,34 @@ try {
       if (!update) { console.log("새 버전을 시작하지 못해 기존 버전으로 실행합니다."); acquireLock(dataRoot); }
     }
   }
+  // Only the launcher which runs this version consumes its native window commands.
+  const prepareExit = async backup => {
+    const { prepareApplicationExit } = await import(pathToFileURL(path.join(root, "dist/server/main/services/database-backup-service.js")).href);
+    await prepareApplicationExit(dataRoot, backup);
+  };
+  let controlBusy = false;
+  let applicationServer;
+  if (controlFile && path.isAbsolute(controlFile)) controlPoll = setInterval(async () => {
+    if (controlBusy || !existsSync(controlFile)) return;
+    controlBusy = true;
+    try {
+      const action = readFileSync(controlFile, "utf8").trim();
+      if (!["stop", "backup-and-stop"].includes(action)) return;
+      unlinkSync(controlFile);
+      if (runningUrl) {
+        await prepareExit(action === "backup-and-stop");
+      } else if (action === "backup-and-stop") {
+        throw new Error("자료 준비가 끝난 뒤 다시 시도해 주세요.");
+      }
+      report(progress, "프로그램 종료 중", "자료 연결을 정리하고 있습니다.", "closing");
+      clearInterval(controlPoll);
+      if (applicationServer?.listening) applicationServer.emit("request-local-exit");
+      else if (process.listenerCount("SIGINT")) process.emit("SIGINT", "SIGINT");
+      else process.exit(0);
+    } catch {
+      report(progress, "백업을 저장하지 못했습니다", "프로그램을 열어 두었습니다. 운영 관리에서 백업 폴더와 디스크 여유 공간을 확인한 뒤 다시 시도해 주세요.", "backup-error");
+    } finally { controlBusy = false; }
+  }, 250);
   report(62, "자료 준비", "저장된 자료와 프로그램 서비스를 준비합니다.");
   process.chdir(root);
   process.env.NODE_ENV = "production";
@@ -130,9 +216,28 @@ try {
   const { startServer } = await import(pathToFileURL(path.join(root, "dist/server/main/server.js")).href);
   const { listStoredOperationUsers } = await import(pathToFileURL(path.join(root, "dist/server/main/services/operations-storage-service.js")).href);
   const server = startServer({ dataDir: dataRoot, port, version: manifest.version, log: () => {} });
+  applicationServer = server;
   // 초기 계정은 기존 서비스가 첫 조회에 준비한다. Chrome을 열기 전에 준비/안내한다.
   listStoredOperationUsers();
-  await new Promise((resolve, reject) => { server.once("listening", resolve); server.once("error", reject); });
+  await new Promise((resolve, reject) => {
+    const onError = error => {
+      if (error.code !== "EADDRINUSE") { reject(error); return; }
+      report(66, "다른 포트로 연결", "기본 포트를 다른 프로그램이 사용하고 있어 이 PC의 빈 포트로 연결합니다.");
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1");
+    };
+    server.once("error", onError);
+    server.once("listening", () => {
+      server.off("error", onError);
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  port = server.address().port;
+  const endpointTemp = lockPath + "." + restartId;
+  writeFileSync(endpointTemp, JSON.stringify({ pid: process.pid, startedAt, restartId, port }), { flag: "wx" });
+  renameSync(endpointTemp, lockPath);
+  server.once("application-exit", () => report(100, "로그아웃 완료", "프로그램을 종료합니다.", "closing"));
   const restartPoll = setInterval(() => {
     if (!existsSync(restartRequest)) return;
     clearInterval(restartPoll);
@@ -154,7 +259,31 @@ try {
   }
   console.log("\n프로그램을 끝내려면 이 창에서 Q를 입력하고 Enter를 누르세요. 작업 중에는 이 창을 열어 두세요.");
   const input = createInterface({ input: process.stdin });
-  input.on("line", line => { if (line.trim().toLowerCase() === "q") { input.close(); process.emit("SIGINT", "SIGINT"); } });
+  let choosingExit = false;
+  let finishingExit = false;
+  const consoleChoices = "1. 저장 후 닫기  2. 저장 안하고 닫기  3. 취소";
+  input.on("line", async line => {
+    if (finishingExit) return;
+    const choice = line.trim().toLowerCase();
+    if (!choosingExit) {
+      if (choice !== "q") return;
+      if (!process.stdin.isTTY) { input.close(); process.emit("SIGINT", "SIGINT"); return; }
+      choosingExit = true;
+      console.log("저장된 업무 자료를 백업할까요? " + consoleChoices);
+      return;
+    }
+    if (choice === "3" || choice === "") { choosingExit = false; console.log("종료를 취소했습니다."); return; }
+    if (choice !== "1" && choice !== "2") { console.log(consoleChoices); return; }
+    finishingExit = true;
+    try {
+      await prepareExit(choice === "1");
+      input.close();
+      server.emit("request-local-exit");
+    } catch {
+      finishingExit = false;
+      console.log("백업을 저장하지 못했습니다. 백업 폴더를 확인하고 다시 선택해 주세요. " + consoleChoices);
+    }
+  });
   if (!process.argv.includes("--no-browser")) {
     report(94, "화면 열기", "교대근무관리 화면을 엽니다.");
     const child = spawn(chrome.path, ["--new-window", url], { detached: true, stdio: "ignore", windowsHide: true });

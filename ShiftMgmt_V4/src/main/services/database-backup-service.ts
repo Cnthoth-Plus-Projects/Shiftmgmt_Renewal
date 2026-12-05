@@ -12,6 +12,10 @@ import { getStoredAppSettingsSnapshot, RESTORED_PENDING_FILE_IDS_SETTING_KEY } f
 import { getSqliteDatabase } from "./sqlite-storage-service";
 import { initializePolicyHistory, isPolicyHistoryInitialized } from "./policy-history-service";
 
+import { pendingProposalPrefix } from "./pending-proposal-documents";
+
+type BackupPurpose = "before-proposal-approval" | "logout";
+
 interface BackupRuntimeState {
   interval: NodeJS.Timeout | null;
   lastTriggeredSlot: string | null;
@@ -92,6 +96,7 @@ const listBackupTableSnapshots = (): BackupTableSnapshot[] => {
 const buildJsonBackupSnapshot = (input: {
   createdAt: string;
   tables: BackupTableSnapshot[];
+  purpose?: BackupPurpose;
 }) => {
   const tables = input.tables.reduce<Record<string, Array<Record<string, unknown>>>>(
     (accumulator, table) => {
@@ -104,6 +109,7 @@ const buildJsonBackupSnapshot = (input: {
   return {
     schemaVersion: 3,
     createdAt: input.createdAt,
+    ...(input.purpose ? { purpose: input.purpose } : {}),
     tables
   };
 };
@@ -118,7 +124,8 @@ const completeBusinessSettingSnapshot = (
   const snapshot = snapshots.find(table => table.name === "app_setting_entries");
   if (!snapshot) throw new Error("업무 설정 표를 찾을 수 없어 백업을 중단했습니다.");
   // Each JSON restore derives the list from its own performance files.
-  snapshot.rows = snapshot.rows.filter(row => row.setting_key !== RESTORED_PENDING_FILE_IDS_SETTING_KEY);
+  snapshot.rows = snapshot.rows.filter(row => row.setting_key !== RESTORED_PENDING_FILE_IDS_SETTING_KEY &&
+    !String(row.setting_key).startsWith(pendingProposalPrefix));
   const defaults: Record<string, string> = {
     schedule_consecutive_night_limit: String(settings.scheduleConsecutiveNightLimit),
     schedule_minimum_rest_minutes: String(settings.scheduleMinimumRestMinutes),
@@ -179,6 +186,16 @@ const claimAndPublishBackupFile = async (
 };
 
 
+let exitBackup: Promise<void> | undefined;
+
+export function prepareApplicationExit(userDataPath: string, backup: boolean): Promise<void> {
+  if (!exitBackup && backup) {
+    exitBackup = runDatabaseBackupNow({ userDataPath, purpose: "logout" })
+      .then(() => undefined).finally(() => { exitBackup = undefined; });
+  }
+  return exitBackup ?? Promise.resolve();
+}
+
 const shouldRunForSchedule = (
   schedule: AppSettingsSnapshot["databaseBackupSchedule"],
   now: Date
@@ -206,6 +223,7 @@ const getScheduleSlotKey = (
 
 export const runDatabaseBackupNow = async (input: {
   userDataPath: string;
+  purpose?: BackupPurpose;
   env?: NodeJS.ProcessEnv;
 }): Promise<JsonDatabaseBackupSummary> => {
   const settings = getStoredAppSettingsSnapshot(input);
@@ -224,6 +242,7 @@ export const runDatabaseBackupNow = async (input: {
   const jsonContent = JSON.stringify(
     buildJsonBackupSnapshot({
       createdAt,
+      purpose: input.purpose,
       tables: tableSnapshots
     }),
     null,
@@ -234,7 +253,7 @@ export const runDatabaseBackupNow = async (input: {
   try {
     await writeFile(tempJsonPath, jsonContent, "utf8");
 
-    finalJsonPath = await claimAndPublishBackupFile(tempJsonPath, jsonDir, timestamp);
+    finalJsonPath = await claimAndPublishBackupFile(tempJsonPath, jsonDir, timestamp + (input.purpose === "before-proposal-approval" ? "-품의승인직전" : input.purpose === "logout" ? "-종료" : ""));
 
     // 공개된 실파일을 다시 읽어 SHA-256 계산
     const publishedBytes = await readFile(finalJsonPath);

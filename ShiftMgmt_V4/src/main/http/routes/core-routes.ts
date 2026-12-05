@@ -1,4 +1,5 @@
 import path from "node:path";
+import { prepareApplicationExit } from "../../services/database-backup-service";
 import type {
   AccessLogListQuery,
   AccessLogRecordInput,
@@ -216,11 +217,26 @@ export const registerCoreRoutes = (
   });
 
   // 11. auth:sign-out
-  registry.register("auth:sign-out", (_args, context) => {
+  registry.register("auth:sign-out", async (args, context) => {
+    const exiting = args.length > 0;
+    if (exiting) {
+      const choice = args[0] as { closeApplication?: unknown; backup?: unknown } | null;
+      if (args.length !== 1 || choice?.closeApplication !== true || typeof choice.backup !== "boolean") {
+        return createIpcFailure("INVALID_INPUT", "종료 방법을 다시 선택해 주세요.");
+      }
+      const auth = sessionManager.requireOperationalSession(context.cookie);
+      if (!auth.ok) return { status: auth.status, body: auth.body };
+      try {
+        await prepareApplicationExit(context.dataDir, choice.backup);
+      } catch {
+        return createIpcFailure("EXIT_BACKUP_FAILED", "백업 파일을 저장하지 못해 프로그램을 열어 두었습니다. ‘취소’를 누르고 운영 관리의 업무 폴더에서 백업 위치와 남은 용량을 확인한 뒤 다시 시도해 주세요.");
+      }
+    }
     const { result, setCookie } = sessionManager.handleSignOut(context.cookie);
+    if (exiting && result.ok) context.requestApplicationExit?.();
     return {
       status: 200,
-      body: result,
+      body: exiting && result.ok ? createIpcSuccess({ applicationClosed: Boolean(context.requestApplicationExit) }) : result,
       setCookie,
     };
   });

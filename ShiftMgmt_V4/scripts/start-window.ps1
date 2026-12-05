@@ -1,8 +1,9 @@
-﻿param([switch]$NoBrowser, [switch]$KeepWindow)
+﻿param([switch]$NoBrowser, [switch]$KeepWindow, [Guid]$HandoffSession = [Guid]::Empty)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing
 $installRoot = Split-Path -Parent $PSScriptRoot
-$sessionDir = Join-Path ([IO.Path]::GetTempPath()) ('shiftmgmt-start-' + [Guid]::NewGuid().ToString('N'))
+$sessionId = if ($HandoffSession -eq [Guid]::Empty) { [Guid]::NewGuid() } else { $HandoffSession }
+$sessionDir = Join-Path ([IO.Path]::GetTempPath()) ('shiftmgmt-start-' + $sessionId.ToString('N'))
 [IO.Directory]::CreateDirectory($sessionDir) | Out-Null
 $progressPath = Join-Path $sessionDir 'progress.jsonl'
 $controlPath = Join-Path $sessionDir 'stop.request'
@@ -39,7 +40,7 @@ if (Test-Path -LiteralPath $iconPath) {
   $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$iconPath)
   $brandTrayIcon = New-Object Drawing.Icon $iconPath,32,32
 }
-$state = @{ process=$null; ready=$false; closing=$false; failed=$false; url=$null; hideAt=$null; infoPath=$null }
+$state = @{ process=$null; ready=$false; exitPending=$false; prompting=$false; progressLength=0; closing=$false; failed=$false; url=$null; hideAt=$null; infoPath=$null }
 $tray = New-Object Windows.Forms.NotifyIcon
 if ($brandTrayIcon) { $tray.Icon = $brandTrayIcon } else { $tray.Icon = [Drawing.SystemIcons]::Application }
 $tray.Text = '교대근무관리 시스템'
@@ -52,16 +53,55 @@ $openProgram = { if ($state.url) { Start-Process -FilePath $state.url } else { $
 $openItem.Add_Click($openProgram)
 $tray.Add_DoubleClick($openProgram)
 $statusItem.Add_Click({ $window.Show(); $window.Activate() | Out-Null })
+function Select-ExitAction {
+  [xml]$markup = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="교대근무관리 시스템 · 종료" Width="490" SizeToContent="Height" WindowStartupLocation="CenterScreen" ResizeMode="NoResize" Topmost="True" FontFamily="Malgun Gothic" Background="White">
+  <StackPanel Margin="24">
+    <TextBlock Text="종료하기 전에 백업할까요?" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"/>
+    <TextBlock TextWrapping="Wrap" FontSize="14" Text="백업하면 이 PC에 저장된 업무 자료를 파일로 한 번 더 보관합니다. 백업하지 않아도 이미 저장한 자료는 남습니다."/>
+    <TextBlock TextWrapping="Wrap" FontSize="14" Margin="0,8,0,20" Text="아직 입력 중인 내용이 있다면 취소를 누르고 업무 화면에서 먼저 저장하세요."/>
+    <WrapPanel HorizontalAlignment="Right">
+      <Button x:Name="Cancel" Content="취소" Padding="12,8" IsCancel="True"/>
+      <Button x:Name="Skip" Content="저장 안하고 닫기" Padding="12,8" Margin="8,0"/>
+      <Button x:Name="Save" Content="저장 후 닫기" Padding="12,8" Background="#3559B5" Foreground="White"/>
+    </WrapPanel>
+  </StackPanel>
+</Window>
+'@
+  $prompt = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $markup))
+  $prompt.Tag = 'cancel'
+  $prompt.FindName('Cancel').Add_Click({ $prompt.Close() })
+  $prompt.FindName('Skip').Add_Click({ $prompt.Tag = 'stop'; $prompt.Close() })
+  $prompt.FindName('Save').Add_Click({ $prompt.Tag = 'backup-and-stop'; $prompt.Close() })
+  $prompt.Add_ContentRendered({ $prompt.FindName('Cancel').Focus() | Out-Null })
+  $prompt.ShowDialog() | Out-Null
+  return $prompt.Tag
+}
 $stopProgram = {
-  if ($state.closing) { return }
-  $state.closing = $true
-  if ($state.process -and -not $state.process.HasExited) {
-    [IO.File]::WriteAllText($controlPath, 'stop')
-    $ui.Stage.Text = '프로그램 종료 중'
-    $ui.Message.Text = '자료 연결과 실행 중인 서비스를 안전하게 정리합니다.'
-    $ui.Exit.IsEnabled = $false
+  if ($state.closing -or $state.exitPending -or $state.prompting) { return }
+  if (!$state.process -or $state.process.HasExited) { $window.Close(); return }
+  $action = 'stop'
+  if ($state.ready) {
+    $state.prompting = $true
+    try { $action = Select-ExitAction } finally { $state.prompting = $false }
+    if ($action -eq 'cancel') { return }
+  }
+  $state.exitPending = $true
+  $state.hideAt = $null
+  $requestTemp = $controlPath + '.tmp'
+  try {
+    [IO.File]::WriteAllText($requestTemp, $action)
+    [IO.File]::Move($requestTemp, $controlPath)
+  } catch {
+    $state.exitPending=$false
+    $ui.Message.Text='종료 요청을 전달하지 못했습니다. 업무 화면 오른쪽 위 로그아웃을 눌러 주세요.'
     $window.Show()
-  } else { $window.Close() }
+    return
+  }
+  $ui.Stage.Text = if ($action -eq 'backup-and-stop') { '백업 저장 중' } else { '프로그램 종료 중' }
+  $ui.Message.Text = '자료 처리가 끝날 때까지 잠시만 기다려 주세요.'
+  $ui.Exit.IsEnabled = $false
+  $window.Show()
 }
 $exitItem.Add_Click($stopProgram)
 $ui.Exit.Add_Click($stopProgram)
@@ -76,27 +116,34 @@ $timer.Add_Tick({
       $progressStream = New-Object IO.FileStream $progressPath,([IO.FileMode]::Open),([IO.FileAccess]::Read),([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
       $progressReader = New-Object IO.StreamReader $progressStream,([Text.Encoding]::UTF8)
       try { $progressText = $progressReader.ReadToEnd() } finally { $progressReader.Dispose() }
-      $progressLines = $progressText.TrimEnd() -split "`n"
-      $packet = $progressLines[-1] | ConvertFrom-Json
-      $ui.Progress.Value = [Math]::Max($ui.Progress.Value, [double]$packet.percent)
-      $ui.Percent.Text = ([int]$ui.Progress.Value).ToString() + '%'
-      $ui.Stage.Text = $packet.stage
-      $ui.Message.Text = $packet.message
-      if ($packet.version) { $ui.Version.Text = 'v' + $packet.version }
-      if ($packet.url) { $state.url=$packet.url }
-      if ($packet.status -eq 'error') { $state.failed=$true; $ui.Progress.Foreground=[Windows.Media.Brushes]::IndianRed; $ui.OpenLog.Visibility='Visible'; $ui.Hint.Text='안내 보기에서 실행 기록을 확인할 수 있습니다.' }
-      if ($packet.status -eq 'restarting') { $state.closing=$true; return }
-      if ($packet.status -eq 'existing') { $state.closing=$true; if ($state.process.HasExited) { $timer.Stop(); $window.Close() }; return }
-      if ($packet.status -eq 'ready' -and -not $state.ready) {
-        $state.ready=$true; $state.hideAt=[DateTime]::UtcNow.AddMilliseconds(900); $tray.Visible=$true
-        $ui.Exit.Content='프로그램 종료'
-        $ui.Hint.Text='알림 영역 아이콘에서 프로그램을 열거나 종료할 수 있습니다.'
-        if ($packet.bootstrapPath) { $state.infoPath=$packet.bootstrapPath; $ui.OpenLog.Content='최초 로그인 안내'; $ui.OpenLog.Visibility='Visible'; $state.hideAt=$null }
+      if ($progressText.Length -ne $state.progressLength) {
+        $progressLines = $progressText.TrimEnd() -split "`n"
+        $packet = $progressLines[-1] | ConvertFrom-Json
+        $ui.Progress.Value = [Math]::Max($ui.Progress.Value, [double]$packet.percent)
+        $ui.Percent.Text = ([int]$ui.Progress.Value).ToString() + '%'
+        $ui.Stage.Text = $packet.stage
+        $ui.Message.Text = $packet.message
+        if ($packet.version) { $ui.Version.Text = 'v' + $packet.version }
+        if ($packet.url) { $state.url=$packet.url }
+        if ($packet.status -eq 'error') { $state.failed=$true; $ui.Progress.Foreground=[Windows.Media.Brushes]::IndianRed; $ui.OpenLog.Visibility='Visible'; $ui.Hint.Text='안내 보기에서 실행 기록을 확인할 수 있습니다.' }
+        if ($packet.status -eq 'closing') { $state.closing=$true; $tray.Visible=$false }
+        if ($packet.status -eq 'backup-error' -and $state.exitPending) {
+          $state.exitPending=$false; $ui.Exit.IsEnabled=$true; $ui.Hint.Text='문제를 해결한 뒤 프로그램 종료를 다시 눌러 주세요.'; $window.Show()
+        }
+        if ($packet.status -eq 'restarting') { $state.closing=$true; return }
+        if ($packet.status -eq 'existing') { $state.closing=$true; if ($state.process.HasExited) { $timer.Stop(); $window.Close() }; return }
+        if ($packet.status -eq 'ready' -and -not $state.ready) {
+          $state.ready=$true; $state.hideAt=[DateTime]::UtcNow.AddMilliseconds(900); $tray.Visible=$true
+          $ui.Exit.Content='프로그램 종료'
+          $ui.Hint.Text='알림 영역 아이콘에서 프로그램을 열거나 종료할 수 있습니다.'
+          if ($packet.bootstrapPath) { $state.infoPath=$packet.bootstrapPath; $ui.OpenLog.Content='최초 로그인 안내'; $ui.OpenLog.Visibility='Visible'; $state.hideAt=$null }
+        }
+        $state.progressLength=$progressText.Length
       }
     }
   } catch { } # A partial final JSONL record is retried on the next timer tick.
   if ($state.process -and $state.process.HasExited) {
-    if ($state.closing) { $timer.Stop(); $window.Close(); return }
+    if ($state.closing -or ($state.exitPending -and $state.process.ExitCode -eq 0)) { $timer.Stop(); $window.Close(); return }
     if (-not $state.failed) { $state.failed=$true; $state.hideAt=$null; $tray.Visible=$false; $ui.Stage.Text='실행이 종료되었습니다'; $ui.Message.Text='안내 보기에서 실행 기록을 확인한 뒤 다시 실행해 주세요.'; $ui.OpenLog.Visibility='Visible'; $window.Show() }
   }
   if ($state.ready -and -not $KeepWindow -and $state.hideAt -and [DateTime]::UtcNow -ge $state.hideAt) { $state.hideAt=$null; $window.Hide() }
@@ -107,6 +154,8 @@ $window.Add_ContentRendered({
     $nodePath = Join-Path $installRoot 'runtime\node.exe'
     $launcherPath = Join-Path $PSScriptRoot 'start-installed.mjs'
     $launchArgs = @(('"{0}"' -f $launcherPath),'--progress-file',('"{0}"' -f $progressPath),'--control-file',('"{0}"' -f $controlPath))
+    $launchArgs += '--native-exit-prompt'
+    if ($HandoffSession -ne [Guid]::Empty) { $launchArgs += '--skip-update' }
     if ($NoBrowser) { $launchArgs += '--no-browser' }
     $state.process = Start-Process -FilePath $nodePath -ArgumentList $launchArgs -WorkingDirectory $installRoot -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -PassThru
   } catch { $state.failed=$true; $ui.Stage.Text='실행할 수 없습니다'; $ui.Message.Text='설치 파일 또는 실행 권한을 확인해 주세요. ' + $_.Exception.Message; $ui.OpenLog.Visibility='Visible' }

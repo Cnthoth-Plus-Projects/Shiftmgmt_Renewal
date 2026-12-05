@@ -404,6 +404,7 @@ async function run() {
 
     if (isPreview) {
       await page.locator(".btn-logout").click();
+      await page.locator('#exit-without-backup').click();
       await page.locator("#btn-development-autofill").waitFor({ state: "visible" });
       await page.goto(`${targetUrl}?developmentPreview=0`, { waitUntil: "networkidle" });
       await page.locator("#login-id").waitFor({ state: "visible" });
