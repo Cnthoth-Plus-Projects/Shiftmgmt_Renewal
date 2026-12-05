@@ -69,19 +69,22 @@ const atomicJson = (file, value) => {
   try { renameSync(temp, file); } finally { if (existsSync(temp)) rmSync(temp); }
 };
 
-function packageDescriptor(paths, version, manifestHash, dataRoot, compatibility) {
+function packageDescriptor(paths, version, manifestHash, dataRoot, compatibility, verifiedCurrent) {
   if (versionParts(version).length !== 3 || !/^[a-f0-9]{64}$/.test(manifestHash ?? "")) return null;
   const root = path.join(paths.versions, version);
   noLinks(root);
   if (!existsSync(root) || sha256(readFileSync(path.join(root, "PACKAGE_MANIFEST.json"))) !== manifestHash) return null;
-  const manifest = verifyPackage(root, { installed: true });
+  // A shortcut can already be running the active package. Only reuse this launch's
+  // full check for that exact directory and the very same bytes of its manifest.
+  const manifest = verifiedCurrent?.root === root && verifiedCurrent.manifestHash === manifestHash
+    ? verifiedCurrent.manifest : verifyPackage(root, { installed: true });
   const config = JSON.parse(readFileSync(path.join(root, "installation.json"), "utf8"));
   if (manifest.version !== version || config.version !== version || path.resolve(config.dataRoot) !== path.resolve(dataRoot) ||
     manifest.autoUpdate?.protocolVersion !== 1 || manifest.autoUpdate.dataCompatibility !== compatibility) return null;
   return { root, version, manifestHash, cache: paths.cache, baseRoot: paths.root, sourceCommit: manifest.sourceCommit };
 }
 
-function activeInstalledPackage(paths, dataRoot, manifest, expectedVersion) {
+function activeInstalledPackage(paths, dataRoot, manifest, expectedVersion, verifiedCurrent) {
   const file = path.join(paths.cache, "active.json");
   if (!owner(paths) || !existsSync(file)) return null;
   noLinks(file);
@@ -89,12 +92,12 @@ function activeInstalledPackage(paths, dataRoot, manifest, expectedVersion) {
   if (active?.schema !== 1 || !/^[a-f0-9]{40}$/.test(active.sourceCommit ?? "") ||
       !isNewerVersion(active.version, manifest.version) ||
       (expectedVersion !== undefined && active.version !== expectedVersion)) return null;
-  const descriptor = packageDescriptor(paths, active.version, active.manifestHash, dataRoot, manifest.autoUpdate.dataCompatibility);
+  const descriptor = packageDescriptor(paths, active.version, active.manifestHash, dataRoot, manifest.autoUpdate.dataCompatibility, verifiedCurrent);
   return descriptor?.sourceCommit === active.sourceCommit ? descriptor : null;
 }
 
 // Keep the original installation as the anchor for all cached versions.
-export function updateBaseContext(root, config, manifest) {
+export function updateBaseContext(root, config, manifest, verifiedCurrent) {
   const current = { root, config, manifest };
   const versions = path.dirname(root), cache = path.dirname(versions);
   if (path.basename(versions) !== "versions" || path.basename(root) !== manifest.version || !cache.endsWith("-updates")) return current;
@@ -105,7 +108,7 @@ export function updateBaseContext(root, config, manifest) {
   const baseManifest = JSON.parse(readFileSync(path.join(base, "PACKAGE_MANIFEST.json"), "utf8"));
   if (baseManifest.version !== baseConfig.version || path.resolve(baseConfig.dataRoot) !== path.resolve(config.dataRoot) ||
       baseManifest.autoUpdate?.dataCompatibility !== manifest.autoUpdate?.dataCompatibility) throw new Error("업데이트의 자료 위치가 다릅니다.");
-  return { root: base, config: baseConfig, manifest: baseManifest };
+  return { root: base, config: baseConfig, manifest: baseManifest, verifiedCurrent };
 }
 
 export const newRestartId = () => randomUUID();
@@ -134,13 +137,13 @@ export async function stopForUpdate(dataRoot, timeoutMs = 20000) {
   return false;
 }
 
-export function matchesRunningInstallation({ root, config, manifest, health }) {
+export function matchesRunningInstallation({ root, config, manifest, health, verifiedCurrent }) {
   if (!health || typeof health.dataDir !== "string" || !path.isAbsolute(health.dataDir) ||
       path.resolve(health.dataDir) !== path.resolve(config.dataRoot)) return false;
   if (health.version === manifest.version) return true;
   if (manifest.autoUpdate?.protocolVersion !== 1 || !/^[a-f0-9]{64}$/.test(manifest.autoUpdate.dataCompatibility ?? "") ||
       !isNewerVersion(health.version, manifest.version)) return false;
-  return activeInstalledPackage(cachePaths(root, config.dataRoot), config.dataRoot, manifest, health.version) !== null;
+  return activeInstalledPackage(cachePaths(root, config.dataRoot), config.dataRoot, manifest, health.version, verifiedCurrent) !== null;
 }
 
 async function readBounded(response, limit) {
@@ -185,12 +188,12 @@ try {
   if (result.status !== 0) throw new Error("업데이트 압축 파일 검증에 실패했습니다.");
 }
 
-export async function resolveInstalledUpdate({ root, config, manifest, log = console.log, fetchImpl = fetch, unpack = unpackUpdateZip }) {
+export async function resolveInstalledUpdate({ root, config, manifest, verifiedCurrent, log = console.log, fetchImpl = fetch, unpack = unpackUpdateZip }) {
   let fallback = null, paths, stage;
   try {
     if (manifest.autoUpdate?.protocolVersion !== 1 || !/^[a-f0-9]{64}$/.test(manifest.autoUpdate.dataCompatibility ?? "")) return null;
     paths = cachePaths(root, config.dataRoot);
-    fallback = activeInstalledPackage(paths, config.dataRoot, manifest);
+    fallback = activeInstalledPackage(paths, config.dataRoot, manifest, undefined, verifiedCurrent);
     const response = await fetchImpl(latestReleaseUrl, { headers: { "User-Agent": "ShiftMgmt-Update", Accept: "application/vnd.github+json" }, redirect: "error", signal: AbortSignal.timeout(3500) });
     const release = JSON.parse((await readBounded(response, 1024 * 1024)).toString("utf8"));
     const currentVersion = fallback?.version ?? manifest.version;

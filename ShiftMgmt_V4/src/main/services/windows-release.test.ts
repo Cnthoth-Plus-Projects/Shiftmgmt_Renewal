@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import os from "node:os";
 import path from "node:path";
@@ -26,6 +26,7 @@ const fixture = () => {
   return { root, manifest, save };
 };
 const check = (root: string, ...args: string[]) => spawnSync(process.execPath, [verifier, root, ...args], { encoding: "utf8" });
+const loadVerifier = () => import(pathToFileURL(verifier).href);
 afterEach(() => { for (const root of roots.splice(0)) { if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw Error("unsafe cleanup"); rmSync(root, { recursive: true, force: true }); } });
 
 describe("Windows release package integrity", () => {
@@ -40,6 +41,34 @@ describe("Windows release package integrity", () => {
 });
 
 const loadUpdater = () => import(pathToFileURL(path.resolve("scripts/lib/installed-update.mjs")).href);
+
+describe("Installed startup file verification", () => {
+  it.each([64, 4 * 1024 * 1024 + 1])("checks every byte of a %i-byte file even when its timestamp is unchanged", async size => {
+    const { verifyInstalledPackage } = await loadVerifier();
+    const f = fixture(), member = "runtime/resource.bin", file = path.join(f.root, member);
+    const contents = Buffer.alloc(size, 42), time = new Date(2026, 0, 1);
+    writeFileSync(file, contents);
+    utimesSync(file, time, time);
+    f.manifest.files.push({ path: member, bytes: size, sha256: hash(contents) });
+    f.save();
+    const progress = vi.fn();
+    const result = await verifyInstalledPackage(f.root, progress);
+    expect(result.manifestHash).toBe(hash(readFileSync(path.join(f.root, "PACKAGE_MANIFEST.json"))));
+    expect(progress).toHaveBeenLastCalledWith(f.manifest.files.length, f.manifest.files.length);
+    contents[size - 1] = 43;
+    writeFileSync(file, contents);
+    utimesSync(file, time, time);
+    await expect(verifyInstalledPackage(f.root)).rejects.toThrow(member);
+  });
+
+  it("rejects a directory junction before verifying the files under it", async () => {
+    const { verifyInstalledPackage } = await loadVerifier();
+    const installed = fixture(), elsewhere = fixture();
+    symlinkSync(elsewhere.root, path.join(installed.root, "foreign"), "junction");
+    await expect(verifyInstalledPackage(installed.root)).rejects.toThrow("링크");
+    expect(check(installed.root, "--installed").status).toBe(1);
+  });
+});
 const compatibility = "c".repeat(64), sourceCommit = "a".repeat(40);
 const updateFixture = () => {
   const f = fixture(), dataRoot = f.root + "-data", cache = f.root + "-updates";
@@ -156,6 +185,18 @@ describe("Installed startup automatic updates", () => {
     u.activateInstalledUpdate(update); writeFileSync(path.join(update.root, "START.cmd"), "corrupted");
     f.fetchImpl.mockRejectedValue(new Error("offline"));
     expect(await u.resolveInstalledUpdate(f.input)).toBeNull();
+  });
+
+  it.each(["directory", "manifest"])("rechecks the active package if the verified %s differs", async mismatch => {
+    const u = await loadUpdater(), { verifyInstalledPackage } = await loadVerifier();
+    const f = updateFixture(), update = await u.resolveInstalledUpdate(f.input);
+    const verifiedCurrent = await verifyInstalledPackage(mismatch === "directory" ? f.future.root : update.root);
+    const list = path.join(update.root, "PACKAGE_MANIFEST.json");
+    if (mismatch === "manifest") writeFileSync(list, Buffer.concat([readFileSync(list), Buffer.from("\n")]));
+    u.activateInstalledUpdate({ ...update, manifestHash: hash(readFileSync(list)) });
+    writeFileSync(path.join(update.root, "START.cmd"), "fixture byteX");
+    f.fetchImpl.mockRejectedValue(new Error("offline"));
+    expect(await u.resolveInstalledUpdate({ ...f.input, verifiedCurrent })).toBeNull();
   });
 
   it("does not reuse a running update recorded against a different commit", async () => {

@@ -6,17 +6,18 @@ import os from "node:os";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { findChrome } from "./lib/find-chrome.mjs";
-import { verifyPackage } from "./verify-windows-package.mjs";
+import { verifyInstalledPackage } from "./verify-windows-package.mjs";
 import { isNewerVersion, matchesRunningInstallation, newRestartId, rejectInstalledUpdate, resolveInstalledUpdate, restartFile, runUpdatedLauncher, stopForUpdate, updateBaseContext } from "./lib/installed-update.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const option = name => { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : undefined; };
 const progressFile = option("--progress-file"), controlFile = option("--control-file");
 let progress = 0, runningVersion = "", runningUrl = "", controlPoll;
+const launchClock = performance.now();
 function report(percent, stage, message, status = "loading", extra = {}) {
   if (!progressFile || !path.isAbsolute(progressFile)) return;
   progress = Math.max(progress, percent);
-  appendFileSync(progressFile, JSON.stringify({ percent: progress, stage, message, status, version: runningVersion, url: runningUrl, pid: process.pid, ...extra }) + "\n");
+  appendFileSync(progressFile, JSON.stringify({ percent: progress, stage, message, status, elapsedMs: Math.round(performance.now() - launchClock), version: runningVersion, url: runningUrl, pid: process.pid, ...extra }) + "\n");
 }
 let lockPath;
 const startedAt = new Date().toISOString();
@@ -69,7 +70,15 @@ function acquireLock(dataRoot) {
 try {
   report(5, "프로그램 확인", "설치 파일을 확인하고 있습니다.");
   if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Windows 64비트 PC에서 실행해 주세요.");
-  const manifest = verifyPackage(root, { installed: true });
+  let lastProgressAt = performance.now();
+  const verified = await verifyInstalledPackage(root, (checked, total) => {
+    const percent = 5 + Math.floor(12 * checked / total);
+    if (percent > progress && performance.now() - lastProgressAt >= 300) {
+      lastProgressAt = performance.now();
+      report(percent, "프로그램 확인", `설치 파일 ${total.toLocaleString("ko-KR")}개 중 ${checked.toLocaleString("ko-KR")}개를 확인했습니다.`);
+    }
+  });
+  const { manifest } = verified;
   runningVersion = manifest.version;
   report(18, "설치 확인 완료", "실행 환경과 자료 위치를 확인합니다.");
   if (process.version !== manifest.nodeVersion) throw new Error("포함된 실행 파일로 시작해 주세요(START.cmd).");
@@ -81,7 +90,7 @@ try {
   const dataRoot = path.resolve(config.dataRoot);
   let port = Number(process.env.SHIFTMGMT_PORT ?? "8734");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("실행 포트 설정을 확인해 주세요.");
-  const updateContext = updateBaseContext(root, config, manifest);
+  const updateContext = updateBaseContext(root, config, manifest, verified);
   // An already running 1.0.11 native window cannot display the new backup choices.
   // Transfer its first update to the new native window before it takes any user work.
   if (updateContext.root !== root && progressFile && controlFile && process.argv.includes("--skip-update") &&

@@ -157,6 +157,10 @@ $window.Add_ContentRendered({
     $launchArgs += '--native-exit-prompt'
     if ($HandoffSession -ne [Guid]::Empty) { $launchArgs += '--skip-update' }
     if ($NoBrowser) { $launchArgs += '--no-browser' }
+    # Node creates its file I/O pool at startup. Keep it within the verifier's 16-file batch.
+    if (!$env:UV_THREADPOOL_SIZE) {
+      $env:UV_THREADPOOL_SIZE = [string][Math]::Min(16, [Math]::Max(4, 2 * [Environment]::ProcessorCount))
+    }
     $state.process = Start-Process -FilePath $nodePath -ArgumentList $launchArgs -WorkingDirectory $installRoot -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -PassThru
   } catch { $state.failed=$true; $ui.Stage.Text='실행할 수 없습니다'; $ui.Message.Text='설치 파일 또는 실행 권한을 확인해 주세요. ' + $_.Exception.Message; $ui.OpenLog.Visibility='Visible' }
 })
