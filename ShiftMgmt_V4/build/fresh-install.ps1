@@ -7,57 +7,108 @@ param(
 # A caller running PowerShell 7 can pass its module directories to Windows PowerShell 5.1.
 $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules') + [IO.Path]::PathSeparator + $env:PSModulePath
 $ErrorActionPreference = 'Stop'
+
+# Keep ordinary absolute paths for Node, shortcuts and installation.json.
+function Get-NormalPath([string]$Value) {
+    $Value = $Value.Replace('/', '\')
+    if ($Value.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) { $Value = '\\' + $Value.Substring(8) }
+    elseif ($Value.StartsWith('\\?\')) { $Value = $Value.Substring(4) }
+    $full = [IO.Path]::GetFullPath($Value)
+    if ($full.Length -gt [IO.Path]::GetPathRoot($full).Length) { return $full.TrimEnd('\') }
+    return $full
+}
+
+# Extended Win32 paths require backslashes, including inside manifest member names.
+function Get-IoPath([string]$FullPath) {
+    if ($FullPath.StartsWith('\\')) { return '\\?\UNC\' + $FullPath.Substring(2) }
+    return '\\?\' + $FullPath
+}
+
+# WScript uses ordinary shell paths. Use an existing short folder name when necessary.
+function Get-ShellDirectory([string]$Folder, [string]$LongestMember) {
+    if ([IO.Path]::Combine($Folder, $LongestMember).Length -lt 260) { return $Folder }
+    $filesystem = New-Object -ComObject Scripting.FileSystemObject
+    $short = Get-NormalPath ($filesystem.GetFolder((Get-IoPath $Folder)).ShortPath)
+    if ([IO.Path]::Combine($short, $LongestMember).Length -ge 260) {
+        throw "Windows 바로가기가 이 위치를 열 수 없습니다. 폴더를 더 짧은 위치로 선택한 다음 INSTALL.cmd를 다시 실행해 주세요. 위치: $Folder"
+    }
+    return $short
+}
+
 $stage = $null
+$temporaryNode = $null
 $committed = $false
 try {
-    $packageRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-    $InstallRoot = [IO.Path]::GetFullPath($InstallRoot)
-    $DataRoot = [IO.Path]::GetFullPath($DataRoot)
-    $DesktopDirectory = [IO.Path]::GetFullPath($DesktopDirectory)
+    $packageRoot = Get-NormalPath ([IO.Path]::GetDirectoryName($PSScriptRoot))
+    $InstallRoot = Get-NormalPath $InstallRoot
+    $DataRoot = Get-NormalPath $DataRoot
+    $DesktopDirectory = Get-NormalPath $DesktopDirectory
+    $sourceIo = Get-IoPath $packageRoot
+    $targetIo = Get-IoPath $InstallRoot
+    $dataIo = Get-IoPath $DataRoot
     if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64') { throw 'Windows 64비트 PC에서 설치해 주세요.' }
-    if ((Test-Path -LiteralPath $InstallRoot) -or (Test-Path -LiteralPath $DataRoot)) { throw '기존 프로그램 또는 자료 폴더가 있습니다. 바탕 화면의 교대근무관리 시스템을 종료한 뒤 바로가기를 다시 열면 업데이트합니다. 자료 폴더는 그대로 보관해 주세요.' }
+    if ((Test-Path -LiteralPath $targetIo) -or (Test-Path -LiteralPath $dataIo)) { throw '기존 프로그램 또는 자료 폴더가 있습니다. 바탕 화면의 교대근무관리 시스템을 종료한 뒤 바로가기를 다시 열면 업데이트합니다. 자료 폴더는 그대로 보관해 주세요.' }
     if ($InstallRoot.StartsWith($packageRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $packageRoot.StartsWith($InstallRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $InstallRoot -eq $packageRoot) { throw '압축을 푼 폴더와 설치 폴더는 서로 다른 위치여야 합니다.' }
     if ($DataRoot -eq $InstallRoot -or $DataRoot.StartsWith($InstallRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $InstallRoot.StartsWith($DataRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '프로그램과 자료 폴더는 분리해 주세요.' }
-    if (!(Test-Path -LiteralPath $DesktopDirectory -PathType Container)) { throw '바로가기를 만들 바탕 화면 폴더가 없습니다.' }
-    $shortcutPath = Join-Path $DesktopDirectory '교대근무관리 시스템.lnk'
+    if (![IO.Directory]::Exists((Get-IoPath $DesktopDirectory))) { throw '바로가기를 만들 바탕 화면 폴더가 없습니다.' }
+    $shortcutName = '교대근무관리 시스템.lnk'
+    $shortcutPath = [IO.Path]::Combine((Get-ShellDirectory $DesktopDirectory $shortcutName), $shortcutName)
     if (Test-Path -LiteralPath $shortcutPath) { throw '같은 이름의 바로가기가 있습니다. 기존 바로가기를 먼저 확인해 주세요.' }
-    $node = Join-Path $packageRoot 'runtime\node.exe'
-    $manifest = Get-Content -LiteralPath (Join-Path $packageRoot 'PACKAGE_MANIFEST.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+
+    $manifest = [IO.File]::ReadAllText([IO.Path]::Combine($sourceIo, 'PACKAGE_MANIFEST.json')) | ConvertFrom-Json
     $nodeEntries = @($manifest.files | Where-Object { $_.path -ceq 'runtime/node.exe' })
-    if ($nodeEntries.Count -ne 1 -or (Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -ine $nodeEntries[0].sha256) { throw '포함된 실행 파일이 손상되었습니다. ZIP을 다시 받아 주세요.' }
+    $node = [IO.Path]::Combine($packageRoot, 'runtime\node.exe')
+    if ($node.Length -ge 260) {
+        # PowerShell 5.1 can read a long executable path but cannot start a process there.
+        $name = 'shiftmgmt-' + [Guid]::NewGuid().ToString('N') + '.exe'
+        $tempDir = Get-ShellDirectory (Get-NormalPath ([IO.Path]::GetTempPath())) $name
+        $copy = [IO.Path]::Combine($tempDir, $name)
+        [IO.File]::Copy((Get-IoPath $node), $copy)
+        $temporaryNode = $copy
+        $node = $copy
+    }
+    if ($nodeEntries.Count -ne 1 -or (Get-FileHash -LiteralPath (Get-IoPath $node) -Algorithm SHA256).Hash -ine $nodeEntries[0].sha256) { throw '포함된 실행 파일이 손상되었습니다. ZIP을 다시 받아 주세요.' }
+    $verifier = [IO.Path]::Combine($packageRoot, 'scripts\verify-windows-package.mjs')
     Write-Host ('[1/3] 버전 ' + $manifest.version + ' 설치 파일을 확인하고 있습니다.')
-    & $node (Join-Path $packageRoot 'scripts\verify-windows-package.mjs') $packageRoot
+    & $node $verifier $packageRoot
     if ($LASTEXITCODE -ne 0) { throw '설치 파일 검사에 실패했습니다. ZIP을 다시 받아 주세요.' }
-    New-Item -ItemType Directory -Path (Split-Path -Parent $InstallRoot) -Force | Out-Null
-    $stage = $InstallRoot + '.installing-' + [Guid]::NewGuid().ToString('N')
-    New-Item -ItemType Directory -Path $stage | Out-Null
+
+    $parent = [IO.Path]::GetDirectoryName($InstallRoot)
+    $stageName = '.shiftmgmt-install-' + [Guid]::NewGuid().ToString('N')
+    $newStage = [IO.Path]::Combine($parent, $stageName)
+    $stageIo = Get-IoPath $newStage
+    [IO.Directory]::CreateDirectory($stageIo) | Out-Null
+    $stage = $newStage
     $total = $manifest.files.Count
     Write-Host ("[2/3] 프로그램 파일 $total 개를 복사합니다. 이 창을 열어 두세요.")
     $copied = 0
     foreach ($item in $manifest.files) {
-        $destination = [IO.Path]::Combine($stage, $item.path)
+        $relative = $item.path.Replace('/', '\')
+        $destination = [IO.Path]::Combine($stageIo, $relative)
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
-        [IO.File]::Copy([IO.Path]::Combine($packageRoot, $item.path), $destination)
+        [IO.File]::Copy([IO.Path]::Combine($sourceIo, $relative), $destination)
         $copied++
         if ($copied % 200 -eq 0 -or $copied -eq $total) { Write-Host ("  {0}% ({1}/{2})" -f [int](100 * $copied / $total),$copied,$total) }
     }
-    [IO.File]::Copy((Join-Path $packageRoot 'PACKAGE_MANIFEST.json'), (Join-Path $stage 'PACKAGE_MANIFEST.json'))
+    [IO.File]::Copy([IO.Path]::Combine($sourceIo, 'PACKAGE_MANIFEST.json'), [IO.Path]::Combine($stageIo, 'PACKAGE_MANIFEST.json'))
     Write-Host '[3/3] 복사한 파일을 검사하고 바탕 화면 바로가기를 만듭니다.'
-    & (Join-Path $stage 'runtime\node.exe') (Join-Path $stage 'scripts\verify-windows-package.mjs') $stage
+    & $node $verifier $stage
     if ($LASTEXITCODE -ne 0) { throw '복사한 설치 파일 검사에 실패했습니다.' }
-    @{ version = $manifest.version; dataRoot = $DataRoot } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'installation.json') -Encoding UTF8
-    # Node JSON.parse는 BOM을 허용하지 않으므로 UTF8(BOM 없음)으로 저장한다.
-    $configPath = Join-Path $stage 'installation.json'
-    [IO.File]::WriteAllText($configPath, [IO.File]::ReadAllText($configPath), (New-Object Text.UTF8Encoding($false)))
-    if ((Test-Path -LiteralPath $InstallRoot) -or (Test-Path -LiteralPath $DataRoot)) { throw '설치 중 기존 설치 또는 자료 폴더가 생겼습니다. 덮어쓰지 않았습니다.' }
-    Move-Item -LiteralPath $stage -Destination $InstallRoot
+    $config = @{ version = $manifest.version; dataRoot = $DataRoot } | ConvertTo-Json
+    [IO.File]::WriteAllText([IO.Path]::Combine($stageIo, 'installation.json'), $config, (New-Object Text.UTF8Encoding($false)))
+    if ((Test-Path -LiteralPath $targetIo) -or (Test-Path -LiteralPath $dataIo)) { throw '설치 중 기존 설치 또는 자료 폴더가 생겼습니다. 덮어쓰지 않았습니다.' }
+    [IO.Directory]::Move($stageIo, $targetIo)
     $committed = $true
+
+    $icon = 'dist\browser\web\assets\brand-app.ico'
+    $launcherRoot = Get-ShellDirectory $InstallRoot $icon
+    $startScript = [IO.Path]::Combine($launcherRoot, 'START.vbs')
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
     $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
-    $shortcut.Arguments = '"' + (Join-Path $InstallRoot 'START.vbs') + '"'
-    $shortcut.WorkingDirectory = $InstallRoot
-    $shortcut.IconLocation = (Join-Path $InstallRoot 'dist\browser\web\assets\brand-app.ico') + ',0'
+    $shortcut.Arguments = '"' + $startScript + '"'
+    $shortcut.WorkingDirectory = $launcherRoot
+    $shortcut.IconLocation = [IO.Path]::Combine($launcherRoot, $icon) + ',0'
     $shortcut.Description = '교대근무관리 시스템 ' + $manifest.version
     $shortcut.Save()
     Write-Host ('설치 완료: ' + $InstallRoot)
@@ -66,7 +117,7 @@ try {
     Write-Host ('자료는 처음 실행할 때 생성됩니다: ' + $DataRoot)
     if ($Launch) {
         Write-Host '설치가 완료되어 교대근무관리 시스템을 엽니다.'
-        Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList ('"' + (Join-Path $InstallRoot 'START.vbs') + '"') -WorkingDirectory $InstallRoot -WindowStyle Hidden
+        Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList ('"' + $startScript + '"') -WorkingDirectory $launcherRoot -WindowStyle Hidden
     }
     exit 0
 } catch {
@@ -74,10 +125,8 @@ try {
     if ($committed) { Write-Host ('프로그램 파일은 복사되었습니다. START.cmd로 실행할 수 있습니다: ' + $InstallRoot) }
     exit 1
 } finally {
-    # 이번 실행이 만든 임시 폴더만 삭제한다. 기존 프로그램/자료는 삭제하지 않는다.
-    if ($stage -and (Test-Path -LiteralPath $stage)) {
-        $expectedParent = [IO.Path]::GetFullPath((Split-Path -Parent $InstallRoot))
-        $actual = [IO.Path]::GetFullPath($stage)
-        if ((Split-Path -Parent $actual) -eq $expectedParent -and $actual.StartsWith($InstallRoot + '.installing-', [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $actual -Recurse -Force }
+    if ($stage -and $stage -eq [IO.Path]::Combine($parent, $stageName) -and [IO.Directory]::Exists($stageIo)) {
+        [IO.Directory]::Delete($stageIo, $true)
     }
+    if ($temporaryNode) { [IO.File]::Delete($temporaryNode) }
 }

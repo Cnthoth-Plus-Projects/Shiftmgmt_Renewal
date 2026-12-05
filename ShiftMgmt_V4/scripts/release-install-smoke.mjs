@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createServer } from "node:net";
@@ -111,6 +111,37 @@ try {
   assert.ok(!manifest.files.some(f => /^(data|imports|exports|backups|src)\//.test(f.path) || /bootstrap-credentials\.json|\.(db|sqlite)(-|$)/.test(f.path)));
   assert.ok(!existsSync(path.join(packageRoot, "node_modules/typescript")));
   passed("운영 자료·자격정보·개발 의존성 제외");
+  if (!setupExe) {
+    // Unpack normally, then place the intact package where both copy endpoints exceed MAX_PATH.
+    function nestedFolder(parent, minimum) {
+      while (parent.length + 1 < minimum) {
+        const part = "한글 공백이 있는 긴 설치 경로".slice(0, minimum - parent.length - 1).trimEnd();
+        parent = path.join(parent, part);
+      }
+      return parent;
+    }
+    const source = nestedFolder(path.join(work, "깊은 압축 원본"), 246);
+    const target = path.join(nestedFolder(path.join(work, "깊은 설치 대상"), 177), "프로그램");
+    const data = path.join(work, "긴 경로 자료"), desktop = path.join(work, "긴 경로 바탕 화면");
+    const longest = manifest.files.reduce((a, b) => a.path.length >= b.path.length ? a : b);
+    assert.ok(path.join(source, longest.path).length > 260 && path.join(target, longest.path).length > 260);
+    mkdirSync(path.dirname(source), { recursive: true });
+    mkdirSync(desktop);
+    renameSync(packageRoot, source);
+    try {
+      const env = { ...process.env, SM_LONG_INSTALL: path.join(source, "INSTALL.cmd"), SM_TARGET: target, SM_DATA: data, SM_DESKTOP: desktop };
+      const installed = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", '""%SM_LONG_INSTALL%" -InstallRoot "%SM_TARGET%" -DataRoot "%SM_DATA%" -DesktopDirectory "%SM_DESKTOP%""'], { env, windowsVerbatimArguments: true, windowsHide: true, encoding: "utf8", input: "\r\n", timeout: 120_000 });
+      assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+      assert.equal(verifyPackage(target, { installed: true }).sourceCommit, manifest.sourceCommit);
+      assert.equal(sha256(readFileSync(path.join(target, longest.path))), longest.sha256);
+      assert.equal(JSON.parse(readFileSync(path.join(target, "installation.json"), "utf8")).dataRoot, data);
+      assert.ok(existsSync(path.join(desktop, "교대근무관리 시스템.lnk")) && !existsSync(data));
+      assert.ok(!readdirSync(path.dirname(target)).some(f => f.startsWith(".shiftmgmt-install-")));
+      passed("긴 압축 원본·설치 경로에서 INSTALL.cmd로 모든 파일 복사·무결성·바로가기 확인");
+    } finally {
+      renameSync(source, packageRoot);
+    }
+  }
   const target = path.join(work, "프로그램 설치");
   const data = testDataPath;
   const desktop = path.join(work, "테스트 바탕 화면");
