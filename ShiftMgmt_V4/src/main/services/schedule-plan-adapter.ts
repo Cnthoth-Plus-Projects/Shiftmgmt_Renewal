@@ -627,10 +627,14 @@ export const resolveScheduleSectionLayoutsFromDefinition = (
   // The overtime table can grow downwards until another configured block uses its columns.
   const otStartCol = otRange.startCol;
   const otStartRow = otRange.startRow + 3;
-  let otEndRow = lastWorksheetRow ?? otRange.endRow;
-  for (const range of targetRanges.values()) {
-    if (range.startRow > otRange.endRow && range.startCol <= otRange.endCol && range.endCol >= otStartCol) {
-      otEndRow = Math.min(otEndRow, range.startRow - 1);
+  // Without a returned sheet, the layout preview uses its original 67-row extent.
+  let otEndRow = otStartRow + 66;
+  if (lastWorksheetRow !== undefined) {
+    otEndRow = lastWorksheetRow;
+    for (const range of targetRanges.values()) {
+      if (range.startRow > otRange.endRow && range.startCol <= otRange.endCol && range.endCol >= otStartCol) {
+        otEndRow = Math.min(otEndRow, range.startRow - 1);
+      }
     }
   }
 
