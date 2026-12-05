@@ -399,6 +399,9 @@ export const upsertPerformanceFileDetail = (
   `).get(detail.id) as Record<string, unknown> | undefined;
 
   if (existingRow) {
+    if (existingRow.directory_type === "approved" && detail.directoryType === "pending") {
+      throw new Error("이미 승인 또는 반려된 실적 파일은 다른 원본으로 덮어쓸 수 없습니다.");
+    }
     const existingDetail = toDetail(existingRow);
     const isProtectedStatus =
       existingDetail.directoryType === "approved" &&
@@ -464,7 +467,8 @@ export const upsertPerformanceFileDetail = (
       approved_entry_count = excluded.approved_entry_count,
       warning_count = excluded.warning_count,
       is_effective = excluded.is_effective,
-      completed_at = excluded.completed_at,
+      completed_at = CASE WHEN performance_files.directory_type = 'approved' AND excluded.directory_type = 'approved'
+        THEN performance_files.completed_at ELSE excluded.completed_at END,
       status = excluded.status,
       error_message = excluded.error_message,
       preview_json = excluded.preview_json,
@@ -778,6 +782,9 @@ export const deleteStoredPerformanceFile = (fileId: string) => {
     LIMIT 1
   `).get(RESTORED_PENDING_FILE_IDS_SETTING_KEY, fileId);
   if (restoredPendingFile || hasPreservedLegacyIdentityFile(fileId)) return false;
+
+  if (database.prepare(`SELECT 1 FROM performance_approvals WHERE file_id = ? UNION ALL
+    SELECT 1 FROM allowance_calculations WHERE file_id = ? LIMIT 1`).get(fileId, fileId)) return false;
 
   const detail = getStoredPerformanceFileDetail(fileId);
 

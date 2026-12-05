@@ -1,4 +1,4 @@
-import { existsSync, renameSync, copyFileSync, unlinkSync } from "node:fs";
+import { existsSync, renameSync, copyFileSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import ExcelJS from "exceljs";
@@ -14,7 +14,7 @@ import {
   finalizeReapprovedPerformanceFile
 } from "./performance-approval-flow-service";
 import { getStoredPerformanceFileDetail, upsertPerformanceFileDetail } from "./performance-file-storage-service";
-import { buildPerformanceFileDetailFromPath } from "./performance-file-intake-service";
+import { applyPerformanceFileWatchEventToStorage, buildPerformanceFileDetailFromPath } from "./performance-file-intake-service";
 import { resetPerformanceApprovalStateForTest } from "./performance-approval-service";
 import { resetPerformanceFileStorageForTest } from "./performance-file-storage-service";
 import {
@@ -42,6 +42,111 @@ const createTestRoot = () => {
 };
 
 describe("performance-management-service", () => {
+  const prepareApprovedReply = async () => {
+    const fixture = await prepareReturnedScheduleFixture({rootDir: createTestRoot()});
+    const timestamp = new Date("2026-03-31T09:00:00.000Z");
+    utimesSync(fixture.filePath, timestamp, timestamp);
+    const original = await syncPreparedReturnedSchedule(fixture);
+    for (const entry of original.entries) {
+      expect((await approvePerformanceFile({fileId: original.id, entryId: entry.id}, testAdminSession,
+        {userDataPath: fixture.userDataPath})).ok).toBe(true);
+    }
+    const archived = getStoredPerformanceFileDetail(original.id)!;
+    expect(archived.status).toBe("approved");
+    const settings = {pendingDir: fixture.pendingDir, approvedDir: fixture.approvedDir};
+    const query = (approvalScope: "pending" | "approved") =>
+      listPerformanceOverview({approvalScope, scheduleMonth: "2026-03", forceReparse: true}, settings);
+    return {fixture, timestamp, archived, settings, query};
+  };
+
+  const financialRecords = () => ["performance_approvals", "allowance_calculations", "allowance_calculation_items",
+    "allowance_approvals", "allowance_proposal_approvals"].map(table =>
+    getSqliteDatabase()!.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
+
+  it("keeps exact approved copies out of pending across watcher events, forced reads and different timestamps", async () => {
+    const {fixture, timestamp, archived, settings, query} = await prepareApprovedReply();
+    const before = financialRecords();
+    copyFileSync(archived.filePath, fixture.filePath);
+    for (const time of [timestamp, new Date(timestamp.getTime() + 60000)]) {
+      utimesSync(fixture.filePath, time, time);
+      expect(await applyPerformanceFileWatchEventToStorage({type: "file-added", filePath: fixture.filePath, settings})).toBeNull();
+      const pending = await query("pending");
+      expect(pending).toMatchObject({rowCount: 0, syncIssues: [], reapprovalFiles: [],
+        approvedCopies: [{fileName: fixture.fileName, scheduleMonth: "2026-03", siteName: fixture.siteName}]});
+      expect((await query("approved")).groups.flatMap(group => group.rows).map(row => row.fileId))
+        .toEqual(archived.entries.map(() => archived.id));
+      expect(getStoredPerformanceFileDetail(archived.id)).toMatchObject({directoryType: "approved", filePath: archived.filePath, isEffective: true});
+      expect(existsSync(fixture.filePath)).toBe(true);
+    }
+    unlinkSync(fixture.filePath);
+    await applyPerformanceFileWatchEventToStorage({type: "file-removed", filePath: fixture.filePath, settings});
+    expect((await query("approved")).approvedCount).toBe(archived.entryCount);
+    expect(financialRecords()).toEqual(before);
+  });
+
+  it("keeps changed replies with the original timestamp in a separate reapproval cycle", async () => {
+    const {fixture, timestamp, archived, query} = await prepareApprovedReply();
+    const before = financialRecords();
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(archived.filePath);
+    workbook.worksheets[0]!.getCell("BE34").value = 2;
+    await workbook.xlsx.writeFile(fixture.filePath);
+    utimesSync(fixture.filePath, timestamp, timestamp);
+    const revised = await query("pending");
+    expect(revised.approvedCopies).toEqual([]);
+    expect(revised.needsReapprovalCount).toBe(1);
+    expect(revised.reapprovalFiles).toHaveLength(1);
+    expect(revised.reapprovalFiles[0]!.fileId).not.toBe(archived.id);
+    expect((await query("pending")).reapprovalFiles[0]!.fileId).toBe(revised.reapprovalFiles[0]!.fileId);
+    expect((await query("approved")).approvedCount).toBe(archived.entryCount);
+    expect(financialRecords()).toEqual(before);
+  });
+
+  it("does not call different workbook bytes an approved copy even when size, timestamp and every work row match", async () => {
+    const {fixture, timestamp, archived, query} = await prepareApprovedReply();
+    const bytes = readFileSync(archived.filePath);
+    // Change only a ZIP member's DOS timestamp. The workbook, worksheet data and total size stay valid.
+    const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    expect(central).toBeGreaterThan(0);
+    const local = bytes.readUInt32LE(central + 42);
+    bytes.writeUInt16LE(bytes.readUInt16LE(local + 10) ^ 1, local + 10);
+    bytes.writeUInt16LE(bytes.readUInt16LE(central + 12) ^ 1, central + 12);
+    writeFileSync(fixture.filePath, bytes);
+    utimesSync(fixture.filePath, timestamp, timestamp);
+    const distinct = await query("pending");
+    expect(distinct).toMatchObject({rowCount: archived.entryCount, approvedCopies: [], syncIssues: []});
+    expect(distinct.groups.flatMap(group => group.rows).every(row => row.fileId !== archived.id)).toBe(true);
+    expect((await query("approved")).approvedCount).toBe(archived.entryCount);
+  });
+
+  it.each(["displaced", "pruned", "ambiguous"] as const)("recovers verified original approval identities from a %s legacy binding", async state => {
+    const {fixture, archived, query, settings} = await prepareApprovedReply();
+    const before = financialRecords();
+    const db = getSqliteDatabase()!;
+    // Reproduce old stored states after real intake and approval; the financial rows stay untouched.
+    db.prepare("UPDATE performance_files SET directory_type='pending',status='pending',file_path=?,approved_entry_count=0 WHERE id=?")
+      .run(fixture.filePath, archived.id);
+    if (state !== "displaced") {
+      db.prepare("DELETE FROM performance_entries WHERE performance_file_id=?").run(archived.id);
+      db.prepare("DELETE FROM performance_files WHERE id=?").run(archived.id);
+    }
+    const shell = await buildPerformanceFileDetailFromPath({filePath: archived.filePath, settings, forceReparse: true});
+    expect(shell!.id).not.toBe(archived.id);
+    upsertPerformanceFileDetail(shell!);
+    if (state === "ambiguous") copyFileSync(archived.filePath, archived.filePath.replace(/\.xlsx$/, "_dup01.xlsx"));
+    const overview = await query("approved");
+    if (state === "ambiguous") {
+      expect(overview.approvedCount).toBe(0);
+      expect(overview.syncIssues.some(issue => issue.message.includes("승인 당시의 회신 원본"))).toBe(true);
+    } else {
+      expect(overview).toMatchObject({approvedCount: archived.entryCount, syncIssues: []});
+      expect(getStoredPerformanceFileDetail(archived.id)).toMatchObject({status: "approved", isEffective: true, filePath: archived.filePath});
+      expect(getStoredPerformanceFileDetail(shell!.id)).toBeNull();
+      expect((await query("pending")).rowCount).toBe(0);
+    }
+    expect(financialRecords()).toEqual(before);
+  });
+
   it("FLOW-02: legacy folder-only approval flags cannot produce approved rows or counts", async () => {
     const fixture = await prepareReturnedScheduleFixture({rootDir: createTestRoot()});
     const approvedPath = path.join(fixture.approvedDir, fixture.fileName);

@@ -1,4 +1,4 @@
-// 신원 보존 이관·문서 폴더 열기를 포함한 서비스 91개가 소스/빌드에서 일치하고 불러와지는지 확인한다.
+// 서비스 목록이 소스/빌드에서 일치하고 실제로 불러와지는지 확인한다.
 //
 //   npm run smoke
 //
@@ -10,8 +10,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** 기존79개 + 정책·복구·이력·출력10개 + 과거 신원 연결1개 + 문서 폴더 열기1개. */
-const EXPECTED_COUNT = 91;
+const EXPECTED_COUNT = 96;
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const servicesDir = path.join(root, "dist", "server", "main", "services");
@@ -70,6 +69,11 @@ if (!sourceNames.includes("legacy-identity-service.js") || !fileNames.includes("
 
 if (!sourceNames.includes("allowance-document-folder-service.js") || !fileNames.includes("allowance-document-folder-service.js")) {
   problems.push("문서 폴더 열기 서비스가 소스 또는 빌드에서 누락됐습니다");
+}
+
+for (const name of ["document-output-batch.js", "legacy-employee-number-file-service.js", "pending-proposal-documents.js",
+  "performance-refresh-service.js", "performance-approved-reimport-service.js"]) {
+  if (!sourceNames.includes(name) || !fileNames.includes(name)) problems.push(`필수 서비스 누락: ${name}`);
 }
 
 if (sourceNames.length !== EXPECTED_COUNT || JSON.stringify(sourceNames) !== JSON.stringify(fileNames)) {

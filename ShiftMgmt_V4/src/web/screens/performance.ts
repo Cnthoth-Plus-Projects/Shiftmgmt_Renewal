@@ -3,6 +3,7 @@ import type { PerformanceSyncStatus } from "../../shared/bridge/contracts";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
 import { canPerformAction } from "../../shared/domain/authorization";
 import type {
+  ApprovedPerformanceCopy,
   PerformanceApprovalRecord,
   PerformanceFileSyncStateSnapshot,
   PerformanceOverviewRow,
@@ -95,6 +96,7 @@ export class PerformanceScreen {
   private syncState: PerformanceFileSyncStateSnapshot | null = null;
   private recoveryStatus: PerformanceStartupRecoveryStatusSnapshot | null = null;
   private pendingFiles: PerformanceQueueItem[] = [];
+  private approvedCopies: ApprovedPerformanceCopy[] = [];
   private reapprovalFiles: PerformanceReapprovalFileSummary[] = [];
   private approvalHistory: PerformanceApprovalRecord[] = [];
   private calculationsMap: Map<string, AllowanceCalculationResultRecord> = new Map();
@@ -279,6 +281,7 @@ export class PerformanceScreen {
       for (const calc of calcRes.data) this.calculationsMap.set(`${calc.fileId}_${calc.entryId}`,calc);
       this.syncState = syncRes.data; this.recoveryStatus = recoveryRes.data;
       this.pendingFiles = pendingRes.data; this.approvalHistory = historyRes.data;
+      this.approvedCopies = snapshot.approvedCopies ?? [];
       this.fileRows = fileRes.data.groups.flatMap(g=>g.rows);
       this.watchStatus = refresh.watch ? {isWatching:refresh.watch.isRunning,watchFolder:refresh.watch.pendingDir,message:refresh.watch.lastErrorMessage} : {isWatching:null,message:"감시 상태는 관리자만 조회할 수 있습니다"};
       this.watchStatus.issues = snapshot.syncIssues.map(i=>`${i.fileName}: ${i.message}`);
@@ -333,6 +336,7 @@ export class PerformanceScreen {
     this.generationId++;
     this.queued = false;
     this.dataReady = false;
+    this.approvedCopies = [];
     this.allRows = [];
     this.filteredRows = [];
     this.selectedRowId = null;
@@ -438,6 +442,11 @@ export class PerformanceScreen {
     if (this.isDestroyed || !this.dataReady || this.generationId !== queryGeneration) return;
     const count = this.filteredRows.length;
     const issue = this.hasIntakeIssue();
+    if (this.approvedCopies.length && this.filter.approvalScope === "pending") {
+      this.renderGuide();
+      this.container.querySelector<HTMLElement>("#perf-workflow-guide button")?.focus();
+      return;
+    }
     this.selectionMessage = count
       ? `파일을 다시 읽었습니다. 현재 목록에 실적 ${count}건이 있습니다. 행을 눌러 이름·근무일·시간을 확인하세요.${issue ? " 접수 현황에 확인할 사항도 있습니다." : ""}`
       : issue ? "파일을 읽는 중 확인할 사항이 있습니다. 접수 현황을 열어 파일 이름과 사유를 확인하세요."
@@ -515,6 +524,17 @@ export class PerformanceScreen {
     const mount = this.container.querySelector("#perf-workflow-guide");
     if (!mount) return;
     mount.replaceChildren();
+    if (this.dataReady && this.filter.approvalScope === "pending" && this.approvedCopies.length) {
+      for (const copy of this.approvedCopies) {
+        guidePanel(mount, `${copy.scheduleMonth} ${copy.siteName} · ‘${copy.fileName}’은 이미 승인한 회신입니다. 기존 승인과 수당이 그대로 유지됩니다.`,
+          guideButton("기존 승인 결과 보기", () => {
+            this.draftFilter = {...this.filter, scheduleMonth: copy.scheduleMonth, siteName: copy.siteName,
+              approvalScope: "approved", section: "all", workDate: "", statusFilter: "all", searchQuery: ""};
+            void this.submitQuery();
+          }));
+      }
+      if (!this.hasIntakeIssue()) return;
+    }
     if (this.selectionMessage && this.filteredRows.length) {
       guidePanel(mount, this.selectionMessage, guideButton("접수 현황 열기", () => this.openIntake(this.hasIntakeIssue() || this.filesInScope().length > 0)));
     }

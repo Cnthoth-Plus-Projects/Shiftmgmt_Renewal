@@ -185,9 +185,12 @@ const writeReturnedScheduleAdjustments = async (input: {
   templateVariant: SchedulePlanTemplateVariant;
   workers: PreparedReturnedScheduleFixture["workers"];
   withHolidayWarning: boolean;
+  resaved?: boolean;
 }) => {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(input.exportedPath);
+  // This helper models saving another workbook in Excel. Raw Windows copies are exercised separately.
+  if (input.resaved) workbook.lastModifiedBy = "회신 재작성 시험";
   const worksheet = workbook.getWorksheet("교대 근무 계획표") ?? workbook.worksheets[0];
 
   if (input.templateVariant === "sample1") {
@@ -465,6 +468,7 @@ export const restageReturnedScheduleFixture = async (
     outputPath: fixture.filePath,
     templateVariant: fixture.templateVariant,
     workers: fixture.workers,
+    resaved: true,
     withHolidayWarning: options?.withHolidayWarning ?? false
   });
 };

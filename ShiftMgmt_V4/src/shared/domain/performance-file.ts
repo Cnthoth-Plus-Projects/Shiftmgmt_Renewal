@@ -38,6 +38,12 @@ export interface PerformanceFileSyncIssue {
   scheduleMonth?: string;
 }
 
+export interface ApprovedPerformanceCopy {
+  fileName: string;
+  scheduleMonth: string;
+  siteName: string;
+}
+
 export type PerformanceFileSyncStatus =
   | "idle"
   | "scanning"
@@ -507,6 +513,7 @@ export interface PerformanceOverviewSnapshot {
   groups: PerformanceOverviewSiteGroup[];
   reapprovalFiles: PerformanceReapprovalFileSummary[];
   syncIssues: PerformanceFileSyncIssue[];
+  approvedCopies?: ApprovedPerformanceCopy[];
   siteCount: number;
   rowCount: number;
   approvedCount: number;

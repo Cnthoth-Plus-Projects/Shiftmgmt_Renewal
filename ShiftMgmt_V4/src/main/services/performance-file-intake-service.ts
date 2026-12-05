@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 
 import type {
+  ApprovedPerformanceCopy,
   PerformanceFileDetail,
   PerformanceFileSyncIssue,
   PerformanceFileSyncStateSnapshot
@@ -34,6 +35,7 @@ import {
   upsertPerformanceFileDetail
 } from "./performance-file-storage-service";
 import { buildApprovedPerformanceArchiveDirectory } from "./performance-file-archive-service";
+import { findApprovedPerformanceCopy, pendingPerformanceFileId, repairDisplacedApprovalBindings } from "./performance-approved-reimport-service";
 import { monthlyScheduleFileSiteName, parseReturnedSchedulePerformanceFile } from "./schedule-return-performance-parser";
 import { computeMonthPolicyFingerprint } from "../../shared/domain/policy-history";
 import { getActivePolicyTimeline, isPolicyHistoryInitialized } from "./policy-history-service";
@@ -303,7 +305,7 @@ const canReuseStoredDetail = (detail: PerformanceFileDetail, fileStats: Stats) =
   }
   if (
     detail.directoryType === "pending" &&
-    (detail.status === "approved" || detail.status === "rejected")
+    (detail.isEffective || detail.status === "approved" || detail.status === "rejected")
   ) {
     return false;
   }
@@ -482,9 +484,11 @@ export const buildPerformanceFileDetailFromPath = async (input: {
     return existingPathDetail;
   }
 
-  const fileId =
+  const pathId =
     existingPathDetail?.id ??
     createPerformanceFileId(input.filePath, rootDir, fileStats.mtimeMs);
+  const fileId = watchEvent.directoryType === "pending" && isSqliteStorageReady()
+    ? pendingPerformanceFileId(pathId, input.filePath) : pathId;
   const existingDetail = isSqliteStorageReady() ? getStoredPerformanceFileDetail(fileId) : null;
   const isReenteredPendingCycle =
     watchEvent.directoryType === "pending" && existingDetail?.directoryType === "approved";
@@ -591,7 +595,7 @@ export const buildPerformanceFileDetailFromPath = async (input: {
           status: isApprovedDirectory
             ? existingDetail?.status ?? "approved"
             : resolvePendingDetailStatus({
-                existingDetail,
+                existingDetail: existingDetail ?? (fileId !== pathId ? getStoredPerformanceFileDetail(pathId) : null),
                 existingPathDetail,
                 fallbackStatus: metadata.status
               })
@@ -657,6 +661,21 @@ export const buildPerformanceFileDetailFromPath = async (input: {
   }
 };
 
+const repairApprovedSources = (settings: Pick<AppSettings, "pendingDir" | "approvedDir">, month?: string) =>
+  repairDisplacedApprovalBindings(settings, month, (filePath, fileStats) =>
+    buildPerformanceFileDetailFromPath({filePath, fileStats, settings, forceReparse: true}));
+
+async function skipApprovedCopy(detail: PerformanceFileDetail, settings: Pick<AppSettings, "pendingDir" | "approvedDir">,
+  stats: Stats, notify?: (copy: ApprovedPerformanceCopy) => void): Promise<boolean> {
+  const copy = await findApprovedPerformanceCopy(detail, settings, stats);
+  if (!copy) return false;
+  // Older versions could have left a second, unapproved list row. Leave the user's Excel copy on disk.
+  const stale = getStoredPerformanceFileDetailByPath(detail.filePath, "pending", {resolveApprovalFields: false});
+  if (stale && !deleteStoredPerformanceFile(stale.id)) return false;
+  notify?.(copy);
+  return true;
+}
+
 export const applyPerformanceFileWatchEventToStorage = async (input: {
   type: "file-added" | "file-changed" | "file-removed";
   filePath: string;
@@ -684,14 +703,18 @@ export const applyPerformanceFileWatchEventToStorage = async (input: {
     return null;
   }
 
+  await repairApprovedSources(input.settings);
   if (input.type === "file-removed") {
     refreshedLongPending.delete(input.filePath);
     deleteStoredPerformanceFileByPath(input.filePath, "pending");
     return null;
   }
 
+  const fileStats = await stat(input.filePath).catch(() => null);
+  if (!fileStats?.isFile()) return null;
   const detail = await buildPerformanceFileDetailFromPath({
     filePath: input.filePath,
+    fileStats,
     settings: input.settings
   });
 
@@ -700,6 +723,7 @@ export const applyPerformanceFileWatchEventToStorage = async (input: {
   }
 
   try {
+    if (await skipApprovedCopy(detail, input.settings, fileStats)) return null;
     storePendingDetail(detail);
     return detail.status === "error"
       ? createSyncIssue({
@@ -723,6 +747,7 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
   forceReparse?: boolean;
   showProgress?: boolean;
   paceParsing?: boolean;
+  onApprovedCopy?: (copy: ApprovedPerformanceCopy) => void;
 }): Promise<PerformanceFileSyncIssue[]> => {
   if (!isSqliteStorageReady()) {
     return [];
@@ -743,7 +768,7 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
   });
   const filePaths = scanResult.filePaths;
   const activeFileIds = new Set<string>();
-  const issues: PerformanceFileSyncIssue[] = [];
+  const issues = await repairApprovedSources(input.settings, input.scheduleMonth);
   const parseLimit = scanResult.isFullPeriodSync ? fullPendingSyncParseLimit : Number.POSITIVE_INFINITY;
   let parsedNewFileCount = 0;
   let parsedFileCount = 0;
@@ -792,6 +817,11 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
       );
 
       if (existingPathDetail && !input.forceReparse && canReuseStoredDetail(existingPathDetail, fileStats)) {
+        if (await skipApprovedCopy(existingPathDetail, input.settings, fileStats, input.onApprovedCopy)) {
+          skippedCount++; processedCount++;
+          updatePerformanceFileSyncState(syncId, {processedCount, skippedCount});
+          continue;
+        }
         activeFileIds.add(existingPathDetail.id);
 
         if (existingPathDetail.status === "error" && existingPathDetail.errorMessage) {
@@ -871,6 +901,12 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
       activeFileIds.add(detail.id);
 
       try {
+        if (await skipApprovedCopy(detail, input.settings, fileStats, input.onApprovedCopy)) {
+          if (!isKnownChangedFile) parsedNewFileCount--;
+          skippedCount++; processedCount++;
+          updatePerformanceFileSyncState(syncId, {processedCount, skippedCount});
+          continue;
+        }
         storePendingDetail(detail);
 
         if (detail.status === "error") {
@@ -1019,7 +1055,7 @@ export const syncApprovedPerformanceFilesToStorage = async (input: {
   const relocationFilePaths = input.scheduleMonth
     ? (await listFilesRecursive(input.settings.approvedDir)).filter(isSupportedPerformanceFile)
     : filePaths;
-  const issues: PerformanceFileSyncIssue[] = [];
+  const issues = await repairApprovedSources(input.settings, input.scheduleMonth);
   let processedCount = 0;
   let parsedCount = 0;
   let skippedCount = 0;

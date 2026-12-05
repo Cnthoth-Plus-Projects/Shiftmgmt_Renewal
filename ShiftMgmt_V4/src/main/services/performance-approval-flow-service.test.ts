@@ -988,7 +988,7 @@ describe("performance-approval-flow-service", () => {
 
     expect(firstApproved?.directoryType).toBe("approved");
 
-    // A byte-identical copy is left back in the pending tree (a hand-move): new fileId, same logicalKeys.
+    // A separately saved workbook has its own file ID and the same logical keys.
     await restageReturnedScheduleFixture(fixture);
     const secondDetail = await syncPreparedReturnedSchedule(fixture);
     const overtimeEntry = secondDetail.entries.find((entry) => entry.section === "overtime");

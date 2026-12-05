@@ -3,6 +3,7 @@ import { isManagedEmployeeEmployedOnDate } from "../../shared/domain/employee-em
 import path from "node:path";
 
 import type {
+  ApprovedPerformanceCopy,
   PerformanceComparisonDetail,
   PerformanceFileDetail,
   PerformanceFileSyncIssue,
@@ -662,6 +663,7 @@ export const listPerformanceOverview = async (
   const approvalScope = query.approvalScope === "approved" ? "approved" : "pending";
   const section = query.section ?? "all";
   const syncIssues: PerformanceFileSyncIssue[] = [];
+  const approvedCopies: ApprovedPerformanceCopy[] = [];
 
   if (approvalScope === "approved" && !query.scheduleMonth) {
     return buildOverviewSnapshot(
@@ -689,6 +691,7 @@ export const listPerformanceOverview = async (
         settings,
         forceReparse: query.forceReparse || substitutePolicyChanged,
         scheduleMonth: query.scheduleMonth,
+        onApprovedCopy: copy => approvedCopies.push(copy),
         showProgress: true,
         paceParsing: true
       }))
@@ -813,7 +816,7 @@ export const listPerformanceOverview = async (
     latestApprovals
   );
 
-  return buildOverviewSnapshot([...rowByLogicalKey.values()], reapprovalFiles, syncIssues);
+  return { ...buildOverviewSnapshot([...rowByLogicalKey.values()], reapprovalFiles, syncIssues), approvedCopies };
 };
 
 export const getPerformanceComparison = (
