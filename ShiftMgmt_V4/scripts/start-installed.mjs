@@ -67,7 +67,7 @@ function acquireLock(dataRoot) {
   closeSync(handle);
 }
 
-try {
+async function startInstalled() {
   report(5, "프로그램 확인", "설치 파일을 확인하고 있습니다.");
   if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Windows 64비트 PC에서 실행해 주세요.");
   let lastProgressAt = performance.now();
@@ -120,7 +120,7 @@ try {
           runningUrl = packet.url;
           report(100, "새 버전 준비 완료", "새 창의 로그아웃 또는 알림 영역에서 백업하고 종료할 수 있습니다.", "existing");
           await new Promise(resolve => process.stdout.write("프로그램을 끝내려면 새 실행 창에서 프로그램 종료를 선택하세요.\n", resolve));
-          process.exit(0);
+          return;
         }
         break;
       }
@@ -163,7 +163,8 @@ try {
         }
         report(100, "이미 실행 중입니다", prepared && isNewerVersion(prepared.version, runningVersion)
           ? "업데이트가 준비됐습니다. 기존 프로그램을 종료하고 바로가기를 열어 주세요." : "열려 있는 프로그램으로 연결합니다.", "existing");
-        process.exit(0);
+        // Let Node finish closing the health and update requests on Windows.
+        return;
       }
     }
   }
@@ -306,6 +307,10 @@ try {
     refresh.on("error", () => {}); refresh.unref();
   }
   report(100, "준비 완료", "프로그램을 사용할 수 있습니다.", "ready", { bootstrapPath: existsSync(bootstrapPath) ? bootstrapPath : null });
+}
+
+try {
+  await startInstalled();
 } catch (error) {
   try { report(progress, "실행을 완료하지 못했습니다", error.message, "error"); } catch { /* Preserve the original failure. */ }
   console.error(`실행하지 못했습니다. ${error.message}`);

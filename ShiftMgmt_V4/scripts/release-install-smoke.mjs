@@ -327,10 +327,13 @@ try {
   const fallback = await start(target, preferred);
   assert.notEqual(fallback.port, preferred);
   const progressFile = path.join(work, "duplicate-fallback.jsonl");
+  // A forced exit can report code 0 here but abort on Windows after an online update check.
   const reopen = spawnSync(path.join(target, "runtime/node.exe"), [
-    path.join(target, "scripts/start-installed.mjs"), "--progress-file", progressFile, "--no-browser", "--skip-update"
-  ], { env: { ...process.env, SHIFTMGMT_PORT: String(preferred) }, windowsHide: true, timeout: 20000 });
-  assert.equal(reopen.status, 0);
+    "--trace-exit", path.join(target, "scripts/start-installed.mjs"), "--progress-file", progressFile, "--no-browser", "--skip-update"
+  ], { env: { ...process.env, SHIFTMGMT_PORT: String(preferred) }, encoding: "utf8", windowsHide: true, timeout: 20000 });
+  assert.ifError(reopen.error);
+  assert.equal(reopen.status, 0, reopen.stderr);
+  assert.equal(reopen.stderr, "", "재연결 실행기는 오류 또는 강제 종료 경고 없이 끝나야 합니다.");
   const reused = JSON.parse(readFileSync(progressFile, "utf8").trim().split("\n").at(-1));
   assert.equal(reused.status, "existing");
   assert.equal(reused.url, `http://127.0.0.1:${fallback.port}/`);
