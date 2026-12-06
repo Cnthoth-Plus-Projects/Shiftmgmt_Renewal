@@ -134,7 +134,7 @@ describe("Installed startup automatic updates", () => {
     const u = await loadUpdater(), f = updateFixture();
     f.unpack.mockRejectedValue(new Error("read failure"));
     expect(await u.resolveInstalledUpdate(f.input)).toBeNull();
-    expect(f.input.onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "fallback", message: expect.stringContaining("압축을 풀지 못했습니다") }));
+    expect(f.input.onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "fallback", retryable: false, message: expect.stringContaining("압축을 풀지 못했습니다") }));
     expect(f.input.onProgress.mock.calls.some(([event]) => event.phase === "verify")).toBe(false);
     expect(existsSync(path.join(f.cache, "active.json"))).toBe(false);
     expect(readdirSync(f.cache).some(name => name.startsWith("stage-"))).toBe(false);
@@ -177,7 +177,7 @@ describe("Installed startup automatic updates", () => {
     f.fetchImpl.mockRejectedValue(new Error("offline"));
     expect(await u.resolveInstalledUpdate(f.input)).toBeNull();
     expect(f.input.onProgress).toHaveBeenCalledTimes(1);
-    expect(f.input.onProgress).toHaveBeenCalledWith(expect.objectContaining({ phase: "fallback", message: expect.stringContaining("인터넷 연결") }));
+    expect(f.input.onProgress).toHaveBeenCalledWith(expect.objectContaining({ phase: "fallback", retryable: true, message: expect.stringContaining("인터넷 연결") }));
     expect(readFileSync(path.join(f.root, "PACKAGE_MANIFEST.json")).equals(before)).toBe(true);
     expect(readFileSync(path.join(f.dataRoot, "preserve.txt"), "utf8")).toBe("existing approved data");
     expect(existsSync(f.cache)).toBe(false);
@@ -190,6 +190,64 @@ describe("Installed startup automatic updates", () => {
       const response = new Response(f.archiveBytes); Object.defineProperty(response, "url", { value: "https://example.com/payload.zip" }); return response;
     });
     expect(await u.resolveInstalledUpdate(f.input)).toBeNull(); expect(f.unpack).not.toHaveBeenCalled();
+    expect(f.input.onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "fallback", retryable: false }));
+  });
+
+  it.each([
+    { status: 408, retryable: true },
+    { status: 429, retryable: true },
+    { status: 503, retryable: true },
+    { status: 404, retryable: false }
+  ])("reports retry availability for download status $status", async ({ status, retryable }) => {
+    const u = await loadUpdater(), f = updateFixture();
+    f.fetchImpl.mockImplementation(async (url: string) => url.includes("api.github.com")
+      ? new Response(JSON.stringify(f.release))
+      : new Response(null, { status }));
+    expect(await u.resolveInstalledUpdate(f.input)).toBeNull();
+    expect(f.input.onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "fallback", retryable }));
+    expect(f.unpack).not.toHaveBeenCalled();
+    expect(existsSync(path.join(f.cache, "active.json"))).toBe(false);
+  });
+
+  it("offers a retry when the download stream breaks and preserves the working files", async () => {
+    const u = await loadUpdater(), f = updateFixture();
+    f.fetchImpl.mockImplementation(async (url: string) => {
+      if (url.includes("api.github.com")) return new Response(JSON.stringify(f.release));
+      let sentFirstChunk = false;
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!sentFirstChunk) {
+            sentFirstChunk = true;
+            controller.enqueue(f.archiveBytes.subarray(0, 7));
+          } else {
+            controller.error(new Error("connection reset"));
+          }
+        }
+      }));
+    });
+    expect(await u.resolveInstalledUpdate(f.input)).toBeNull();
+    expect(f.input.onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "fallback", retryable: true }));
+    expect(f.unpack).not.toHaveBeenCalled();
+    expect(readFileSync(path.join(f.dataRoot, "preserve.txt"), "utf8")).toBe("existing approved data");
+  });
+
+  it("retains and clears a recent notice within the same data root without writing to that root", async () => {
+    const { updateNoticePath, saveUpdateNotice } = await loadUpdater();
+    const f = updateFixture(), second = updateFixture();
+    const firstNotice = updateNoticePath(f.dataRoot), secondNotice = updateNoticePath(second.dataRoot);
+    roots.push(firstNotice, secondNotice);
+    expect(path.dirname(firstNotice)).toBe(os.tmpdir());
+    expect(firstNotice).not.toBe(secondNotice);
+    const notice = { message: "업데이트 서버에 연결하지 못했습니다.", retryable: true };
+    saveUpdateNotice(firstNotice, notice);
+    expect(JSON.parse(readFileSync(firstNotice, "utf8"))).toEqual(notice);
+    const later = { message: "파일 확인 실패", retryable: false };
+    saveUpdateNotice(firstNotice, later);
+    expect(JSON.parse(readFileSync(firstNotice, "utf8"))).toEqual(later);
+    expect(existsSync(secondNotice)).toBe(false);
+    expect(readdirSync(f.dataRoot)).toEqual(["preserve.txt"]);
+    saveUpdateNotice(firstNotice, null);
+    expect(existsSync(firstNotice)).toBe(false);
   });
 
   it.each(["hash", "short-download", "manifest", "source", "database"])("does not activate a %s mismatch", async reason => {
@@ -200,7 +258,7 @@ describe("Installed startup automatic updates", () => {
     if (reason === "source") { f.next.sourceCommit = "b".repeat(40); f.saveNext(); }
     if (reason === "database") { f.next.autoUpdate = { protocolVersion: 1, dataCompatibility: "d".repeat(64) }; f.saveNext(); }
     expect(await u.resolveInstalledUpdate(f.input)).toBeNull();
-    expect(f.input.onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "fallback", message: expect.stringContaining("기존 버전") }));
+    expect(f.input.onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "fallback", retryable: reason === "short-download", message: expect.stringContaining("기존 버전") }));
     if (reason === "short-download") {
       expect(f.input.onProgress.mock.calls.some(([event]) => event.phase === "archive-check")).toBe(false);
       expect(f.unpack).not.toHaveBeenCalled();
@@ -232,7 +290,7 @@ describe("Installed startup automatic updates", () => {
     u.rejectInstalledUpdate(update); f.fetchImpl.mockClear(); f.input.onProgress.mockClear();
     expect(await u.resolveInstalledUpdate(f.input)).toBeNull(); expect(f.fetchImpl).toHaveBeenCalledTimes(1);
     expect(f.input.onProgress).toHaveBeenCalledTimes(1);
-    expect(f.input.onProgress).toHaveBeenCalledWith(expect.objectContaining({ phase: "fallback", message: expect.stringContaining("새 수정본") }));
+    expect(f.input.onProgress).toHaveBeenCalledWith(expect.objectContaining({ phase: "fallback", retryable: false, message: expect.stringContaining("새 수정본") }));
     expect(existsSync(path.join(f.cache, "active.json"))).toBe(false);
   });
 
@@ -242,7 +300,7 @@ describe("Installed startup automatic updates", () => {
     expect(await u.resolveInstalledUpdate(f.input)).toBeNull();
     expect(f.fetchImpl).toHaveBeenCalledTimes(1);
     expect(f.input.onProgress).toHaveBeenCalledTimes(1);
-    expect(f.input.onProgress).toHaveBeenCalledWith(expect.objectContaining({ phase: "fallback", message: expect.stringContaining("업데이트 폴더") }));
+    expect(f.input.onProgress).toHaveBeenCalledWith(expect.objectContaining({ phase: "fallback", retryable: false, message: expect.stringContaining("업데이트 폴더") }));
     expect(readdirSync(f.cache)).toEqual(["keep.txt"]);
   });
 

@@ -1,7 +1,8 @@
-﻿param([switch]$NoBrowser, [switch]$KeepWindow, [Guid]$HandoffSession = [Guid]::Empty)
+﻿param([switch]$NoBrowser, [switch]$KeepWindow, [Guid]$HandoffSession = [Guid]::Empty, [switch]$RetryUpdate)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing
 $installRoot = Split-Path -Parent $PSScriptRoot
+$windowScript = $PSCommandPath
 $sessionId = if ($HandoffSession -eq [Guid]::Empty) { [Guid]::NewGuid() } else { $HandoffSession }
 $sessionDir = Join-Path ([IO.Path]::GetTempPath()) ('shiftmgmt-start-' + $sessionId.ToString('N'))
 [IO.Directory]::CreateDirectory($sessionDir) | Out-Null
@@ -24,14 +25,32 @@ $stderrPath = Join-Path $sessionDir 'error.log'
       <Grid Grid.Row="2" VerticalAlignment="Bottom" Margin="0,0,0,8"><TextBlock x:Name="Stage" Text="시작 준비" FontWeight="SemiBold" FontSize="14"/><TextBlock x:Name="Percent" Text="0%" HorizontalAlignment="Right" FontWeight="Bold" FontSize="18" Foreground="#3E56B6"/></Grid>
       <ProgressBar x:Name="Progress" Grid.Row="3" Minimum="0" Maximum="100" Height="9" VerticalAlignment="Center" BorderThickness="0" Background="#E9EEF6" Foreground="#3E56B6"/>
       <TextBlock x:Name="Message" Grid.Row="4" Text="실행 환경을 준비합니다." TextWrapping="Wrap" FontSize="12" Foreground="#61748C" Margin="0,10,0,0"/>
-      <Grid Grid.Row="5" Margin="0,10,0,0"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><TextBlock x:Name="Hint" Text="준비 단계가 완료될 때 진행률이 올라갑니다." FontSize="11" Foreground="#73839A" TextWrapping="Wrap"/><StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom"><Button x:Name="OpenLog" Content="안내 보기" Visibility="Collapsed" Padding="12,7" Margin="0,0,8,0"/><Button x:Name="Exit" Content="닫기" Padding="14,7"/></StackPanel></Grid>
+      <Grid Grid.Row="5" Margin="0,10,0,0">
+        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock x:Name="Hint" Text="준비 단계가 완료될 때 진행률이 올라갑니다." FontSize="11" Foreground="#73839A" TextWrapping="Wrap"/>
+        <Border x:Name="Recovery" Visibility="Collapsed" Padding="12,9" CornerRadius="8" Background="#F1F5FD" BorderBrush="#D5E0F2" BorderThickness="1">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <TextBlock x:Name="RecoveryTitle" FontWeight="SemiBold" FontSize="13"/>
+              <TextBlock x:Name="RecoveryMessage" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"/>
+              <TextBlock x:Name="RecoveryHint" TextWrapping="Wrap" Foreground="#4E6078" FontSize="11" Margin="0,5,0,0"/>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+        <WrapPanel Grid.Row="1" HorizontalAlignment="Right" Margin="0,8,0,0">
+          <Button x:Name="OpenLog" Content="안내 보기" Visibility="Collapsed" Padding="12,7" Margin="0,0,8,0"/>
+          <Button x:Name="RetryCheck" AutomationProperties.AutomationId="RetryUpdateCheck" Content="다시 확인" Visibility="Collapsed" Padding="12,7" Margin="0,0,8,0"/>
+          <Button x:Name="Continue" AutomationProperties.AutomationId="ContinueInstalledVersion" Content="기존 버전 계속 사용" Visibility="Collapsed" Padding="14,7" FontWeight="SemiBold" Background="#E8F0FF" Foreground="#253F83"/>
+          <Button x:Name="Exit" Content="닫기" Padding="14,7"/>
+        </WrapPanel>
+      </Grid>
     </Grid>
   </Border>
 </Window>
 '@
 $window = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $xaml))
 $ui = @{}
-foreach ($name in 'Logo','Version','Stage','Percent','Progress','Message','Hint','OpenLog','Exit') { $ui[$name] = $window.FindName($name) }
+foreach ($name in 'Logo','Version','Stage','Percent','Progress','Message','Hint','OpenLog','Exit','Recovery','RecoveryTitle','RecoveryMessage','RecoveryHint','RetryCheck','Continue') { $ui[$name] = $window.FindName($name) }
 $logoPath = Join-Path $installRoot 'dist\browser\web\assets\brand-logo-transparent.png'
 if (Test-Path -LiteralPath $logoPath) { $ui.Logo.Source = New-Object Windows.Media.Imaging.BitmapImage ([Uri]$logoPath) }
 $iconPath = Join-Path $installRoot 'dist\browser\web\assets\brand-app.ico'
@@ -40,7 +59,7 @@ if (Test-Path -LiteralPath $iconPath) {
   $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$iconPath)
   $brandTrayIcon = New-Object Drawing.Icon $iconPath,32,32
 }
-$state = @{ process=$null; ready=$false; exitPending=$false; prompting=$false; progressLength=0; closing=$false; failed=$false; url=$null; hideAt=$null; infoPath=$null; updateNotice=$null; noticeUntil=$null }
+$state = @{ process=$null; ready=$false; existing=$false; exitPending=$false; prompting=$false; progressLength=0; closing=$false; failed=$false; url=$null; hideAt=$null; infoPath=$null; updateNotice=$null; noticeFile=$null; retryWindow=$null }
 $tray = New-Object Windows.Forms.NotifyIcon
 if ($brandTrayIcon) { $tray.Icon = $brandTrayIcon } else { $tray.Icon = [Drawing.SystemIcons]::Application }
 $tray.Text = '교대근무관리 시스템'
@@ -52,7 +71,51 @@ $tray.ContextMenuStrip = $menu
 $openProgram = { if ($state.url) { Start-Process -FilePath $state.url } else { $window.Show(); $window.Activate() | Out-Null } }
 $openItem.Add_Click($openProgram)
 $tray.Add_DoubleClick($openProgram)
-$statusItem.Add_Click({ $window.Show(); $window.Activate() | Out-Null })
+function Get-RecentUpdateNotice {
+  if (!$state.noticeFile) { return $state.updateNotice }
+  try {
+    $file = Get-Item -LiteralPath $state.noticeFile
+    if ($file.Length -gt 16384 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $recent = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($recent.message -is [string] -and $recent.message) { return $recent }
+  } catch {}
+}
+function Set-RecoveryPanel($notice) {
+  $visible = $null -ne $notice
+  $ui.Recovery.Visibility = if ($visible) { 'Visible' } else { 'Collapsed' }
+  $ui.Hint.Visibility = if ($visible) { 'Collapsed' } else { 'Visible' }
+  $ui.Exit.Visibility = if ($visible) { 'Collapsed' } else { 'Visible' }
+  $ui.Continue.Visibility = if ($visible) { 'Visible' } else { 'Collapsed' }
+  $ui.RetryCheck.Visibility = if ($visible -and $notice.retryable) { 'Visible' } else { 'Collapsed' }
+  $window.Height = if ($visible) { [Math]::Min(530, [Math]::Max(448, [System.Windows.SystemParameters]::WorkArea.Height)) } else { 448 }
+  if (!$visible) {
+    if ($state.infoPath) { $ui.OpenLog.Content='최초 로그인 안내'; $ui.OpenLog.Visibility='Visible' }
+    elseif (!$state.failed) { $ui.OpenLog.Visibility='Collapsed' }
+    return
+  }
+  $state.hideAt=$null
+  $ui.RecoveryTitle.Text = if ($notice.completed) { '업데이트 확인 완료' } else { '업데이트 안내' }
+  $ui.RecoveryMessage.Text = $notice.message
+  $ui.RecoveryHint.Text = if ($notice.retryable) {
+    '새 버전이 있으면 프로그램이 다시 열립니다. 입력 중인 내용을 먼저 저장해 주세요.'
+  } elseif (!$notice.completed) {
+    "알림 영역에서 ‘실행 상태 보기’를 눌러 이 안내를 다시 볼 수 있습니다."
+  } else { '' }
+  if ($notice.logDirectory) {
+    $ui.OpenLog.Content='실행 기록 보기'
+    $ui.OpenLog.Visibility='Visible'
+  } elseif (!$state.infoPath) {
+    $ui.OpenLog.Visibility='Collapsed'
+  }
+}
+$statusItem.Add_Click({
+  if ($state.ready -and !$state.exitPending -and !$state.closing) {
+    $state.updateNotice = Get-RecentUpdateNotice
+    Set-RecoveryPanel $state.updateNotice
+  }
+  $window.Show()
+  $window.Activate() | Out-Null
+})
 function Select-ExitAction {
   [xml]$markup = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="교대근무관리 시스템 · 종료" Width="490" SizeToContent="Height" WindowStartupLocation="CenterScreen" ResizeMode="NoResize" Topmost="True" FontFamily="Malgun Gothic" Background="White">
@@ -98,6 +161,7 @@ $stopProgram = {
     $window.Show()
     return
   }
+  Set-RecoveryPanel $null
   $ui.Stage.Text = if ($action -eq 'backup-and-stop') { '백업 저장 중' } else { '프로그램 종료 중' }
   $ui.Message.Text = '자료 처리가 끝날 때까지 잠시만 기다려 주세요.'
   $ui.Exit.IsEnabled = $false
@@ -105,12 +169,69 @@ $stopProgram = {
 }
 $exitItem.Add_Click($stopProgram)
 $ui.Exit.Add_Click($stopProgram)
-$ui.OpenLog.Add_Click({ if ($state.infoPath) { Start-Process -FilePath $state.infoPath } else { Start-Process -FilePath $sessionDir } })
-$window.Add_Closing({ param($sender,$event) if ($state.process -and -not $state.process.HasExited) { $event.Cancel=$true; if ($state.ready -and -not $state.closing) { $window.Hide() } else { & $stopProgram } } })
-$window.Add_Closed({ $tray.Visible=$false; $tray.Dispose(); if ($brandTrayIcon) { $brandTrayIcon.Dispose() }; [Windows.Threading.Dispatcher]::ExitAllFrames() })
+$continueInstalled = {
+  $window.Hide()
+  if ($state.existing) {
+    $state.closing=$true
+    if ($state.process.HasExited) { $window.Close() }
+  }
+}
+$ui.Continue.Add_Click({
+  if ($state.ready -and $state.infoPath) { Set-RecoveryPanel $null }
+  else { & $continueInstalled }
+})
+$ui.RetryCheck.Add_Click({
+  if (!$state.updateNotice.retryable -or $state.exitPending -or $state.closing -or
+      ($state.retryWindow -and !$state.retryWindow.HasExited)) { return }
+  $ui.RetryCheck.IsEnabled=$false
+  try {
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = @('-NoLogo', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass',
+      '-File', ('"' + $windowScript + '"'), '-RetryUpdate')
+    if ($NoBrowser) { $arguments += '-NoBrowser' }
+    if ($KeepWindow) { $arguments += '-KeepWindow' }
+    $state.retryWindow = Start-Process -FilePath $powershell -ArgumentList $arguments -WorkingDirectory $installRoot -WindowStyle Hidden -PassThru
+    & $continueInstalled
+  } catch {
+    $ui.RecoveryHint.Text='다시 확인 창을 열지 못했습니다. 잠시 뒤 다시 확인하거나 기존 버전을 계속 사용하세요.'
+    $ui.RetryCheck.IsEnabled=$true
+  }
+})
+$ui.OpenLog.Add_Click({
+  if ($state.infoPath -and $ui.Recovery.Visibility -ne 'Visible') { Start-Process -FilePath $state.infoPath; return }
+  $logDir=$sessionDir
+  if ($state.updateNotice.logDirectory) {
+    $candidate=[string]$state.updateNotice.logDirectory
+    if ([IO.Path]::GetDirectoryName($candidate) -ieq [IO.Path]::GetDirectoryName($sessionDir) -and
+        [IO.Path]::GetFileName($candidate) -match '^shiftmgmt-start-[a-f0-9]{32}$' -and
+        (Test-Path -LiteralPath $candidate -PathType Container) -and
+        !([IO.File]::GetAttributes($candidate) -band [IO.FileAttributes]::ReparsePoint)) { $logDir=$candidate }
+  }
+  Start-Process -FilePath $logDir
+})
+$window.Add_Closing({
+  param($sender,$event)
+  if ($state.process -and !$state.process.HasExited) {
+    $event.Cancel=$true
+    if ($state.ready -and !$state.closing) { $window.Hide() }
+    elseif ($state.existing) { $state.closing=$true; $window.Hide() }
+    else { & $stopProgram }
+  }
+})
+$window.Add_Closed({
+  $timer.Stop()
+  $tray.Visible=$false
+  $tray.Dispose()
+  if ($state.retryWindow) { $state.retryWindow.Dispose() }
+  if ($brandTrayIcon) { $brandTrayIcon.Dispose() }
+  [Windows.Threading.Dispatcher]::ExitAllFrames()
+})
 $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(150)
 $timer.Add_Tick({
+  # Read the final complete packet after observing the process exit. A helper may
+  # finish writing its result between this tick's progress read and the next one.
+  $exited = $state.process -and $state.process.HasExited
   try {
     if ((Test-Path -LiteralPath $progressPath) -and -not $state.closing -and -not $state.failed) {
       $progressStream = New-Object IO.FileStream $progressPath,([IO.FileMode]::Open),([IO.FileAccess]::Read),([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
@@ -123,7 +244,10 @@ $timer.Add_Tick({
         $packet = $packets[-1]
         # A fallback can be followed by a ready packet from a different process within one tick.
         foreach ($entry in $packets) {
-          if ($entry.updateNotice) { $state.updateNotice = $entry.updateNotice }
+          if ($entry.updateNoticeFile) { $state.noticeFile = $entry.updateNoticeFile }
+          if ($entry.updateNotice) {
+            $state.updateNotice = @{ message=$entry.updateNotice; retryable=[bool]$entry.retryableUpdate; logDirectory=$sessionDir }
+          }
         }
         $ui.Progress.Value = [Math]::Max($ui.Progress.Value, [double]$packet.percent)
         $ui.Progress.IsIndeterminate = [bool]$packet.indeterminate
@@ -133,33 +257,44 @@ $timer.Add_Tick({
         if ($packet.version) { $ui.Version.Text = 'v' + $packet.version }
         if ($packet.url) { $state.url=$packet.url }
         if ($packet.status -eq 'error' -and ($packet.pid -eq $state.process.Id -or $state.process.HasExited)) { $state.failed=$true; $ui.Progress.Foreground=[Windows.Media.Brushes]::IndianRed; $ui.OpenLog.Visibility='Visible'; $ui.Hint.Text='안내 보기에서 실행 기록을 확인할 수 있습니다.' }
-        if ($state.updateNotice -and -not $state.failed) {
-          $ui.Hint.Text=$state.updateNotice
-          if (!$state.infoPath) { $ui.OpenLog.Content='실행 기록 보기'; $ui.OpenLog.Visibility='Visible' }
-        }
         if ($packet.status -eq 'closing') { $state.closing=$true; $tray.Visible=$false }
         if ($packet.status -eq 'backup-error' -and $state.exitPending) {
           $state.exitPending=$false; $ui.Exit.IsEnabled=$true; $ui.Hint.Text='문제를 해결한 뒤 프로그램 종료를 다시 눌러 주세요.'; $window.Show()
         }
         if ($packet.status -eq 'restarting') { $state.closing=$true; return }
         if ($packet.status -eq 'existing') {
-          $state.closing=$true
-          if ($state.updateNotice) { $state.noticeUntil=[DateTime]::UtcNow.AddSeconds(4) }
+          $state.existing=$true
+          if (!$state.updateNotice -and $RetryUpdate) {
+            $state.updateNotice = @{ message=$packet.message; retryable=$false; completed=$true }
+          }
+          if ($state.updateNotice) {
+            Set-RecoveryPanel $state.updateNotice
+            $window.Activate() | Out-Null
+          } else { $state.closing=$true }
         }
         if ($packet.status -eq 'ready' -and -not $state.ready) {
           $state.ready=$true; $state.hideAt=[DateTime]::UtcNow.AddMilliseconds(900); $tray.Visible=$true
           $ui.Exit.Content='프로그램 종료'
-          if ($state.updateNotice) { $state.hideAt=[DateTime]::UtcNow.AddSeconds(4) } else { $ui.Hint.Text='알림 영역 아이콘에서 프로그램을 열거나 종료할 수 있습니다.' }
+          $ui.Hint.Text='알림 영역 아이콘에서 프로그램을 열거나 종료할 수 있습니다.'
           if ($packet.bootstrapPath) { $state.infoPath=$packet.bootstrapPath; $ui.OpenLog.Content='최초 로그인 안내'; $ui.OpenLog.Visibility='Visible'; $state.hideAt=$null }
+          if ($state.updateNotice) {
+            Set-RecoveryPanel $state.updateNotice
+            $window.Activate() | Out-Null
+          }
         }
         $state.progressLength=$completeLength
       }
     }
   } catch { } # A partial final JSONL record is retried on the next timer tick.
-  if ($state.process -and $state.process.HasExited) {
-    if ($state.noticeUntil -and [DateTime]::UtcNow -lt $state.noticeUntil) { return }
+  if ($exited) {
+    # A connected helper has finished. The existing program is still running
+    # and the recovery actions belong to this window until the user dismisses it.
+    if ($state.existing -and !$state.closing -and !$state.failed) { return }
     if ($state.closing -or ($state.exitPending -and $state.process.ExitCode -eq 0)) { $timer.Stop(); $window.Close(); return }
-    if (-not $state.failed) { $state.failed=$true; $state.hideAt=$null; $tray.Visible=$false; $ui.Progress.IsIndeterminate=$false; $ui.Percent.Text=''; $ui.Stage.Text='실행이 종료되었습니다'; $ui.Message.Text='안내 보기에서 실행 기록을 확인한 뒤 다시 실행해 주세요.'; $ui.OpenLog.Visibility='Visible'; $window.Show() }
+    if (-not $state.failed) { $state.failed=$true; $state.hideAt=$null; $tray.Visible=$false; Set-RecoveryPanel $null; $ui.Progress.IsIndeterminate=$false; $ui.Percent.Text=''; $ui.Stage.Text='실행이 종료되었습니다'; $ui.Message.Text='안내 보기에서 실행 기록을 확인한 뒤 다시 실행해 주세요.'; $ui.OpenLog.Visibility='Visible'; $window.Show() }
+  }
+  if ($state.retryWindow -and $state.retryWindow.HasExited) {
+    $state.retryWindow.Dispose(); $state.retryWindow=$null; $ui.RetryCheck.IsEnabled=$true
   }
   if ($state.ready -and -not $KeepWindow -and $state.hideAt -and [DateTime]::UtcNow -ge $state.hideAt) { $state.hideAt=$null; $window.Hide() }
 })
@@ -172,6 +307,7 @@ $window.Add_ContentRendered({
     $launchArgs += '--native-exit-prompt'
     if ($HandoffSession -ne [Guid]::Empty) { $launchArgs += '--skip-update' }
     if ($NoBrowser) { $launchArgs += '--no-browser' }
+    if ($RetryUpdate) { $launchArgs += '--retry-update' }
     # Node creates its file I/O pool at startup. Keep it within the verifier's 16-file batch.
     if (!$env:UV_THREADPOOL_SIZE) {
       $env:UV_THREADPOOL_SIZE = [string][Math]::Min(16, [Math]::Max(4, 2 * [Environment]::ProcessorCount))

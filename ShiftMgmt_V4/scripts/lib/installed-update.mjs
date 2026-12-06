@@ -69,6 +69,20 @@ const atomicJson = (file, value) => {
   try { renameSync(temp, file); } finally { if (existsSync(temp)) rmSync(temp); }
 };
 
+export function updateNoticePath(dataRoot) {
+  const key = sha256(Buffer.from(path.resolve(dataRoot).toLowerCase()));
+  return path.join(os.tmpdir(), `shiftmgmt-update-notice-${key}.json`);
+}
+
+export function saveUpdateNotice(file, notice) {
+  if (notice) {
+    atomicJson(file, notice);
+  } else if (existsSync(file)) {
+    noLinks(file);
+    rmSync(file, { force: true });
+  }
+}
+
 function packageDescriptor(paths, version, manifestHash, dataRoot, compatibility, verifiedCurrent, onProgress) {
   if (versionParts(version).length !== 3 || !/^[a-f0-9]{64}$/.test(manifestHash ?? "")) return null;
   const root = path.join(paths.versions, version);
@@ -146,12 +160,31 @@ export function matchesRunningInstallation({ root, config, manifest, health, ver
   return activeInstalledPackage(cachePaths(root, config.dataRoot), config.dataRoot, manifest, health.version, verifiedCurrent) !== null;
 }
 
+class UpdateConnectionError extends Error {}
+
+async function requestUpdate(fetchImpl, url, options) {
+  let response;
+  try {
+    response = await fetchImpl(url, options);
+  } catch (cause) {
+    throw new UpdateConnectionError("업데이트 서버에 연결하지 못했습니다.", { cause });
+  }
+  if (response.status >= 500 || [408, 429].includes(response.status) ||
+      (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0")) {
+    throw new UpdateConnectionError("업데이트 서버가 요청을 완료하지 못했습니다.");
+  }
+  return response;
+}
+
 async function readBounded(response, limit, onProgress) {
   if (!response.ok || !response.body) throw new Error("업데이트 자료를 받지 못했습니다.");
   const reader = response.body.getReader(), chunks = []; let size = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read(); if (done) break;
+      const { done, value } = await reader.read().catch(cause => {
+        throw new UpdateConnectionError("업데이트를 받는 중에 연결이 끊겼습니다.", { cause });
+      });
+      if (done) break;
       size += value.byteLength;
       if (size > limit) throw new Error("업데이트 자료 크기가 다릅니다.");
       chunks.push(Buffer.from(value));
@@ -206,23 +239,23 @@ export async function resolveInstalledUpdate({ root, config, manifest, verifiedC
     phase = nextPhase;
     onProgress?.({ phase, version, ...detail });
   };
-  const useFallback = message => {
+  const useFallback = (message, retryable = false) => {
     log(message);
-    notify("fallback", { message });
+    notify("fallback", { message, retryable });
     return fallback;
   };
   try {
     if (manifest.autoUpdate?.protocolVersion !== 1 || !/^[a-f0-9]{64}$/.test(manifest.autoUpdate.dataCompatibility ?? "")) return null;
     paths = cachePaths(root, config.dataRoot);
     fallback = activeInstalledPackage(paths, config.dataRoot, manifest, undefined, verifiedCurrent);
-    const response = await fetchImpl(latestReleaseUrl, { headers: { "User-Agent": "ShiftMgmt-Update", Accept: "application/vnd.github+json" }, redirect: "error", signal: AbortSignal.timeout(3500) });
+    const response = await requestUpdate(fetchImpl, latestReleaseUrl, { headers: { "User-Agent": "ShiftMgmt-Update", Accept: "application/vnd.github+json" }, redirect: "error", signal: AbortSignal.timeout(3500) });
     const release = JSON.parse((await readBounded(response, 1024 * 1024)).toString("utf8"));
     const currentVersion = fallback?.version ?? manifest.version;
     if (release?.draft === false && release.prerelease === false && typeof release.tag_name === "string" &&
         release.tag_name.startsWith("v") && isNewerVersion(release.tag_name.slice(1), currentVersion) &&
         !/^[a-f0-9]{40}$/.test(release.target_commitish ?? "")) {
       const tagUrl = `https://api.github.com/repos/${releaseRepository}/commits/${release.tag_name}`;
-      const tagResponse = await fetchImpl(tagUrl, { headers: { "User-Agent": "ShiftMgmt-Update", Accept: "application/vnd.github.sha" }, redirect: "error", signal: AbortSignal.timeout(3500) });
+      const tagResponse = await requestUpdate(fetchImpl, tagUrl, { headers: { "User-Agent": "ShiftMgmt-Update", Accept: "application/vnd.github.sha" }, redirect: "error", signal: AbortSignal.timeout(3500) });
       release.target_commitish = (await readBounded(tagResponse, 128)).toString("utf8").trim();
     }
     const candidate = selectReleaseUpdate(release, currentVersion);
@@ -249,10 +282,10 @@ export async function resolveInstalledUpdate({ root, config, manifest, verifiedC
     const downloadProgress = countProgress(notify, "download");
     downloadProgress(0, candidate.bytes);
     stage = mkdtempSync(path.join(paths.cache, "stage-"));
-    const downloaded = await fetchImpl(candidate.url, { redirect: "follow", signal: AbortSignal.timeout(90_000) });
+    const downloaded = await requestUpdate(fetchImpl, candidate.url, { redirect: "follow", signal: AbortSignal.timeout(90_000) });
     if (downloaded.url && (new URL(downloaded.url).protocol !== "https:" || !["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(new URL(downloaded.url).hostname))) throw new Error("업데이트 다운로드 위치가 다릅니다.");
     const bytes = await readBounded(downloaded, candidate.bytes, downloadProgress);
-    if (bytes.length !== candidate.bytes) throw new Error("업데이트 파일 크기가 다릅니다.");
+    if (bytes.length !== candidate.bytes) throw new UpdateConnectionError("업데이트 파일을 끝까지 받지 못했습니다.");
     notify("archive-check");
     if (sha256(bytes) !== candidate.sha256) throw new Error("업데이트 파일 해시가 다릅니다.");
     const zip = path.join(stage, "update.zip"), unpacked = path.join(stage, "unpacked"), expectedName = path.basename(candidate.name, ".zip");
@@ -272,14 +305,15 @@ export async function resolveInstalledUpdate({ root, config, manifest, verifiedC
     const descriptor = packageDescriptor(paths, next.version, sha256(readFileSync(path.join(destination, "PACKAGE_MANIFEST.json"))), config.dataRoot, manifest.autoUpdate.dataCompatibility);
     if (!descriptor) throw new Error("업데이트 사본 검증에 실패했습니다.");
     return { ...descriptor, zipHash: candidate.sha256, fallback };
-  } catch {
+  } catch (error) {
+    const retryable = error instanceof UpdateConnectionError;
     const reason = phase === "check" && !version ? "최신 버전을 확인하지 못했습니다."
       : phase === "download" ? "새 버전 다운로드를 마치지 못했습니다."
       : phase === "extract" ? "설치 파일의 압축을 풀지 못했습니다."
       : "새 버전의 설치 파일을 확인하거나 준비하지 못했습니다.";
-    const nextStep = !version || phase === "download" ? "인터넷 연결을 확인하고 다음에 바로가기를 다시 열어 주세요."
-      : "다음에 바로가기를 다시 열어 주세요. 문제가 반복되면 관리자에게 알려 주세요.";
-    return useFallback(`${reason} 기존 버전으로 계속합니다. ${nextStep}`);
+    const nextStep = retryable ? "인터넷 연결을 확인한 뒤 다시 확인해 주세요."
+      : "실행 기록을 열어 관리자에게 알려 주세요.";
+    return useFallback(`${reason} 기존 버전으로 계속합니다. ${nextStep}`, retryable);
   } finally {
     if (stage && paths && inside(paths.cache, stage) && path.basename(stage).startsWith("stage-")) {
       noLinks(stage); rmSync(stage, { recursive: true, force: true });

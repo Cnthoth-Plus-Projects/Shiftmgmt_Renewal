@@ -7,14 +7,15 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { findChrome } from "./lib/find-chrome.mjs";
 import { verifyInstalledPackage } from "./verify-windows-package.mjs";
-import { isNewerVersion, matchesRunningInstallation, newRestartId, rejectInstalledUpdate, resolveInstalledUpdate, restartFile, runUpdatedLauncher, stopForUpdate, updateBaseContext } from "./lib/installed-update.mjs";
+import { isNewerVersion, matchesRunningInstallation, newRestartId, rejectInstalledUpdate, resolveInstalledUpdate, restartFile, runUpdatedLauncher, saveUpdateNotice, stopForUpdate, updateBaseContext, updateNoticePath } from "./lib/installed-update.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const option = name => { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : undefined; };
 const progressFile = option("--progress-file"), controlFile = option("--control-file");
 let progress = 0, runningVersion = "", runningUrl = "", controlPoll;
 const openingUpdate = process.argv.includes("--update-launch");
-let updateNotice = "";
+const retryUpdate = process.argv.includes("--retry-update");
+let updateNotice = "", retryableUpdate = false, updateNoticeFile;
 const launchClock = performance.now();
 function report(percent, stage, message, status = "loading", extra = {}) {
   if (!progressFile || !path.isAbsolute(progressFile)) return;
@@ -22,10 +23,20 @@ function report(percent, stage, message, status = "loading", extra = {}) {
   // Both launchers write to the same window. Reserve the last 20% for the new process.
   const shownPercent = openingUpdate ? 80 + Math.floor(progress / 5) : progress;
   const shownStage = openingUpdate && percent <= 28 && status === "loading" ? "프로그램 여는 중" : stage;
-  appendFileSync(progressFile, JSON.stringify({ percent: shownPercent, stage: shownStage, message, status, elapsedMs: Math.round(performance.now() - launchClock), version: runningVersion, url: runningUrl, pid: process.pid, ...(updateNotice && { updateNotice }), ...extra }) + "\n");
+  appendFileSync(progressFile, JSON.stringify({
+    percent: shownPercent, stage: shownStage, message, status, elapsedMs: Math.round(performance.now() - launchClock),
+    version: runningVersion, url: runningUrl, pid: process.pid, updateNoticeFile,
+    ...(updateNotice && { updateNotice, retryableUpdate }), ...extra
+  }) + "\n");
 }
 
-function showUpdateProgress({ phase, version, completed, total, message, newVersion }) {
+function storeUpdateNotice(notice) {
+  if (!updateNoticeFile) return;
+  // The startup record is for the Windows window. The application must open even if it cannot write to TEMP.
+  try { saveUpdateNotice(updateNoticeFile, notice); } catch (error) { console.warn("업데이트 안내를 기록하지 못했습니다.", error.message); }
+}
+
+function showUpdateProgress({ phase, version, completed, total, message, newVersion, retryable = false }) {
   const details = { updatePhase: phase };
   switch (phase) {
     case "download": {
@@ -56,6 +67,8 @@ function showUpdateProgress({ phase, version, completed, total, message, newVers
       break;
     case "fallback":
       updateNotice = message;
+      retryableUpdate = retryable;
+      if (updateNoticeFile) storeUpdateNotice({ message, retryable, logDirectory: path.dirname(progressFile) });
       report(progress, "기존 버전으로 열기", message, "loading", details);
       break;
   }
@@ -129,6 +142,9 @@ async function startInstalled() {
   const chrome = findChrome();
   report(28, "실행 환경 준비", "Chrome과 실행 포트를 확인합니다.");
   const dataRoot = path.resolve(config.dataRoot);
+  if (progressFile && path.isAbsolute(progressFile) && process.argv.includes("--native-exit-prompt")) {
+    updateNoticeFile = updateNoticePath(dataRoot);
+  }
   let port = Number(process.env.SHIFTMGMT_PORT ?? "8734");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("실행 포트 설정을 확인해 주세요.");
   const updateContext = updateBaseContext(root, config, manifest, verified);
@@ -172,7 +188,11 @@ async function startInstalled() {
     }
     throw new Error("새 창이 준비되지 않았습니다. 바탕화면 바로가기를 다시 열어 주세요.");
   }
-  const checkUpdate = () => resolveInstalledUpdate({ ...updateContext, onProgress: showUpdateProgress });
+  const checkUpdate = async () => {
+    const update = await resolveInstalledUpdate({ ...updateContext, onProgress: showUpdateProgress });
+    if (!updateNotice) storeUpdateNotice(null);
+    return update;
+  };
   let prepared;
   let replacingRunning = false;
   try {
@@ -188,7 +208,7 @@ async function startInstalled() {
       port = running.port;
       runningVersion = running.health.version;
       if (!process.argv.includes("--skip-update")) {
-        report(38, "업데이트 확인", "GitHub에서 최신 정식 버전을 확인합니다.");
+        report(38, retryUpdate ? "업데이트 다시 확인 중" : "업데이트 확인", "GitHub에서 최신 정식 버전을 확인합니다.");
         prepared = await checkUpdate();
         if (prepared && isNewerVersion(prepared.version, runningVersion)) {
           report(78, "새 버전 준비 완료", "실행 중인 프로그램을 정상 종료하고 새 버전을 엽니다.");
@@ -198,12 +218,14 @@ async function startInstalled() {
       }
       if (!replacingRunning) {
         runningUrl = `http://127.0.0.1:${port}/`;
-        if (!process.argv.includes("--no-browser")) {
+        if (!retryUpdate && !process.argv.includes("--no-browser")) {
           const child = spawn(chrome.path, ["--new-window", runningUrl], { detached: true, stdio: "ignore", windowsHide: true });
           child.on("error", () => {}); child.unref();
         }
-        report(100, "이미 실행 중입니다", prepared && isNewerVersion(prepared.version, runningVersion)
-          ? "업데이트가 준비됐습니다. 기존 프로그램을 종료하고 바로가기를 열어 주세요." : "열려 있는 프로그램으로 연결합니다.", "existing");
+        const waitingForExit = prepared && isNewerVersion(prepared.version, runningVersion);
+        const reconnectMessage = waitingForExit ? "업데이트가 준비됐습니다. 업무를 저장하고 프로그램을 종료한 뒤 바로가기를 열어 주세요."
+          : retryUpdate ? "업데이트 확인을 마쳤습니다. 열려 있는 프로그램을 계속 사용하세요." : "열려 있는 프로그램으로 연결합니다.";
+        report(100, retryUpdate && !updateNotice ? "업데이트 확인 완료" : "이미 실행 중입니다", reconnectMessage, "existing");
         // Let Node finish closing the health and update requests on Windows.
         return;
       }
@@ -212,7 +234,7 @@ async function startInstalled() {
   runningVersion = manifest.version;
   if (!ownsLock) acquireLock(dataRoot);
   if (!process.argv.includes("--skip-update")) {
-    if (!prepared) report(38, "업데이트 확인", "사용 가능한 버전을 확인합니다. 연결되지 않아도 현재 버전으로 시작합니다.");
+    if (!prepared) report(38, retryUpdate ? "업데이트 다시 확인 중" : "업데이트 확인", "사용 가능한 버전을 확인합니다. 연결되지 않아도 현재 버전으로 시작합니다.");
     let update = prepared ?? await checkUpdate();
     if (update?.root === root) update = null;
     while (update) {

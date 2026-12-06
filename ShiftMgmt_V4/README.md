@@ -6,7 +6,7 @@ Windows PC 한 대에서 사용하는 교대근무·실적·수당 관리 프로
 
 새 PC에서는 [최신 정식판 다운로드](https://github.com/Cnthoth-Plus-Projects/Shiftmgmt_Renewal/releases/latest)를 열고 페이지 아래 **Assets(첨부 파일)**에서 이름이 `-Setup-x64.exe`로 끝나는 설치 마법사를 받으세요. ZIP을 사용하려면 같은 곳에서 `-win-x64.zip` 파일을 받고 **모두 압축 풀기** 후 `INSTALL.cmd`를 실행하세요. Node는 설치 파일에 포함되어 있으며 Chrome은 별도로 필요합니다. [새 PC 설치 안내](docs/fresh-install.md)
 
-기존 사용자는 프로그램을 완전히 종료한 뒤 바탕화면 바로가기로 다시 실행하면 호환되는 최신 정식판을 자동으로 확인합니다. 기존 ShiftMS 0.5.8 자료는 JSON 복원으로 가져옵니다. 이 소스의 버전과 변경 사항은 [현재 버전](VERSION)과 [1.0.16 패치노트](release-history/v1.0.16/RELEASE_MANIFEST.json)에서 확인할 수 있습니다.
+기존 사용자는 프로그램을 완전히 종료한 뒤 바탕화면 바로가기로 다시 실행하면 호환되는 최신 정식판을 자동으로 확인합니다. 기존 ShiftMS 0.5.8 자료는 JSON 복원으로 가져옵니다. 이 소스의 버전과 변경 사항은 [현재 버전](VERSION)과 [1.0.17 패치노트](release-history/v1.0.17/RELEASE_MANIFEST.json)에서 확인할 수 있습니다.
 
 EXE 설치 마법사는 [Inno Setup](https://jrsoftware.org/)으로 만듭니다. 고정한 공식 compiler와 검증된 기존 ZIP을 사용하며 앱 파일은 변경하지 않습니다. 설치자가 Windows 프로그램 제거를 제공하고 DB·업무 자료는 유지합니다.
 
