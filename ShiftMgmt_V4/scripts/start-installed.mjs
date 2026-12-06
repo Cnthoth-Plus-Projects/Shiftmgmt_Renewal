@@ -13,11 +13,52 @@ const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const option = name => { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : undefined; };
 const progressFile = option("--progress-file"), controlFile = option("--control-file");
 let progress = 0, runningVersion = "", runningUrl = "", controlPoll;
+const openingUpdate = process.argv.includes("--update-launch");
+let updateNotice = "";
 const launchClock = performance.now();
 function report(percent, stage, message, status = "loading", extra = {}) {
   if (!progressFile || !path.isAbsolute(progressFile)) return;
   progress = Math.max(progress, percent);
-  appendFileSync(progressFile, JSON.stringify({ percent: progress, stage, message, status, elapsedMs: Math.round(performance.now() - launchClock), version: runningVersion, url: runningUrl, pid: process.pid, ...extra }) + "\n");
+  // Both launchers write to the same window. Reserve the last 20% for the new process.
+  const shownPercent = openingUpdate ? 80 + Math.floor(progress / 5) : progress;
+  const shownStage = openingUpdate && percent <= 28 && status === "loading" ? "프로그램 여는 중" : stage;
+  appendFileSync(progressFile, JSON.stringify({ percent: shownPercent, stage: shownStage, message, status, elapsedMs: Math.round(performance.now() - launchClock), version: runningVersion, url: runningUrl, pid: process.pid, ...(updateNotice && { updateNotice }), ...extra }) + "\n");
+}
+
+function showUpdateProgress({ phase, version, completed, total, message, newVersion }) {
+  const details = { updatePhase: phase };
+  switch (phase) {
+    case "download": {
+      const divisor = total >= 1_000_000 ? 1_000_000 : total >= 1_000 ? 1_000 : 1;
+      const unit = divisor === 1_000_000 ? "MB" : divisor === 1_000 ? "KB" : "바이트";
+      const amount = n => (n / divisor).toLocaleString("ko-KR", { maximumFractionDigits: 1 });
+      report(40 + Math.floor(15 * completed / total), "새 버전 내려받는 중", `v${version} · ${amount(completed)} / ${amount(total)} ${unit} 받음`, "loading", details);
+      break;
+    }
+    case "archive-check":
+      report(56, "받은 파일 확인 중", "내려받은 파일이 GitHub에 게시된 파일과 일치하는지 확인합니다.", "loading", details);
+      break;
+    case "extract":
+      report(58, "압축 푸는 중", `v${version} 프로그램 파일을 임시 폴더에 꺼내고 있습니다.`, "loading", { ...details, indeterminate: true });
+      break;
+    case "verify":
+      if (total) {
+        report(62 + Math.floor(11 * completed / total), "설치 파일 확인 중", `총 ${total.toLocaleString("ko-KR")}개 중 ${completed.toLocaleString("ko-KR")}개 확인`, "loading", details);
+      } else {
+        report(62, "설치 파일 확인 중", "확인할 파일 목록을 읽고 있습니다.", "loading", { ...details, indeterminate: true });
+      }
+      break;
+    case "finalize":
+      report(75, "설치 마무리 중", "설치 위치와 파일을 마지막으로 확인하고 있습니다.", "loading", { ...details, indeterminate: true });
+      break;
+    case "open":
+      report(80, newVersion ? "새 버전 여는 중" : "설치된 버전 여는 중", `v${version}에서 기존 업무 자료를 엽니다.`, "loading", details);
+      break;
+    case "fallback":
+      updateNotice = message;
+      report(progress, "기존 버전으로 열기", message, "loading", details);
+      break;
+  }
 }
 let lockPath;
 const startedAt = new Date().toISOString();
@@ -131,7 +172,7 @@ async function startInstalled() {
     }
     throw new Error("새 창이 준비되지 않았습니다. 바탕화면 바로가기를 다시 열어 주세요.");
   }
-  const checkUpdate = () => resolveInstalledUpdate({ ...updateContext, log: message => { console.log(message); report(42, "업데이트 확인", message); } });
+  const checkUpdate = () => resolveInstalledUpdate({ ...updateContext, onProgress: showUpdateProgress });
   let prepared;
   let replacingRunning = false;
   try {
@@ -150,7 +191,7 @@ async function startInstalled() {
         report(38, "업데이트 확인", "GitHub에서 최신 정식 버전을 확인합니다.");
         prepared = await checkUpdate();
         if (prepared && isNewerVersion(prepared.version, runningVersion)) {
-          report(52, "새 버전 준비 완료", "실행 중인 프로그램을 정상 종료하고 새 버전을 엽니다.");
+          report(78, "새 버전 준비 완료", "실행 중인 프로그램을 정상 종료하고 새 버전을 엽니다.");
           try { replacingRunning = await stopForUpdate(config.dataRoot); }
           catch { console.log("실행 중인 프로그램을 종료하면 새 버전이 적용됩니다."); }
         }
@@ -170,15 +211,19 @@ async function startInstalled() {
   }
   runningVersion = manifest.version;
   if (!ownsLock) acquireLock(dataRoot);
-  report(38, "업데이트 확인", "사용 가능한 버전을 확인합니다. 연결되지 않아도 현재 버전으로 시작합니다.");
   if (!process.argv.includes("--skip-update")) {
+    if (!prepared) report(38, "업데이트 확인", "사용 가능한 버전을 확인합니다. 연결되지 않아도 현재 버전으로 시작합니다.");
     let update = prepared ?? await checkUpdate();
     if (update?.root === root) update = null;
     while (update) {
       console.log(`${update.version} 버전으로 시작합니다.`);
+      showUpdateProgress({ phase: "open", version: update.version, newVersion: Boolean(update.zipHash) });
       releaseLock();
       const outcome = await runUpdatedLauncher(update, { args: process.argv.slice(2) });
       if (outcome.started) process.exit(outcome.exitCode);
+      const message = `v${update.version}을 열지 못해 기존 버전으로 돌아갑니다. 업무를 계속하고 관리자에게 알려 주세요.`;
+      console.log(message);
+      showUpdateProgress({ phase: "fallback", message });
       try { rejectInstalledUpdate(update); } catch { /* 기존 버전 실행을 우선한다. */ }
       update = update.fallback ?? null;
       if (!update) { console.log("새 버전을 시작하지 못해 기존 버전으로 실행합니다."); acquireLock(dataRoot); }

@@ -40,7 +40,7 @@ if (Test-Path -LiteralPath $iconPath) {
   $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$iconPath)
   $brandTrayIcon = New-Object Drawing.Icon $iconPath,32,32
 }
-$state = @{ process=$null; ready=$false; exitPending=$false; prompting=$false; progressLength=0; closing=$false; failed=$false; url=$null; hideAt=$null; infoPath=$null }
+$state = @{ process=$null; ready=$false; exitPending=$false; prompting=$false; progressLength=0; closing=$false; failed=$false; url=$null; hideAt=$null; infoPath=$null; updateNotice=$null; noticeUntil=$null }
 $tray = New-Object Windows.Forms.NotifyIcon
 if ($brandTrayIcon) { $tray.Icon = $brandTrayIcon } else { $tray.Icon = [Drawing.SystemIcons]::Application }
 $tray.Text = '교대근무관리 시스템'
@@ -116,35 +116,50 @@ $timer.Add_Tick({
       $progressStream = New-Object IO.FileStream $progressPath,([IO.FileMode]::Open),([IO.FileAccess]::Read),([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
       $progressReader = New-Object IO.StreamReader $progressStream,([Text.Encoding]::UTF8)
       try { $progressText = $progressReader.ReadToEnd() } finally { $progressReader.Dispose() }
-      if ($progressText.Length -ne $state.progressLength) {
-        $progressLines = $progressText.TrimEnd() -split "`n"
-        $packet = $progressLines[-1] | ConvertFrom-Json
+      $completeLength = $progressText.LastIndexOf("`n") + 1
+      if ($completeLength -gt $state.progressLength) {
+        $progressLines = $progressText.Substring($state.progressLength, $completeLength - $state.progressLength).TrimEnd() -split "`n"
+        $packets = @($progressLines | ForEach-Object { $_ | ConvertFrom-Json })
+        $packet = $packets[-1]
+        # A fallback can be followed by a ready packet from a different process within one tick.
+        foreach ($entry in $packets) {
+          if ($entry.updateNotice) { $state.updateNotice = $entry.updateNotice }
+        }
         $ui.Progress.Value = [Math]::Max($ui.Progress.Value, [double]$packet.percent)
-        $ui.Percent.Text = ([int]$ui.Progress.Value).ToString() + '%'
+        $ui.Progress.IsIndeterminate = [bool]$packet.indeterminate
+        $ui.Percent.Text = if ($packet.indeterminate) { '진행 중' } else { ([int]$ui.Progress.Value).ToString() + '%' }
         $ui.Stage.Text = $packet.stage
         $ui.Message.Text = $packet.message
         if ($packet.version) { $ui.Version.Text = 'v' + $packet.version }
         if ($packet.url) { $state.url=$packet.url }
-        if ($packet.status -eq 'error') { $state.failed=$true; $ui.Progress.Foreground=[Windows.Media.Brushes]::IndianRed; $ui.OpenLog.Visibility='Visible'; $ui.Hint.Text='안내 보기에서 실행 기록을 확인할 수 있습니다.' }
+        if ($packet.status -eq 'error' -and ($packet.pid -eq $state.process.Id -or $state.process.HasExited)) { $state.failed=$true; $ui.Progress.Foreground=[Windows.Media.Brushes]::IndianRed; $ui.OpenLog.Visibility='Visible'; $ui.Hint.Text='안내 보기에서 실행 기록을 확인할 수 있습니다.' }
+        if ($state.updateNotice -and -not $state.failed) {
+          $ui.Hint.Text=$state.updateNotice
+          if (!$state.infoPath) { $ui.OpenLog.Content='실행 기록 보기'; $ui.OpenLog.Visibility='Visible' }
+        }
         if ($packet.status -eq 'closing') { $state.closing=$true; $tray.Visible=$false }
         if ($packet.status -eq 'backup-error' -and $state.exitPending) {
           $state.exitPending=$false; $ui.Exit.IsEnabled=$true; $ui.Hint.Text='문제를 해결한 뒤 프로그램 종료를 다시 눌러 주세요.'; $window.Show()
         }
         if ($packet.status -eq 'restarting') { $state.closing=$true; return }
-        if ($packet.status -eq 'existing') { $state.closing=$true; if ($state.process.HasExited) { $timer.Stop(); $window.Close() }; return }
+        if ($packet.status -eq 'existing') {
+          $state.closing=$true
+          if ($state.updateNotice) { $state.noticeUntil=[DateTime]::UtcNow.AddSeconds(4) }
+        }
         if ($packet.status -eq 'ready' -and -not $state.ready) {
           $state.ready=$true; $state.hideAt=[DateTime]::UtcNow.AddMilliseconds(900); $tray.Visible=$true
           $ui.Exit.Content='프로그램 종료'
-          $ui.Hint.Text='알림 영역 아이콘에서 프로그램을 열거나 종료할 수 있습니다.'
+          if ($state.updateNotice) { $state.hideAt=[DateTime]::UtcNow.AddSeconds(4) } else { $ui.Hint.Text='알림 영역 아이콘에서 프로그램을 열거나 종료할 수 있습니다.' }
           if ($packet.bootstrapPath) { $state.infoPath=$packet.bootstrapPath; $ui.OpenLog.Content='최초 로그인 안내'; $ui.OpenLog.Visibility='Visible'; $state.hideAt=$null }
         }
-        $state.progressLength=$progressText.Length
+        $state.progressLength=$completeLength
       }
     }
   } catch { } # A partial final JSONL record is retried on the next timer tick.
   if ($state.process -and $state.process.HasExited) {
+    if ($state.noticeUntil -and [DateTime]::UtcNow -lt $state.noticeUntil) { return }
     if ($state.closing -or ($state.exitPending -and $state.process.ExitCode -eq 0)) { $timer.Stop(); $window.Close(); return }
-    if (-not $state.failed) { $state.failed=$true; $state.hideAt=$null; $tray.Visible=$false; $ui.Stage.Text='실행이 종료되었습니다'; $ui.Message.Text='안내 보기에서 실행 기록을 확인한 뒤 다시 실행해 주세요.'; $ui.OpenLog.Visibility='Visible'; $window.Show() }
+    if (-not $state.failed) { $state.failed=$true; $state.hideAt=$null; $tray.Visible=$false; $ui.Progress.IsIndeterminate=$false; $ui.Percent.Text=''; $ui.Stage.Text='실행이 종료되었습니다'; $ui.Message.Text='안내 보기에서 실행 기록을 확인한 뒤 다시 실행해 주세요.'; $ui.OpenLog.Visibility='Visible'; $window.Show() }
   }
   if ($state.ready -and -not $KeepWindow -and $state.hideAt -and [DateTime]::UtcNow -ge $state.hideAt) { $state.hideAt=$null; $window.Hide() }
 })

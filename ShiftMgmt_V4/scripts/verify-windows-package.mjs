@@ -55,11 +55,15 @@ function checkDigest(item, bytes, digest) {
   if (bytes !== item.bytes || digest !== item.sha256) throw new Error(`설치 파일이 손상되었습니다: ${item.path}`);
 }
 
-export function verifyPackage(root, { installed = false } = {}) {
+export function verifyPackage(root, { installed = false, onProgress } = {}) {
   const { manifest } = readPackageList(root, installed);
+  let checked = 0;
+  onProgress?.(checked, manifest.files.length);
   for (const item of manifest.files) {
     const bytes = readFileSync(path.join(root, item.path));
     checkDigest(item, bytes.length, sha256(bytes));
+    checked++;
+    onProgress?.(checked, manifest.files.length);
   }
   checkVersion(root, manifest);
   return manifest;

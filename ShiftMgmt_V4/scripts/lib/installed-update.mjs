@@ -69,7 +69,7 @@ const atomicJson = (file, value) => {
   try { renameSync(temp, file); } finally { if (existsSync(temp)) rmSync(temp); }
 };
 
-function packageDescriptor(paths, version, manifestHash, dataRoot, compatibility, verifiedCurrent) {
+function packageDescriptor(paths, version, manifestHash, dataRoot, compatibility, verifiedCurrent, onProgress) {
   if (versionParts(version).length !== 3 || !/^[a-f0-9]{64}$/.test(manifestHash ?? "")) return null;
   const root = path.join(paths.versions, version);
   noLinks(root);
@@ -77,7 +77,7 @@ function packageDescriptor(paths, version, manifestHash, dataRoot, compatibility
   // A shortcut can already be running the active package. Only reuse this launch's
   // full check for that exact directory and the very same bytes of its manifest.
   const manifest = verifiedCurrent?.root === root && verifiedCurrent.manifestHash === manifestHash
-    ? verifiedCurrent.manifest : verifyPackage(root, { installed: true });
+    ? verifiedCurrent.manifest : verifyPackage(root, { installed: true, onProgress });
   const config = JSON.parse(readFileSync(path.join(root, "installation.json"), "utf8"));
   if (manifest.version !== version || config.version !== version || path.resolve(config.dataRoot) !== path.resolve(dataRoot) ||
     manifest.autoUpdate?.protocolVersion !== 1 || manifest.autoUpdate.dataCompatibility !== compatibility) return null;
@@ -146,7 +146,7 @@ export function matchesRunningInstallation({ root, config, manifest, health, ver
   return activeInstalledPackage(cachePaths(root, config.dataRoot), config.dataRoot, manifest, health.version, verifiedCurrent) !== null;
 }
 
-async function readBounded(response, limit) {
+async function readBounded(response, limit, onProgress) {
   if (!response.ok || !response.body) throw new Error("업데이트 자료를 받지 못했습니다.");
   const reader = response.body.getReader(), chunks = []; let size = 0;
   try {
@@ -155,6 +155,7 @@ async function readBounded(response, limit) {
       size += value.byteLength;
       if (size > limit) throw new Error("업데이트 자료 크기가 다릅니다.");
       chunks.push(Buffer.from(value));
+      onProgress?.(size, limit);
     }
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
   return Buffer.concat(chunks);
@@ -188,8 +189,28 @@ try {
   if (result.status !== 0) throw new Error("업데이트 압축 파일 검증에 실패했습니다.");
 }
 
-export async function resolveInstalledUpdate({ root, config, manifest, verifiedCurrent, log = console.log, fetchImpl = fetch, unpack = unpackUpdateZip }) {
-  let fallback = null, paths, stage;
+// Keep native-window writes bounded independently of network chunks and file count.
+function countProgress(notify, phase) {
+  let lastAt = -Infinity;
+  return (completed, total) => {
+    const now = performance.now();
+    if (completed !== total && now - lastAt < 250) return;
+    if (completed > 0) lastAt = now;
+    notify(phase, { completed, total });
+  };
+}
+
+export async function resolveInstalledUpdate({ root, config, manifest, verifiedCurrent, log = console.log, onProgress, fetchImpl = fetch, unpack = unpackUpdateZip }) {
+  let fallback = null, paths, stage, version, phase = "check";
+  const notify = (nextPhase, detail = {}) => {
+    phase = nextPhase;
+    onProgress?.({ phase, version, ...detail });
+  };
+  const useFallback = message => {
+    log(message);
+    notify("fallback", { message });
+    return fallback;
+  };
   try {
     if (manifest.autoUpdate?.protocolVersion !== 1 || !/^[a-f0-9]{64}$/.test(manifest.autoUpdate.dataCompatibility ?? "")) return null;
     paths = cachePaths(root, config.dataRoot);
@@ -206,31 +227,45 @@ export async function resolveInstalledUpdate({ root, config, manifest, verifiedC
     }
     const candidate = selectReleaseUpdate(release, currentVersion);
     if (!candidate) return fallback;
-    if (!owner(paths, true)) return fallback;
+    version = candidate.version;
+    if (!owner(paths, true)) return useFallback("업데이트 폴더를 사용할 수 없어 기존 버전으로 계속합니다. 관리자에게 업데이트 폴더를 확인해 달라고 알려 주세요.");
     noLinks(paths.versions); mkdirSync(paths.versions, { recursive: true });
     const rejection = path.join(paths.cache, "rejected.json");
-    if (existsSync(rejection)) { const rejected = JSON.parse(readFileSync(rejection, "utf8")); if (rejected.version === candidate.version && rejected.zipHash === candidate.sha256) return fallback; }
+    if (existsSync(rejection)) {
+      const rejected = JSON.parse(readFileSync(rejection, "utf8"));
+      if (rejected.version === candidate.version && rejected.zipHash === candidate.sha256) {
+        return useFallback(`이전에 v${version}을 열지 못해 기존 버전으로 계속합니다. 새 수정본이 게시되면 다시 확인합니다.`);
+      }
+    }
     const destination = path.join(paths.versions, candidate.version);
     if (existsSync(destination)) {
+      notify("verify");
       const existingHash = sha256(readFileSync(path.join(destination, "PACKAGE_MANIFEST.json")));
-      const existing = packageDescriptor(paths, candidate.version, existingHash, config.dataRoot, manifest.autoUpdate.dataCompatibility);
+      const existing = packageDescriptor(paths, candidate.version, existingHash, config.dataRoot, manifest.autoUpdate.dataCompatibility, undefined, countProgress(notify, "verify"));
       if (!existing || existing.sourceCommit !== candidate.sourceCommit) throw new Error("업데이트 사본을 확인할 수 없습니다.");
       return { ...existing, zipHash: candidate.sha256, fallback };
     }
     log(`새 버전 ${candidate.version}을 내려받는 중입니다. 자료 폴더는 유지합니다.`);
+    const downloadProgress = countProgress(notify, "download");
+    downloadProgress(0, candidate.bytes);
     stage = mkdtempSync(path.join(paths.cache, "stage-"));
     const downloaded = await fetchImpl(candidate.url, { redirect: "follow", signal: AbortSignal.timeout(90_000) });
     if (downloaded.url && (new URL(downloaded.url).protocol !== "https:" || !["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(new URL(downloaded.url).hostname))) throw new Error("업데이트 다운로드 위치가 다릅니다.");
-    const bytes = await readBounded(downloaded, candidate.bytes);
-    if (bytes.length !== candidate.bytes || sha256(bytes) !== candidate.sha256) throw new Error("업데이트 파일 해시가 다릅니다.");
+    const bytes = await readBounded(downloaded, candidate.bytes, downloadProgress);
+    if (bytes.length !== candidate.bytes) throw new Error("업데이트 파일 크기가 다릅니다.");
+    notify("archive-check");
+    if (sha256(bytes) !== candidate.sha256) throw new Error("업데이트 파일 해시가 다릅니다.");
     const zip = path.join(stage, "update.zip"), unpacked = path.join(stage, "unpacked"), expectedName = path.basename(candidate.name, ".zip");
     writeFileSync(zip, bytes, { flag: "wx" });
+    notify("extract");
     await unpack(zip, unpacked, expectedName);
-    const packageRoot = path.join(unpacked, expectedName), next = verifyPackage(packageRoot);
+    notify("verify");
+    const packageRoot = path.join(unpacked, expectedName), next = verifyPackage(packageRoot, { onProgress: countProgress(notify, "verify") });
     if (next.version !== candidate.version || next.sourceCommit !== candidate.sourceCommit ||
       next.autoUpdate?.protocolVersion !== 1 || next.autoUpdate.dataCompatibility !== manifest.autoUpdate.dataCompatibility ||
       !next.files.some(file => file.path === "scripts/lib/installed-update.mjs") ||
       next.files.some(file => /^(data|imports|exports|backups|src|\.git)\//i.test(file.path) || /(^|\/)bootstrap-credentials\.json$|\.(sqlite|db)(-|$)/i.test(file.path))) throw new Error("자동 적용할 수 없는 업데이트입니다.");
+    notify("finalize");
     writeFileSync(path.join(packageRoot, "installation.json"), JSON.stringify({ version: next.version, dataRoot: path.resolve(config.dataRoot) }), { flag: "wx" });
     verifyPackage(packageRoot, { installed: true });
     renameSync(packageRoot, destination);
@@ -238,8 +273,13 @@ export async function resolveInstalledUpdate({ root, config, manifest, verifiedC
     if (!descriptor) throw new Error("업데이트 사본 검증에 실패했습니다.");
     return { ...descriptor, zipHash: candidate.sha256, fallback };
   } catch {
-    log("업데이트를 적용하지 못해 사용 가능한 기존 버전으로 시작합니다.");
-    return fallback;
+    const reason = phase === "check" && !version ? "최신 버전을 확인하지 못했습니다."
+      : phase === "download" ? "새 버전 다운로드를 마치지 못했습니다."
+      : phase === "extract" ? "설치 파일의 압축을 풀지 못했습니다."
+      : "새 버전의 설치 파일을 확인하거나 준비하지 못했습니다.";
+    const nextStep = !version || phase === "download" ? "인터넷 연결을 확인하고 다음에 바로가기를 다시 열어 주세요."
+      : "다음에 바로가기를 다시 열어 주세요. 문제가 반복되면 관리자에게 알려 주세요.";
+    return useFallback(`${reason} 기존 버전으로 계속합니다. ${nextStep}`);
   } finally {
     if (stage && paths && inside(paths.cache, stage) && path.basename(stage).startsWith("stage-")) {
       noLinks(stage); rmSync(stage, { recursive: true, force: true });
@@ -266,7 +306,7 @@ export function runUpdatedLauncher(update, { args = [], log = console.log, timeo
   }
   return new Promise(resolve => {
     let started = false, tail = "", settled = false, killTimer;
-    const child = spawn(path.join(update.root, "runtime/node.exe"), [path.join(update.root, "scripts/start-installed.mjs"), "--skip-update", ...forwarded], {
+    const child = spawn(path.join(update.root, "runtime/node.exe"), [path.join(update.root, "scripts/start-installed.mjs"), "--skip-update", "--update-launch", ...forwarded], {
       cwd: update.root, env: process.env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"]
     });
     const abort = () => { if (child.exitCode === null && !child.stdin.destroyed) child.stdin.write("q\n"); };
