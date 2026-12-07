@@ -1,9 +1,10 @@
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, unlinkSync, rmdirSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, unlinkSync, rmdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { backup, DatabaseSync } from "node:sqlite";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthSession, UserRecord, UserStatus } from "../../shared/domain/model";
 import type { BridgeResult, JsonDatabaseBackupSummary, JsonDatabaseRestorePreview } from "../../shared/bridge/contracts";
 import { createServer } from "../server";
@@ -13,10 +14,11 @@ import { createPasswordHash, createSecretHash } from "../services/auth-password-
 import { getStoredAppSettingsSnapshot, saveStoredAppSettings } from "../services/app-settings-storage-service";
 import { deleteStoredOperationUser, listStoredOperationUsers } from "../services/operations-storage-service";
 import { closeFileWatchRuntime } from "../services/file-watch-runtime-service";
-import { closeSqliteStorage, getSqliteDatabase, getSqliteStorageContext, initializeSqliteStorage, resetSqliteStorageForTest } from "../services/sqlite-storage-service";
+import { closeSqliteStorage, getSqliteDatabase, getSqliteStorageContext, initializeSqliteStorage, migrateDatabase, resetSqliteStorageForTest } from "../services/sqlite-storage-service";
 
 const initialPassword = "Quality-Fixture-123!";
 const changedPassword = "Quality-Changed-456!";
+const fixtureDatabaseFile = "shiftmgmt.sqlite";
 let fixture: string;
 let runtime: AppRuntime;
 let server: Server;
@@ -56,11 +58,31 @@ async function expectOldCookieRejected() {
 }
 
 describe("account lifecycle through actual HTTP routes and SQLite", () => {
+  let emptyDatabase: Buffer;
+
+  beforeAll(async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-account-schema-"));
+    const templatePath = path.join(directory, fixtureDatabaseFile);
+    const schema = new DatabaseSync(":memory:");
+    try {
+      // Build the empty schema once. Each test opens a separate on-disk copy.
+      migrateDatabase(schema);
+      await backup(schema, templatePath);
+      emptyDatabase = readFileSync(templatePath);
+    } finally {
+      schema.close();
+      rmSync(templatePath, { force: true });
+      rmdirSync(directory);
+    }
+  });
+
   beforeEach(async () => {
     fixture = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-account-lifecycle-"));
     vi.stubEnv("DATA_DIR", fixture);
+    vi.stubEnv("DATABASE_PATH", fixtureDatabaseFile);
     vi.stubEnv("AUTH_BOOTSTRAP_ADMIN_PASSWORD", initialPassword);
     resetAuthStateForTest();
+    writeFileSync(path.join(fixture, fixtureDatabaseFile), emptyDatabase, { flag: "wx" });
     initializeSqliteStorage({ userDataPath: fixture });
     admin = listStoredOperationUsers().find(user => user.loginId === "admin")!;
     saveStoredAppSettings({
