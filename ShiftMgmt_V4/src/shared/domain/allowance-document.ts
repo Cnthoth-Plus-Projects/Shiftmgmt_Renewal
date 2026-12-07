@@ -1,5 +1,14 @@
 export type AllowanceDocumentExportFormat = "xlsx" | "pdf";
 
+export const allowanceDocumentFolderSettings = {
+  proposal: "allowanceProposalExportDir",
+  attachment1: "allowanceAttachment1ExportDir",
+  attachment2: "allowanceAttachment2ExportDir",
+} as const;
+
+export type AllowanceDocumentKind = keyof typeof allowanceDocumentFolderSettings;
+export type AllowanceDocumentFolderSetting = (typeof allowanceDocumentFolderSettings)[AllowanceDocumentKind];
+
 export const ALLOWANCE_DOCUMENT_OWNER_DEPARTMENT = "DT사업1팀";
 
 const formatAllowanceDocumentWorkMonthLabel = (workMonth: string) => {

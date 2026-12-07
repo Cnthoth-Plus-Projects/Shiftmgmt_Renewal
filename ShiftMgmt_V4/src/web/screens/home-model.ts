@@ -522,17 +522,14 @@ export function determineHomeTodos(params: {
     }
   }
 
-  // 4. startup recovery issues (issues.length > 0 또는 approvedSyncIssueCount > 0)
-  if (recoveryStatus && ((recoveryStatus.issues && recoveryStatus.issues.length > 0) || recoveryStatus.approvedSyncIssueCount > 0)) {
-    const issueSummary = recoveryStatus.issues && recoveryStatus.issues.length > 0
-      ? ` — ${recoveryStatus.issues.join(", ")}`
-      : "";
+  const recoveryIssueCount = (recoveryStatus?.issues?.length ?? 0) + (recoveryStatus?.approvedSyncIssueCount ?? 0);
+  if (recoveryIssueCount > 0) {
     todos.push({
       id: "todo-startup-recovery",
       type: "startup-recovery",
-      title: `시작 시 자동 복구 실패${issueSummary}`,
-      icon: "refresh",
-      iconColor: "#1E7A46",
+      title: `자동 복구 확인 필요 ${recoveryIssueCount.toLocaleString("ko-KR")}건`,
+      icon: "info",
+      iconColor: "#A05200",
       actionKind: "retry-recovery",
       actionLabel: "다시 복구",
     });

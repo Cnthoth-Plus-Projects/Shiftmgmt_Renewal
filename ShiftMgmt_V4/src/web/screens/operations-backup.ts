@@ -508,8 +508,8 @@ export class OperationsBackupRunner {
       {
         title: "복원 후 사용할 계정 준비",
         instructions: [
-          "이 백업을 만들 당시 사용한 관리자 아이디와 비밀번호를 준비하세요. 복원이 끝나면 로그인 화면이 다시 나타납니다.",
-          "백업 계정의 비밀번호를 모른다면 먼저 관리자에게 확인하세요. 백업 당시의 계정 복구키가 있는 경우 복원 후 ‘백업 계정 복구하기’를 사용할 수 있습니다."
+          "복원이 끝나면 이 PC에서 쓰던 기본 admin과 현재 비밀번호로 다시 로그인하세요.",
+          "기본 admin 이외의 계정은 백업에 저장된 아이디와 비밀번호를 사용합니다."
         ]
       },
       {
@@ -529,12 +529,10 @@ export class OperationsBackupRunner {
     ];
     if (hasPendingIdentities) {
       steps.push({
-        title: "실제 사번이 적힌 별도 명부 준비",
+        title: "임시 사번으로 과거 실적 조회",
         instructions: [
-          "사번이 비어 있던 기록은 임시 번호로 보관합니다. 실제 사번은 인사팀이나 기존 담당자가 보관하는 별도 자료에서 확인하세요. 이름과 사번이 적힌 Excel 명부를 준비하면 화면에서 열어볼 수 있습니다.",
-          "복원 완료 화면에서 ‘로그인 후 임시 사번 확인’을 누르고 백업 당시의 관리자 계정으로 로그인하세요. 사번 확인 화면이 바로 열립니다.",
-          "‘사번 명부 파일 선택’을 눌러 명부를 열고, 같은 직원이 맞는지 확인하세요. 확인한 번호를 직접 입력하거나 ‘이 사번 입력’을 눌러 옮긴 다음 ‘실제 사번 연결’을 누릅니다.",
-          "실제 사번을 찾지 못했거나 동일인인지 확실하지 않으면 ‘다음 미확인 항목’을 누르세요. 자료를 찾은 뒤 이어서 확인할 수 있습니다."
+          "사번이 비어 있던 과거 실적에 임시 사번을 자동으로 넣습니다.",
+          "복원 후 ‘실적 관리’에서 근무월을 선택하고 ‘조회’를 누르면 임시 사번이 있는 과거 기록도 볼 수 있습니다."
         ]
       });
     }
@@ -712,10 +710,10 @@ export class OperationsBackupRunner {
         el(
           "p",
           "",
-          `사번 미확인 과거 실적 ${this.restoreResult.pendingLegacyIdentityCount!.toLocaleString("ko-KR")}건이 임시 사번 상태로 남아 있습니다. 관리 > 과거 사번 연결에서 실제 사번을 연결해 주세요.`
+          `과거 실적 ${this.restoreResult.pendingLegacyIdentityCount!.toLocaleString("ko-KR")}건에 임시 사번을 자동으로 넣었습니다. 실적 관리에서 근무월을 선택하고 조회할 수 있습니다.`
         )
       );
-      legacyWarn.append(createButton("임시 사번 확인·연결", "secondary", () => {
+      legacyWarn.append(createButton("임시 사번 확인·수정", "secondary", () => {
         void this.legacyIdentities?.refresh(true);
       }));
       wrap.appendChild(legacyWarn);

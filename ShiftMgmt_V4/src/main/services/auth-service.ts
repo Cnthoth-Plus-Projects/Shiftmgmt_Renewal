@@ -179,9 +179,13 @@ const createSession = (input: {
 
 export const signIn = (input: SignInInput): BridgeResult<AuthSession> => {
   const user = findStoredOperationAuthByLoginId(input.loginId);
+  if (!user || user.status !== "active" || !user.passwordHash) {
+    return buildInvalidCredentialsFailure();
+  }
 
-  // 반복 실패로 잠긴 계정은 비밀번호 검사 전에 차단한다(잠금 동안은 추측 시도 자체를 막음).
-  if (user && user.status === "active" && user.passwordHash) {
+  // The built-in administrator must stay available to recover other accounts.
+  const isBuiltInAdmin = user.loginId === "admin" && user.role === "admin";
+  if (!isBuiltInAdmin) {
     const activeLock = resolveActiveSignInLock(user.signInLockedUntil, Date.now());
 
     if (activeLock) {
@@ -189,13 +193,8 @@ export const signIn = (input: SignInInput): BridgeResult<AuthSession> => {
     }
   }
 
-  if (
-    !user ||
-    user.status !== "active" ||
-    !user.passwordHash ||
-    !isPasswordHashValid(input.password, user.passwordHash)
-  ) {
-    if (user && user.status === "active" && user.passwordHash) {
+  if (!isPasswordHashValid(input.password, user.passwordHash)) {
+    if (!isBuiltInAdmin) {
       recordStoredOperationAuthFailure(user.id);
     }
 

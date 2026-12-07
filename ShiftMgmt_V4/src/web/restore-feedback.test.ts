@@ -33,6 +33,24 @@ describe("restore completion feedback", () => {
     expect([...saved.values()]).toEqual([JSON.stringify({ completedAt: summary.completedAt, tableCount: 1 })]);
   });
 
+  it("delivers each saved completion to the open login screen until it unsubscribes", async () => {
+    const feedback = await import("./restore-feedback");
+    const listener = vi.fn((notice: unknown) => {
+      expect(feedback.getRestoreCompletion()).toEqual(notice);
+    });
+    const unsubscribe = feedback.subscribeRestoreCompletion(listener);
+    expect(listener).not.toHaveBeenCalled();
+
+    feedback.rememberRestoreCompletion({ ...summary, pendingLegacyIdentityCount: 3 });
+    expect(listener).toHaveBeenCalledExactlyOnceWith({
+      completedAt: summary.completedAt, tableCount: 1, pendingLegacyIdentityCount: 3
+    });
+
+    unsubscribe();
+    feedback.rememberRestoreCompletion(summary);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["not-json", "null", "[]", '{"completedAt":"bad","tableCount":43}', '{"completedAt":"2026-11-10T11:00:00Z","tableCount":-1}'])("rejects damaged or invalid persisted notice: %s", async raw => {
     saved.set("shiftmgmt.restore-completed", raw);
     expect((await import("./restore-feedback")).getRestoreCompletion()).toBeNull();
@@ -48,16 +66,13 @@ describe("restore completion feedback", () => {
     expect(feedback.getRestoreCompletion()).toBeNull();
   });
 
-  it("carries only the chosen review action across login reloads and discards it for a new restore", async () => {
-    const feedback = await import("./restore-feedback");
-    feedback.rememberRestoreCompletion(summary);
-    feedback.requestRestoreIdentityReview();
-    expect(feedback.getRestoreCompletion()?.reviewRequested).toBeUndefined();
-
-    feedback.rememberRestoreCompletion({ ...summary, pendingLegacyIdentityCount: 3 });
-    expect(feedback.getRestoreCompletion()?.reviewRequested).toBeUndefined();
-    feedback.requestRestoreIdentityReview();
-    vi.resetModules();
+  it("honors a review already requested in an older tab and clears it on a new restore", async () => {
+    saved.set("shiftmgmt.restore-completed", JSON.stringify({
+      completedAt: summary.completedAt,
+      tableCount: 1,
+      pendingLegacyIdentityCount: 3,
+      reviewRequested: true
+    }));
     const reloaded = await import("./restore-feedback");
     expect(reloaded.getRestoreCompletion()?.reviewRequested).toBe(true);
 

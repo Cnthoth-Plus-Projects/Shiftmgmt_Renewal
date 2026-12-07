@@ -1,6 +1,6 @@
 /* One control language for every menu and modal, including future native fields. */
 :root { --control-height: 36px; --control-radius: 8px; --control-border: #d4dbe6; --control-ring: 0 0 0 3px #3e56b619; }
-body select:not([multiple]):not([size]), body select[size="1"], body input[type="date"] {
+body select:not([multiple]):not([size]), body select[size="1"], body input:is([type="date"], [type="month"]) {
   appearance: none; -webkit-appearance: none; height: var(--control-height); min-height: var(--control-height);
   padding: 0 34px 0 12px; border: 1px solid var(--control-border); border-radius: var(--control-radius);
   background-color: var(--surface, #fff); color: var(--text); font: inherit; font-size: 13px;
@@ -8,11 +8,11 @@ body select:not([multiple]):not([size]), body select[size="1"], body input[type=
   background-repeat: no-repeat; background-position: right 11px center; background-size: 16px;
 }
 body select:not([multiple]):not([size]), body select[size="1"] { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2364748b' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 8 4 4 4-4'/%3E%3C/svg%3E"); }
-body input[type="date"] { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2364748b' stroke-width='1.5' stroke-linecap='round'%3E%3Crect x='3' y='4.5' width='14' height='13' rx='2.5'/%3E%3Cpath d='M6.5 2.5v4m7-4v4M3 9h14m-10 3h2m2 0h2m-6 3h2'/%3E%3C/svg%3E"); }
-body input[type="date"]::-webkit-calendar-picker-indicator { display: none; }
-body select:hover:not(:disabled), body input[type="date"]:hover:not(:disabled):not(:read-only) { border-color: #98a6c1; }
-body select:focus-visible, body input[type="date"]:focus-visible, body select[aria-expanded="true"], body input[type="date"][aria-expanded="true"] { outline: none; border-color: var(--accent); box-shadow: var(--control-ring); }
-body select:disabled, body input[type="date"]:disabled, body input[type="date"]:read-only { background-color: #f3f5f8; color: #939ba9; border-color: #e3e7ed; cursor: not-allowed; box-shadow: none; }
+body input:is([type="date"], [type="month"]) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2364748b' stroke-width='1.5' stroke-linecap='round'%3E%3Crect x='3' y='4.5' width='14' height='13' rx='2.5'/%3E%3Cpath d='M6.5 2.5v4m7-4v4M3 9h14m-10 3h2m2 0h2m-6 3h2'/%3E%3C/svg%3E"); }
+body input:is([type="date"], [type="month"])::-webkit-calendar-picker-indicator { display: none; }
+body select:hover:not(:disabled), body input:is([type="date"], [type="month"]):hover:not(:disabled):not(:read-only) { border-color: #98a6c1; }
+body select:focus-visible, body input:is([type="date"], [type="month"]):focus-visible, body select[aria-expanded="true"], body input:is([type="date"], [type="month"])[aria-expanded="true"] { outline: none; border-color: var(--accent); box-shadow: var(--control-ring); }
+body select:disabled, body input:is([type="date"], [type="month"]):is(:disabled, :read-only) { background-color: #f3f5f8; color: #939ba9; border-color: #e3e7ed; cursor: not-allowed; box-shadow: none; }
 .ui-control-popup { position: fixed; z-index: 12000; margin: 0; padding: 6px; border: 1px solid #e2e7ef; border-radius: 12px; background: #fff; color: var(--text); box-shadow: 0 12px 36px #172c4d24, 0 2px 8px #172c4d0a; font: 13px/1.5 Pretendard, "Malgun Gothic", sans-serif; }
 .ui-listbox { max-height: min(320px, 55vh); overflow-y: auto; overscroll-behavior: contain; }
 .ui-select-option { position: relative; padding: 9px 32px 9px 11px; margin: 1px 0; border-radius: 7px; min-height: 36px; cursor: pointer; overflow-wrap: anywhere; }
@@ -30,6 +30,10 @@ body select:disabled, body input[type="date"]:disabled, body input[type="date"]:
 .ui-calendar-header .ui-calendar-button { font-size: 25px; line-height: 1; }
 .ui-calendar-button:disabled { color: #c2c8d2; cursor: not-allowed; }
 .ui-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+.ui-control-popup.ui-month-picker { box-sizing: border-box; max-height: calc(100vh - 24px); overflow-y: auto; background: var(--surface, #fff); }
+.ui-calendar-month-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.ui-calendar-month { min-height: 40px; }
+.ui-calendar-month[aria-pressed="true"]:enabled { background: var(--accent); color: #fff; font-weight: 700; }
 .ui-calendar-weekday { padding: 3px 0 6px; color: #8893a5; font-size: 11px; }
 .ui-calendar-day { font-size: 12px; font-variant-numeric: tabular-nums; }
 .ui-calendar-day.is-outside { color: #aab3c1; }
@@ -37,7 +41,7 @@ body select:disabled, body input[type="date"]:disabled, body input[type="date"]:
 .ui-calendar-day.is-selected { background: var(--accent); color: #fff; font-weight: 700; }
 .ui-calendar-footer { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 10px; }
 .ui-calendar-footer .ui-calendar-button { padding: 0 9px; font-size: 12px; color: var(--accent); }
-@media (prefers-reduced-motion: reduce) { body select, body input[type="date"] { transition: none; } }
+@media (prefers-reduced-motion: reduce) { body select, body input:is([type="date"], [type="month"]) { transition: none; } }
 /* Shared table footer and bounded numbered pagination for every list screen. */
 .pagination-footer.sites-pagination,
 .pagination-footer.workforce-pagination {

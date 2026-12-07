@@ -118,7 +118,7 @@ type Descriptor = {
 };
 
 const descriptors: Record<string, Descriptor> = {
-  "allowance:open-document-folder": { args: [{ exportId: "export-1", documentKind: "proposal" }], spy: mocks.openAllowanceDocumentFolder, expectedArgs: (_e, a) => [a[0], { openFolder: expect.any(Function) }] },
+  "allowance:open-document-folder": { args: [{ exportId: "export-1", documentKind: "proposal" }], spy: mocks.openAllowanceDocumentFolder, expectedArgs: (e, a) => [a[0], { userDataPath: e.dataDir, openFolder: expect.any(Function) }] },
   "allowance:run-approved-calculation": { args: [{ performanceFileIds: ["file-1"] }], spy: mocks.runApprovedAllowanceCalculation, expectedArgs: (_e, a) => [a[0]] },
   "allowance:list-results": { args: [], spy: mocks.listApprovedAllowanceCalculationResults, expectedArgs: () => [] },
   "allowance:list-history": { args: [], spy: mocks.listAllowanceCalculationHistory, expectedArgs: () => [] },
@@ -162,6 +162,7 @@ describe("allowance-routes", () => {
     expect(dataDirChannels).toEqual([
       "allowance:approve-proposal",
       "allowance:export-documents",
+      "allowance:open-document-folder",
       "allowance:review-calculations",
     ]);
   });

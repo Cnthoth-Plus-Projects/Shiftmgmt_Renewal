@@ -1,4 +1,5 @@
 // 설정 탭 (R03) 및 파일 감시 제어 (UI-ADMIN-01-SETTINGS: ADM01-R01~R10)
+import type { WorkflowFolderSetting } from "./workflow-guide";
 import type {
   AppSettingsSnapshot,
   FileWatchStatusSnapshot
@@ -48,7 +49,12 @@ export class OperationsSettingsTab {
   private backupRunner?: OperationsBackupRunner;
   private policyHistoryModal?: OperationsPolicyHistoryModal;
 
-  constructor(container: HTMLElement, onSessionExpired?: () => void, private initialLegacyReview = false) {
+  constructor(
+    container: HTMLElement,
+    onSessionExpired?: () => void,
+    private initialLegacyReview = false,
+    private initialFolderSetting?: WorkflowFolderSetting
+  ) {
     this.container = container;
     this.onSessionExpired = onSessionExpired;
   }
@@ -262,6 +268,11 @@ export class OperationsSettingsTab {
     const initialLegacyReview = this.initialLegacyReview;
     this.initialLegacyReview = false;
     if (initialLegacyReview) this.view.selectArea("backup");
+    if (this.initialFolderSetting) {
+      const field = this.initialFolderSetting;
+      this.initialFolderSetting = undefined;
+      if (this.view.selectArea("folders")) this.view.focusField(field);
+    }
     this.backupRunner = mountOperationsBackup(dbBackupContainer, this.onSessionExpired, {
       initialLegacyReview,
       onOpenWorkFolders: () => {

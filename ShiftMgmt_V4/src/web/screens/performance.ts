@@ -4,6 +4,7 @@ import type { AllowanceCalculationResultRecord } from "../../shared/domain/allow
 import { canPerformAction } from "../../shared/domain/authorization";
 import type {
   ApprovedPerformanceCopy,
+  PerformanceApprovalArchiveSummary,
   PerformanceApprovalRecord,
   PerformanceFileSyncStateSnapshot,
   PerformanceOverviewRow,
@@ -97,6 +98,7 @@ export class PerformanceScreen {
   private recoveryStatus: PerformanceStartupRecoveryStatusSnapshot | null = null;
   private pendingFiles: PerformanceQueueItem[] = [];
   private approvedCopies: ApprovedPerformanceCopy[] = [];
+  private approvalArchiveSummary?: PerformanceApprovalArchiveSummary;
   private reapprovalFiles: PerformanceReapprovalFileSummary[] = [];
   private approvalHistory: PerformanceApprovalRecord[] = [];
   private calculationsMap: Map<string, AllowanceCalculationResultRecord> = new Map();
@@ -258,8 +260,13 @@ export class PerformanceScreen {
       const [calcRes, syncRes, recoveryRes, pendingRes, historyRes, fileRes] = await Promise.all([
         this.bridge.listCalculationResults(), this.bridge.getPerformanceSyncState({ includeRefresh: true }),
         this.bridge.getPerformanceStartupRecoveryStatus(),
-        this.bridge.listPerformanceFiles({scheduleMonth:this.filter.scheduleMonth || undefined,status:this.filter.approvalScope}),
-        this.bridge.listApprovalHistory(),
+        this.bridge.listPerformanceFiles({
+          scheduleMonth: this.filter.scheduleMonth || undefined,
+          status: this.filter.approvalScope,
+          // A month-specific overview has already synchronized its archive.
+          refreshArchive: !this.filter.scheduleMonth
+        }),
+        this.bridge.listApprovalHistory({ includeSnapshots: false }),
         this.filter.section === "all" ? Promise.resolve(overviewRes) : this.bridge.listPerformanceOverview({scheduleMonth:this.filter.scheduleMonth || undefined,approvalScope:this.filter.approvalScope,section:"all"})
       ]);
       if (this.isDestroyed || currentGen !== this.generationId) return;
@@ -282,6 +289,7 @@ export class PerformanceScreen {
       this.syncState = syncRes.data; this.recoveryStatus = recoveryRes.data;
       this.pendingFiles = pendingRes.data; this.approvalHistory = historyRes.data;
       this.approvedCopies = snapshot.approvedCopies ?? [];
+      this.approvalArchiveSummary = snapshot.approvalArchiveSummary;
       this.fileRows = fileRes.data.groups.flatMap(g=>g.rows);
       this.watchStatus = refresh.watch ? {isWatching:refresh.watch.isRunning,watchFolder:refresh.watch.pendingDir,message:refresh.watch.lastErrorMessage} : {isWatching:null,message:"감시 상태는 관리자만 조회할 수 있습니다"};
       this.watchStatus.issues = snapshot.syncIssues.map(i=>`${i.fileName}: ${i.message}`);
@@ -337,6 +345,7 @@ export class PerformanceScreen {
     this.queued = false;
     this.dataReady = false;
     this.approvedCopies = [];
+    this.approvalArchiveSummary = undefined;
     this.allRows = [];
     this.filteredRows = [];
     this.selectedRowId = null;
@@ -544,6 +553,7 @@ export class PerformanceScreen {
         guideButton("이 근무월의 수당 확인", () => this.openWorkflow?.({menu: "allowance-calc", month, status: "all"})));
     }
     if (!this.dataReady) return;
+    this.renderApprovalArchiveGuide(mount);
     if (this.filteredRows.length) {
       if (this.guide?.fromProposal && !this.selectionMessage && !this.approvedMonth) {
         guidePanel(mount, "접수한 실적이 있습니다. 아래 목록에서 직원을 눌러 근무일과 시간을 확인하세요. 승인 담당자가 실적을 승인하면 수당을 검토할 수 있습니다.");
@@ -581,6 +591,43 @@ export class PerformanceScreen {
     const description = hasFileIssue ? "엑셀을 읽는 중 확인할 문제가 있습니다. 접수 현황에서 파일 이름과 사유를 확인해 주세요." : hasFilesInMonth ? "접수된 파일은 있지만 이 범위에 표시할 실적 행이 없습니다. 파일 상태와 읽기 오류를 확인해 주세요."
       : `${f.scheduleMonth || "선택한 범위"}에 ${scope} 실적이 없습니다. 실적 엑셀을 접수하거나 다른 근무월을 선택해 주세요.`;
     guidePanel(mount, this.selectionMessage || description, ...buttons);
+  }
+
+  private renderApprovalArchiveGuide(mount: Element): void {
+    const summary = this.approvalArchiveSummary;
+    const filter = this.filter;
+    if (!summary || filter.approvalScope !== "approved" || summary.scheduleMonth !== filter.scheduleMonth ||
+        summary.storedApprovalCount === summary.archivedApprovalCount) return;
+
+    const formatCount = (count: number) => `${count.toLocaleString("ko-KR")}건`;
+    const lines = [
+      `${summary.scheduleMonth} 근무월 전체의 승인 이력은 ${formatCount(summary.storedApprovalCount)}입니다.`,
+      `승인완료 보관본에 연결된 이력은 ${formatCount(summary.archivedApprovalCount)}입니다.`
+    ];
+    const buttons: HTMLButtonElement[] = [];
+    if (summary.pendingFileApprovalCount) {
+      lines.push(`승인대기 파일에 연결된 이력은 ${formatCount(summary.pendingFileApprovalCount)}입니다.`);
+      buttons.push(guideButton("같은 달 승인대기 파일 보기", () => {
+        this.draftFilter = {
+          ...filter, approvalScope: "pending", section: "all", statusFilter: "all", siteName: "all", workDate: "", searchQuery: ""
+        };
+        void this.submitQuery();
+      }));
+    }
+    if (summary.unlinkedApprovalIds.length) {
+      lines.push(`파일 연결이 없는 승인 이력은 ${formatCount(summary.unlinkedApprovalIds.length)}입니다.`);
+      const unlinkedIds = new Set(summary.unlinkedApprovalIds);
+      const records = this.approvalHistory.filter(record => unlinkedIds.has(record.id));
+      if (records.length) {
+        buttons.push(guideButton("파일 연결 없는 승인 이력 보기", () => {
+          this.historyModal.show(`${summary.scheduleMonth} · 파일 연결 없는 승인`, records);
+        }));
+      }
+    }
+    const otherCount = summary.storedApprovalCount - summary.archivedApprovalCount -
+      summary.pendingFileApprovalCount - summary.unlinkedApprovalIds.length;
+    if (otherCount > 0) lines.push(`다른 상태의 파일에 연결된 이력은 ${formatCount(otherCount)}입니다.`);
+    guidePanel(mount, lines.join(" "), ...buttons);
   }
 
   private async readCorrectedFile(previous: PerformanceOverviewRow): Promise<void> {

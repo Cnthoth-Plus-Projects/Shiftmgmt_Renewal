@@ -167,7 +167,7 @@ const descriptors: Record<string, Descriptor> = {
   "performance:return-to-pending": { args: [{ fileId: "file-1", reason: "원본 수정" }], spy: mocks.returnApprovedPerformanceFileToPending, expectedArgs: (e, a) => [a[0], adminSession, { userDataPath: e.dataDir, isSessionCurrent: expect.any(Function) }] },
   "performance:reject": { args: [{ fileId: "file-1", reason: "오류" }], spy: mocks.rejectPerformanceFile, expectedArgs: (_e, a) => [a[0], adminSession] },
   "performance:hide-approved-row": { args: [{ rowId: "row-1" }], spy: mocks.hideApprovedPerformanceOverviewRow, expectedArgs: (_e, a) => [a[0], adminSession] },
-  "performance:list-approval-history": { args: [], spy: mocks.getPerformanceApprovalHistory, expectedArgs: () => [] },
+  "performance:list-approval-history": { args: [], spy: mocks.getPerformanceApprovalHistory, expectedArgs: () => [true] },
   "performance:open-source-file": { args: ["file-1"], spy: mocks.getPerformanceFileDetail, expectedArgs: (_e, a) => [{ fileId: a[0] }] },
 };
 
@@ -225,6 +225,11 @@ describe("performance-routes", () => {
     const guest = await dispatch(setup(null), channel, [{ includeRefresh: true }]);
     expect(guest.result.body).toMatchObject({ ok: false, errorCode: "AUTH_SESSION_REQUIRED" });
     expect(mocks.getPerformanceRefreshInfo).not.toHaveBeenCalled();
+  });
+
+  it("creates the history view response without requesting calculation evidence snapshots", async () => {
+    await dispatch(setup(), "performance:list-approval-history", [{ includeSnapshots: false }]);
+    expect(mocks.getPerformanceApprovalHistory).toHaveBeenCalledWith(false);
   });
 
   it("return commit guard remains tied to the original authenticated cookie", async () => {

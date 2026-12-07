@@ -43,6 +43,7 @@ export interface LegacyIdentitySummary {
   id: string;
   origin?: LegacyIdentityOrigin;
   name: string;
+  initialCode: string;
   employeeCode: string;
   entryCount: number;
   approvedCount: number;

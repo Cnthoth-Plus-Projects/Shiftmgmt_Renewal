@@ -32,7 +32,7 @@ export interface ChannelContractMeta {
 }
 
 export const CHANNEL_CONTRACTS = [
-  { method: "openAllowanceDocumentFolder", channel: "allowance:open-document-folder", group: "allowance", guard: "session", recordsActivity: false, dialog: "openPath", usesDataDir: false },
+  { method: "openAllowanceDocumentFolder", channel: "allowance:open-document-folder", group: "allowance", guard: "session", recordsActivity: false, dialog: "openPath", usesDataDir: true },
   {
     method: "listAccessLogs",
     channel: "access-logs:list",

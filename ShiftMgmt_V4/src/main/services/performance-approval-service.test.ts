@@ -78,6 +78,9 @@ describe("performance-approval-service", () => {
     expect(getLatestPerformanceApproval("file-sqlite")?.snapshotJson).toBe(
       "{\"fileId\":\"file-sqlite\"}"
     );
+    expect(listPerformanceApprovalHistory(false)).toEqual([
+      { ...listPerformanceApprovalHistory()[0], snapshotJson: undefined }
+    ]);
     expect(resolvePerformanceFileStatus("file-sqlite", "pending")).toBe("approved");
   });
 

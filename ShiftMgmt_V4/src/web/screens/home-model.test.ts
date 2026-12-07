@@ -649,7 +649,7 @@ describe("home-model", () => {
   });
 
   // 11. 할 일: 자동 복구 실패 retry action 제공
-  it("determineHomeTodos: 자동 복구 이슈 존재 시 retry 액션 제공", () => {
+  it("determineHomeTodos: 여러 복구 메시지를 건수로 표시하고 다시 복구를 제공한다", () => {
     const todos = determineHomeTodos({
       userRole: "planner",
       scheduleMonth: "2026-09",
@@ -660,9 +660,9 @@ describe("home-model", () => {
         hasRun: true,
         completedAt: "2026-09-01T00:00:00Z",
         restoredScheduleCount: 0,
-        skippedScheduleCount: 1,
-        approvedSyncIssueCount: 0,
-        issues: ["4월"],
+        skippedScheduleCount: 89,
+        approvedSyncIssueCount: 2,
+        issues: Array.from({ length: 89 }, (_, index) => `4월 근무지 ${index + 1} 배포 근무표 파일을 찾지 못했습니다.`),
       },
       settlement: null,
       fileWatchStatus: null,
@@ -670,7 +670,7 @@ describe("home-model", () => {
 
     const recoveryTodo = todos.find((t) => t.type === "startup-recovery");
     expect(recoveryTodo).toBeDefined();
-    expect(recoveryTodo?.title).toContain("시작 시 자동 복구 실패 — 4월");
+    expect(recoveryTodo?.title).toBe("자동 복구 확인 필요 91건");
     expect(recoveryTodo?.actionKind).toBe("retry-recovery");
     expect(recoveryTodo?.actionLabel).toBe("다시 복구");
   });

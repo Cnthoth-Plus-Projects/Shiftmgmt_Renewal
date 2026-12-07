@@ -128,6 +128,13 @@ async function switchToTab(page, tabId) {
   }
 }
 
+async function openPatchNotes(page) {
+  await closeAnyOpenModal(page);
+  await page.locator('button[data-id="access-history"]').click();
+  await page.getByRole("button", { name: "패치노트", exact: true }).click();
+  await page.getByRole("region", { name: "패치노트" }).locator(".operations-releases-wrap").waitFor();
+}
+
 process.on("SIGINT", async () => { await cleanup(); process.exit(1); });
 process.on("SIGTERM", async () => { await cleanup(); process.exit(1); });
 
@@ -390,7 +397,7 @@ async function main() {
     await page.click('button[data-id="operations"]');
     await page.waitForSelector(".operations-screen-root", { timeout: 10000 });
     const tabs = page.locator(".tab-btn");
-    assert.equal(await tabs.count(), 6, "운영 6개 탭이 존재해야 함");
+    assert.equal(await tabs.count(), 5, "운영 관리에 5개 탭이 있어야 함");
 
     // 사용자 관리 바로가기 메뉴 클릭 시 같은 화면의 '사용자' 탭으로 전환 확인
     await page.click('button[data-id="user-mgmt"]');
@@ -708,10 +715,10 @@ async function main() {
   }
   }
 
-  // --- S12: 릴리즈 이력 55개 목록 및 상세 확인 ---
+  // --- S12: 활동 이력의 패치노트 목록 및 상세 확인 ---
   if (!focusIDs.size || focusIDs.has("S12")) {
   try {
-    await switchToTab(page, "releases");
+    await openPatchNotes(page);
     const detailTitleEl = page.locator(".release-version-title");
     await detailTitleEl.waitFor({ state: "visible", timeout: 8000 });
     const detailTitle = await detailTitleEl.textContent();
@@ -980,7 +987,7 @@ async function prepareRestore(page,file) {
 }
 
 async function verifyOperationsUniformLayout(page) {
-  const tabs=['settings','holidays','rates','users','layout','site-names','releases'];
+  const tabs=['settings','holidays','rates','users','layout','site-names'];
   // status-bar.ts가 주기적으로 읽는 정확한5개. 변경 API는 이 분류에서 제거되지 않는다.
   const statusReads=new Set(['getAppHealth','getPerformanceSyncState','listPendingFiles','getFileWatchStatus','getUpdateState']);
   const mutationProbes=['saveAppSettings','replaceHolidayCalendar','rotateAccountRecoveryKey'];
@@ -1269,7 +1276,7 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
   const record=label=>extraEvidence[id].assertions.push(label);
   if(id==='S01') {
     assert(Object.values(seeded).every(value=>value>=55),'All six fixture sets contain at least 55 actual records');
-    for(const tab of ['settings','holidays','rates','users','layout','site-names','releases']) {
+    for(const tab of ['settings','holidays','rates','users','layout','site-names']) {
       await freshTab(page,tab);
       if(tab==='users') {
         assert.equal(await page.locator('.operations-tab-list').count(),0);
@@ -1279,11 +1286,13 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
         assert.equal(await page.locator('.operations-tab-content[role=tabpanel]').getAttribute('aria-labelledby'),`tab-btn-${tab}`);
       }
     }
+    assert.equal(await page.getByRole('tab',{name:'릴리즈 이력',exact:true}).count(),0);
+    await openPatchNotes(page);
     await page.locator('button[data-id="user-mgmt"]').click();
     await page.locator('.operations-users-wrap').waitFor();
     assert.equal(await page.locator('.operations-users-wrap').count(),1);
     assert.equal(await page.locator('.operations-tab-list').count(),0);
-    record('Six actual operation tabs and standalone user menu retain all seven features with accessible panels');
+    record('Five operation tabs, standalone user management, and one patch-notes view in access history');
   }
   if(id==='S02') {
     await freshTab(page,'site-names');
@@ -1798,8 +1807,13 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     const filtered=await data('listReleaseHistory',{requiredFilter:'required',backupFilter:'required'});assert(filtered.length>0&&filtered.every(m=>m.required&&m.requiresDbBackup));
     const manifestPath=path.join(resourcesDir,'release-history/v4.1.55/RELEASE_MANIFEST.json');const manifest=JSON.parse(fs.readFileSync(manifestPath,'utf8'));
     manifest.headline='릴리즈 <b id="literal-release-probe">문자열</b>';fs.writeFileSync(manifestPath,JSON.stringify(manifest));
-    await freshTab(page,'site-names');await freshTab(page,'releases');await page.locator('.filter-keyword').fill('4.1.55');await page.locator('.filter-keyword').press('Enter');await page.locator('.releases-list-col tr.table-row').first().click();
+    await freshTab(page,'site-names');await openPatchNotes(page);await page.locator('.filter-keyword').fill('4.1.55');await page.locator('.filter-keyword').press('Enter');await page.locator('.releases-list-col tr.table-row').first().click();
     assert((await page.locator('.operations-releases-wrap').innerText()).includes(manifest.headline));assert.equal(await page.locator('#literal-release-probe').count(),0);
+    await page.locator('#release-local-note').fill('활동 이력 패치노트 저장 검수');
+    await page.getByRole('button', { name: '기록 저장', exact: true }).click();
+    await page.getByText('이 버전의 기록을 저장했습니다.', { exact: true }).waitFor();
+    const updated=(await data('listReleaseHistory',{keyword:'4.1.55'})).find(note=>note.version==='4.1.55');
+    assert.equal(updated.localNote,'활동 이력 패치노트 저장 검수');
     const writes=await page.evaluate(()=>window.__opsCalls.filter(n=>/publish|installRelease|applyRelease/i.test(n)));
     negative('N12','release-literal-detail',()=>assert.deepEqual(writes,[]));record('55 actual manifests, semantic version order, required/backup filters and literal detail');
   }
@@ -2000,7 +2014,7 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await page.evaluate(()=>window.__releaseRestore());await page.waitForFunction(()=>!!window.__lastRestore);
     const result=await page.evaluate(()=>window.__lastRestore);assert(result.ok);assert(fs.existsSync(result.data.backupBeforeRestore.jsonBackupPath));assert.equal(result.data.tableResults.length,43);
     await page.locator('#login-restore-completed').waitFor();
-    assert.match(await page.locator('#login-restore-completed').innerText(),/복원이 완료.*43개 테이블.*백업 당시/s);
+    assert.match(await page.locator('#login-restore-completed').innerText(),/복원이 완료.*43개 테이블.*기본 admin.*이 PC에서 쓰던 비밀번호/s);
     const logo=page.locator('.login-company-logo');assert(await logo.evaluate(img=>img.complete&&img.naturalWidth>0));
     await page.screenshot({path:path.join(capturesDir,'restore-completed-login.png')});
     const expired=await page.evaluate(()=>window.appBridge.getSession());assert.equal(expired.ok,true);assert.equal(expired.data,null,'Successful restore revokes the old cookie');
@@ -2112,6 +2126,7 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     assert.equal(await page.locator('.restore-flow-container .preview-alert-box').count(),0,'Valid preview clears prior preview error cleanly');
     const previewWarnText=await page.locator('#operations-db-preview-modal .alert-warning').innerText();
     assert.match(previewWarnText,/3건.*LEGACY-UNKNOWN-/s);
+    assert.match(previewWarnText,/자동 부여.*실적 관리에서 조회/s);
     await page.screenshot({path:path.join(capturesDir,'v1-legacy-preview-modal.png')});
 
     const actionGuide=page.locator('#db-restore-action-guide');
@@ -2123,7 +2138,7 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await toggleGuide.click();
     assert.equal(await toggleGuide.getAttribute('aria-expanded'),'true');
     assert.match(await guideHeading.innerText(),/1 \/ 4 단계.*계정 준비/);
-    assert.match(await actionGuide.innerText(),/관리자 아이디와 비밀번호/);
+    assert.match(await actionGuide.innerText(),/기본 admin과 현재 비밀번호/);
     assert.equal(await previousStep.isDisabled(),true);
     assert.equal(await page.evaluate(()=>document.activeElement?.id),'db-restore-guide-step');
     await nextStep.click();
@@ -2142,32 +2157,51 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     assert.match(await guideHeading.innerText(),/3 \/ 4 단계/);
     assert.match(await actionGuide.innerText(),/교체 두 글자/);
     await nextStep.click();
-    assert.match(await guideHeading.innerText(),/4 \/ 4 단계.*별도 명부/);
-    assert.match(await actionGuide.innerText(),/사번 명부 파일 선택.*다음 미확인 항목/s);
+    assert.match(await guideHeading.innerText(),/4 \/ 4 단계.*임시 사번으로 과거 실적 조회/);
+    assert.match(await actionGuide.innerText(),/임시 사번을 자동.*실적 관리.*조회/s);
     await actionGuide.getByRole('button',{name:'미리보기로 돌아가기',exact:true}).click();
     assert.equal(await actionGuide.isHidden(),true);
     assert.equal(await toggleGuide.evaluate(button=>button===document.activeElement),true);
 
+    // 기존 세션의 상태 조회가 먼저 로그인 화면을 열도록 실제 복원 응답을 보류한다.
+    const loginId = page.locator('#login-id');
+    const restoreNotice = page.locator('#login-restore-completed');
+    let loginOpenedBeforeResult = false;
+    await page.route('**/api/operations:update-database-from-migration', async route => {
+      const response = await route.fetch();
+      try {
+        await loginId.fill(adminCreds.loginId, { timeout: 12000 });
+        loginOpenedBeforeResult = await restoreNotice.count() === 0;
+      } finally {
+        await route.fulfill({ response });
+      }
+    }, { times: 1 });
     await page.locator('#btn-execute-db-restore').click();await page.locator('.prompt-input').fill('교체');await page.locator('#btn-prompt-ok').click();
-    await page.locator('#login-restore-completed').waitFor();
+    await restoreNotice.waitFor();
+    assert(loginOpenedBeforeResult, 'Login must be visible before the real restore response is delivered');
+    assert.equal(await restoreNotice.count(), 1);
+    assert.equal(await loginId.inputValue(), adminCreds.loginId);
+    assert(await loginId.evaluate(input => input === document.activeElement), 'Inserting the notice preserves keyboard focus');
     const loginWarn=page.locator('#login-restore-legacy-warning');await loginWarn.waitFor();
     const loginWarnText=await loginWarn.innerText();
-    assert.match(loginWarnText,/3건/);
+    assert.match(await page.locator('#login-restore-completed').innerText(),/기본 admin.*이 PC에서 쓰던 비밀번호/s);
+    assert.match(loginWarnText,/3건.*임시 사번.*실적 관리.*조회/s);
+    assert.match(await page.locator('#login-restore-completed').innerText(),/처음 부여된 번호.*임시 사번 확인·수정/s);
     for(const leaked of ['김동명','박과거','LEGACY-UNKNOWN-','v1-legacy-ui.json','145000','145,000']) assert(!loginWarnText.includes(leaked),`Login warning must not leak sensitive data: ${leaked}`);
     await page.screenshot({path:path.join(capturesDir,'v1-legacy-restore-login.png')});
     await page.reload();await page.locator('#login-restore-legacy-warning').waitFor();
     assert.equal(await page.locator('#login-restore-legacy-warning').count(),1,'Login legacy warning survives reload');
 
-    await page.getByRole('button',{name:'로그인 후 임시 사번 확인',exact:true}).click();
-    assert.equal(await page.evaluate(()=>document.activeElement?.id),'login-id');
-    assert.match(await page.locator('#login-restore-review-instructions').innerText(),/로그인 ID.*비밀번호.*로그인/s);
+    assert.equal(await page.locator('#btn-login-restore-review').count(),0);
     await performNormalLogin(page,targetUrl,adminCreds,null,value=>artifactRegistry.register(value));await installCalls(page);
-    await page.locator('#operations-legacy-identities-modal').waitFor();
-    assert.equal(await page.locator('button[data-id="operations"]').getAttribute('aria-current'),'page');
-    await page.locator('#settings-area-backup').waitFor({state:'visible'});
+    assert.equal(await page.locator('#operations-legacy-identities-modal').count(),0);
+    await page.locator('button[data-id="operations"]').click();
+    await page.locator('.operations-settings-wrap').waitFor();
+    await selectSettingsArea(page,'backup');
     await page.locator('.legacy-identity-alert.has-pending').waitFor();
     const cardText=await page.locator('.legacy-identity-alert').innerText();
-    assert.match(cardText,/3건/);assert(!cardText.includes('3명'),'Summary must not confuse entries with person count');
+    assert.match(cardText,/3건.*임시 사번으로 조회/s);assert(!cardText.includes('3명'),'Summary must not confuse entries with person count');
+    await page.getByRole('button',{name:'임시 사번 확인·수정',exact:true}).click();
     await page.locator('#operations-legacy-identities-modal').waitFor();
     const modalListTitle=await page.locator('.legacy-list-title').innerText();
     assert.match(modalListTitle,/미해결 3건.*전체 3건/);assert(!modalListTitle.includes('3명'));
@@ -2184,6 +2218,9 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await page.locator('#legacy-identity-filter').fill('');
     await homonym1Btn.click();
     const h1Id=await homonym1Btn.getAttribute('data-legacy-select');
+    const initialCode=await page.locator('.legacy-initial-code').innerText();
+    assert.match(initialCode,/^LEGACY-UNKNOWN-/);
+    assert.match(await page.locator('.legacy-employee-codes dt').innerText(),/처음 부여된 임시 사번/);
     await page.waitForFunction(id=>document.activeElement?.id===`legacy-code-${id}`,h1Id);
     const rosterButton = page.locator('#btn-select-legacy-employee-number-file');
     const codeInput = page.getByPlaceholder('인력 관리에 등록된 실제 사번');
@@ -2207,12 +2244,19 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(id=>document.activeElement?.id===`legacy-reason-${id}`,h1Id),true,'Tab moves to reason textarea');
     await page.keyboard.type('본사 8월 11일 확인');
-    await page.locator('#btn-resolve-legacy-identity').click();
+    await page.getByRole('button',{name:'사번 수정 저장',exact:true}).click();
     assert.equal(await count('resolveLegacyIdentity'), resolutionCalls, 'Confirmation must precede the write');
     await page.locator('.prompt-input').fill('연결');await page.locator('#btn-prompt-ok').click();
     await page.waitForFunction(()=>document.querySelector('.legacy-list-title')?.textContent?.includes('미해결 2건'));
     assert.equal(await page.locator('#btn-resolve-legacy-identity').isDisabled(),true);
     assert.match(await page.locator('.legacy-resolution-result').innerText(),/본사 8월 11일 확인/);
+    assert.equal(await page.locator('.legacy-initial-code').innerText(),initialCode);
+    assert.equal(await page.locator('.legacy-saved-code').innerText(),'EMP-UI-900');
+    await page.screenshot({path:path.join(capturesDir,'v1-legacy-identities-resolved.png')});
+    await page.locator('#legacy-identity-filter').fill(initialCode);
+    assert.equal(await homonym1Btn.isVisible(),true);
+    assert.equal(await homonym2Btn.isHidden(),true);
+    await page.locator('#legacy-identity-filter').fill('');
     assert.match(await page.locator('.legacy-identity-option[data-work-dates="2024-08-12"]').innerText(),/확인 필요/);
     await page.getByRole('button',{name:'다음 미확인 항목',exact:true}).click();
     await page.getByPlaceholder('인력 관리에 등록된 실제 사번').waitFor({state:'visible'});
@@ -2226,6 +2270,12 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await page.locator('button[data-id="operations"]').click();await page.locator('.operations-settings-wrap').waitFor();
     await selectSettingsArea(page,'backup');await page.locator('.legacy-identity-alert.has-pending').waitFor();
     assert.match(await page.locator('.legacy-identity-alert').innerText(),/2건/);
+    await page.locator('#btn-open-legacy-identities').click();
+    await homonym1Btn.click();
+    assert.equal(await page.locator('.legacy-initial-code').innerText(),initialCode);
+    assert.equal(await page.locator('.legacy-saved-code').innerText(),'EMP-UI-900');
+    await page.keyboard.press('Escape');
+    await page.locator('#operations-legacy-identities-modal').waitFor({state:'detached'});
 
     const blockedReview=await bridgeCall(page,'reviewAllowanceCalculations',{calculationIds:['calc-ui-v1'],decision:'approved'});
     assert.equal(blockedReview.ok,false);assert.equal(blockedReview.errorCode,'ALLOWANCE_LEGACY_IDENTITY_UNRESOLVED');
@@ -2245,7 +2295,8 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
       await page.locator('#btn-execute-db-restore').waitFor();
       await page.locator('#btn-execute-db-restore').click();await page.locator('.prompt-input').fill('교체');await page.locator('#btn-prompt-ok').click();
       await page.locator('#non-relogin-backup-host #restore-result-legacy-warning').waitFor();
-      assert.match(await page.locator('#non-relogin-backup-host #restore-result-legacy-warning').innerText(),/3건/);
+      assert.match(await page.locator('#non-relogin-backup-host #restore-result-legacy-warning').innerText(),/3건.*자동.*조회/s);
+      assert.equal(await page.locator('#non-relogin-backup-host #restore-result-legacy-warning').getByRole('button',{name:'임시 사번 확인·수정',exact:true}).count(),1);
       await page.locator('#non-relogin-backup-host #restore-result-legacy-warning').scrollIntoViewIfNeeded();
       await page.screenshot({path:path.join(capturesDir,'v1-legacy-non-relogin-result.png')});
       await page.evaluate(()=>{window.__nonReloginRunner?.destroy?.();document.getElementById('non-relogin-backup-host')?.remove();});
@@ -2259,9 +2310,28 @@ async function verifyScenario(id,{page,browser,context,adminCreds,seeded,resourc
     await page.locator('button[data-id="operations"]').click();await page.locator('.operations-settings-wrap').waitFor();
     await selectSettingsArea(page,'backup');
     await prepareRestore(page,file);await page.locator('#btn-execute-db-restore').click();
+    // 재로그인이 끝난 뒤 복원 응답이 도착하면 현재 업무 화면에서 안내한다.
+    await page.route('**/api/operations:update-database-from-migration', async route => {
+      const response = await route.fetch();
+      try {
+        await loginId.fill(adminCreds.loginId, { timeout: 12000 });
+        await page.locator('#login-password').fill(adminCreds.password);
+        await page.locator('.login-form button[type="submit"]').click();
+        await page.locator('.btn-logout').waitFor();
+      } finally {
+        await route.fulfill({ response });
+      }
+    }, { times: 1 });
     await page.locator('.prompt-input').fill('교체');await page.locator('#btn-prompt-ok').click();
-    await page.locator('#login-restore-completed').waitFor();
-    await performNormalLogin(page,targetUrl,adminCreds,null,value=>artifactRegistry.register(value));await installCalls(page);
+    const completedInShell = page.locator('#shell-restore-completed');
+    await completedInShell.waitFor();
+    assert.match(await completedInShell.innerText(), /복원이 완료되었습니다.*43개 테이블/s);
+    assert.equal(await completedInShell.count(), 1);
+    assert.equal(await page.locator('.btn-logout').count(), 1, 'The active session survives the delayed completion');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('shiftmgmt.restore-completed')), null);
+    await completedInShell.getByRole('button', { name: '확인', exact: true }).click();
+    await completedInShell.waitFor({ state: 'detached' });
+    await installCalls(page);
 
     extraEvidence[id].controlledClock='Server Date.now offset +11min, restored to zero; actual token endpoint rejects expiry';record('Invalid/schema cases, V1 temporary-code preview error clearing/restore/login+non-relogin warnings/homonym resolve/downstream guard and baseline restoration');
   }

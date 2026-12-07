@@ -509,11 +509,20 @@ export interface PerformanceReapprovalFileSummary {
   canFinalize: boolean;
 }
 
+export interface PerformanceApprovalArchiveSummary {
+  scheduleMonth: string;
+  storedApprovalCount: number;
+  archivedApprovalCount: number;
+  pendingFileApprovalCount: number;
+  unlinkedApprovalIds: string[];
+}
+
 export interface PerformanceOverviewSnapshot {
   groups: PerformanceOverviewSiteGroup[];
   reapprovalFiles: PerformanceReapprovalFileSummary[];
   syncIssues: PerformanceFileSyncIssue[];
   approvedCopies?: ApprovedPerformanceCopy[];
+  approvalArchiveSummary?: PerformanceApprovalArchiveSummary;
   siteCount: number;
   rowCount: number;
   approvedCount: number;

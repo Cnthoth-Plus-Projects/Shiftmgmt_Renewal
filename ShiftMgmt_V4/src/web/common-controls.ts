@@ -132,6 +132,49 @@ export function installCommonControls(): void {
     if (control.max && dayCursor > control.max) dayCursor = control.max;
     month = parseDate(dayCursor); drawCalendar(true);
   };
+  const monthKey = (year: number, monthNumber: number) =>
+    `${String(year).padStart(4, "0")}-${String(monthNumber).padStart(2, "0")}`;
+  const drawMonthPicker = (control: HTMLInputElement, year: number, focus?: "previous" | "next"): void => {
+    if (!popup || anchor !== control) return;
+    popup.classList.add("ui-month-picker");
+    popup.replaceChildren();
+    const header = document.createElement("div");
+    header.className = "ui-calendar-header";
+    const previous = button("‹", "이전 해", () => drawMonthPicker(control, year - 1, "previous"));
+    const next = button("›", "다음 해", () => drawMonthPicker(control, year + 1, "next"));
+    previous.disabled = year <= 1 || Boolean(control.min && year <= Number(control.min.split("-")[0]));
+    next.disabled = Boolean(control.max && year >= Number(control.max.split("-")[0]));
+    const title = document.createElement("strong");
+    title.textContent = `${year}년`;
+    title.setAttribute("aria-live", "polite");
+    header.append(previous, title, next);
+    const grid = document.createElement("div");
+    grid.className = "ui-calendar-month-grid";
+    grid.setAttribute("role", "group");
+    grid.setAttribute("aria-label", `${year}년 월 선택`);
+    for (let number = 1; number <= 12; number++) {
+      const value = monthKey(year, number);
+      const option = button(`${number}월`, `${year}년 ${number}월`, () => commit(value), "ui-calendar-month");
+      option.disabled = !dateAllowed(value);
+      option.setAttribute("aria-pressed", String(control.value === value));
+      grid.appendChild(option);
+    }
+    const today = new Date();
+    const current = monthKey(today.getFullYear(), today.getMonth() + 1);
+    const footer = document.createElement("div");
+    footer.className = "ui-calendar-footer";
+    const clear = button("선택 지우기", "근무월 선택 지우기", () => commit(""));
+    clear.disabled = control.required;
+    const thisMonth = button("이번 달", "이번 달 선택", () => commit(current));
+    thisMonth.disabled = !dateAllowed(current);
+    footer.append(clear, thisMonth);
+    popup.append(header, grid, footer);
+    position();
+    const yearButton = focus === "previous" ? previous : focus === "next" ? next : null;
+    const firstMonth = grid.querySelector<HTMLButtonElement>("button[aria-pressed='true']:enabled") ??
+      grid.querySelector<HTMLButtonElement>("button:enabled");
+    (yearButton && !yearButton.disabled ? yearButton : firstMonth ?? thisMonth).focus();
+  };
   const drawTime = () => {
     if(!popup || !(anchor instanceof HTMLInputElement))return;
     popup.classList.add("ui-time-picker");popup.replaceChildren();
@@ -157,9 +200,15 @@ export function installCommonControls(): void {
     },"ui-time-apply"));popup.append(footer);position();
   };
   const openTime=(control:HTMLInputElement)=>{open(control,"dialog");const parts=(control.value||"09:00").split(":").map(Number);hour=parts[0];minute=parts[1];drawTime();popup?.querySelector<HTMLInputElement>(".ui-time-hour")?.focus();};
-  const openInput=(control:HTMLInputElement)=>{if(control.type==="time")openTime(control);else openCalendar(control);};
+  const openInput = (control: HTMLInputElement) => {
+    if (control.type === "month") {
+      open(control, "dialog");
+      drawMonthPicker(control, Number(control.value.split("-")[0]) || new Date().getFullYear());
+    } else if (control.type === "time") openTime(control);
+    else openCalendar(control);
+  };
   const eligible = (target: EventTarget | null): target is HTMLSelectElement | HTMLInputElement =>
-    target instanceof HTMLSelectElement ? !target.multiple && target.size <= 1 && !target.matches(":disabled") : target instanceof HTMLInputElement && ["date","time"].includes(target.type) && !target.matches(":disabled") && !target.readOnly;
+    target instanceof HTMLSelectElement ? !target.multiple && target.size <= 1 && !target.matches(":disabled") : target instanceof HTMLInputElement && ["date", "month", "time"].includes(target.type) && !target.matches(":disabled") && !target.readOnly;
   document.addEventListener("pointerdown", e => {
     if (e.button !== 0) return;
     if (eligible(e.target)) {
@@ -204,6 +253,16 @@ export function installCommonControls(): void {
         e.preventDefault();
         const index = items.findIndex((o, i) => o.text.toLocaleLowerCase().startsWith(e.key.toLocaleLowerCase()) && popup?.children[i]?.getAttribute("aria-disabled") !== "true");
         if (index >= 0) { activeIndex = index; highlight(); }
+      }
+    } else if (e.target instanceof HTMLButtonElement && e.target.matches(".ui-calendar-month")) {
+      const offsets: Partial<Record<string, number>> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4 };
+      const offset = offsets[e.key];
+      if (offset) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const options = Array.from(popup.querySelectorAll<HTMLButtonElement>(".ui-calendar-month"));
+        const next = options[options.indexOf(e.target) + offset];
+        if (next && !next.disabled) next.focus();
       }
     } else if (e.target instanceof HTMLElement && e.target.matches(".ui-calendar-day") && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) {
       e.preventDefault(); e.stopImmediatePropagation();

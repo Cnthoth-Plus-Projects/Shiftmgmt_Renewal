@@ -9,6 +9,7 @@ import type { BridgeResult, JsonDatabaseBackupSummary, JsonDatabaseRestorePrevie
 import { createServer } from "../server";
 import { AppRuntime } from "../runtime";
 import { resetAuthStateForTest } from "../services/auth-service";
+import { createPasswordHash, createSecretHash } from "../services/auth-password-service";
 import { getStoredAppSettingsSnapshot, saveStoredAppSettings } from "../services/app-settings-storage-service";
 import { deleteStoredOperationUser, listStoredOperationUsers } from "../services/operations-storage-service";
 import { closeFileWatchRuntime } from "../services/file-watch-runtime-service";
@@ -171,9 +172,25 @@ describe("account lifecycle through actual HTTP routes and SQLite", () => {
     expect(take((await call<AuthSession>("auth:sign-in", [{ loginId: "admin", password: changedPassword }], "")).body).role).toBe("admin");
   });
 
-  it("keeps the session on preview/pre-replacement failure and revokes it after real same-account JSON restore", async () => {
+  it("preserves the local admin on a real JSON restore and revokes the old session only after replacement", async () => {
+    const otherUser = await createUser();
+    const readAdmin = () => getSqliteDatabase()!.prepare("SELECT * FROM app_users WHERE login_id = 'admin'").get();
+    const localAdmin = readAdmin();
     const backup = take((await call<JsonDatabaseBackupSummary>("operations:run-database-backup-now")).body);
+    const olderPassword = "Backup-Admin-789!";
+    const snapshot = JSON.parse(readFileSync(backup.jsonBackupPath, "utf8"));
+    Object.assign(snapshot.tables.app_users.find((row: { login_id: string }) => row.login_id === "admin"), {
+      display_name: "백업 관리자",
+      status: "inactive",
+      password_hash: createPasswordHash(olderPassword),
+      sign_in_failure_count: 5,
+      sign_in_locked_until: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      account_recovery_key_hash: createSecretHash("test fixture recovery key")
+    });
+    snapshot.tables.app_users.find((row: { id: string }) => row.id === otherUser.id).display_name = "백업 사용자";
+    writeFileSync(backup.jsonBackupPath, JSON.stringify(snapshot));
     const preview = take((await call<JsonDatabaseRestorePreview>("operations:preview-database-migration-update", [{ backupFilePath: backup.jsonBackupPath }])).body);
+    expect(preview.warningMessages.some(message => message.includes("이 PC에서 쓰던 계정과 비밀번호"))).toBe(true);
     expect(take((await call<UserRecord[]>("operations:list-users")).body).some(user => user.id === admin.id)).toBe(true);
     const original = readFileSync(backup.jsonBackupPath);
     writeFileSync(backup.jsonBackupPath, Buffer.concat([original, Buffer.from("\n")]));
@@ -184,7 +201,15 @@ describe("account lifecycle through actual HTTP routes and SQLite", () => {
     const refreshed = take((await call<JsonDatabaseRestorePreview>("operations:preview-database-migration-update", [{ backupFilePath: backup.jsonBackupPath }])).body);
     take((await call("operations:update-database-from-migration", [{ ...input, backupSha256: refreshed.backupSha256, previewToken: refreshed.previewToken }])).body);
     await expectOldCookieRejected();
-    expect(take((await call<AuthSession>("auth:sign-in", [{ loginId: "admin", password: changedPassword }], "")).body).role).toBe("admin");
+    expect(readAdmin()).toEqual(localAdmin);
+    expect((await call("auth:sign-in", [{ loginId: "admin", password: olderPassword }], "")).body).toMatchObject({
+      ok: false,
+      errorCode: "AUTH_INVALID_CREDENTIALS"
+    });
+    const signingIn = await call<AuthSession>("auth:sign-in", [{ loginId: "admin", password: changedPassword }], "");
+    expect(take(signingIn.body).role).toBe("admin");
+    const users = take((await call<UserRecord[]>("operations:list-users", [], signingIn.cookie!)).body);
+    expect(users.find(user => user.id === otherUser.id)?.displayName).toBe("백업 사용자");
   });
 
   it("rejects the old cookie after a real DB replacement followed by cleanup/reopen failure", async () => {

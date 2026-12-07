@@ -7,8 +7,8 @@ import { OperationsHolidaysTab } from "./operations-holidays";
 import { OperationsRatesTab } from "./operations-rates";
 import { OperationsUsersTab } from "./operations-users";
 import { OperationsSiteNamesTab } from "./operations-site-names";
-import { OperationsReleasesTab } from "./operations-releases";
 import { OperationsLayoutTab } from "./operations-layout";
+import type { WorkflowFolderSetting } from "./workflow-guide";
 
 export type OperationsTabId =
   | "settings"
@@ -16,8 +16,7 @@ export type OperationsTabId =
   | "rates"
   | "users"
   | "layout"
-  | "site-names"
-  | "releases";
+  | "site-names";
 
 interface TabConfig {
   id: OperationsTabId;
@@ -29,8 +28,7 @@ const TABS: TabConfig[] = [
   { id: "holidays", label: "공휴일" },
   { id: "rates", label: "요율" },
   { id: "layout", label: "양식 편집" },
-  { id: "site-names", label: "근무지 이름" },
-  { id: "releases", label: "릴리즈 이력" }
+  { id: "site-names", label: "근무지 이름" }
 ];
 
 export interface OperationsScreenOptions {
@@ -38,6 +36,7 @@ export interface OperationsScreenOptions {
   session?: AuthSession;
   initialTab?: OperationsTabId;
   initialLegacyReview?: boolean;
+  initialFolderSetting?: WorkflowFolderSetting;
   onSessionExpired?: () => void;
 }
 
@@ -54,6 +53,7 @@ export class OperationsScreen {
   private mountRequestId = 0;
   private userManagementOnly = false;
   private initialLegacyReview = false;
+  private initialFolderSetting?: WorkflowFolderSetting;
 
   constructor(
     optionsOrContainer: OperationsScreenOptions | HTMLElement,
@@ -66,6 +66,7 @@ export class OperationsScreen {
       this.currentTab = optionsOrContainer.initialTab || "settings";
       this.onSessionExpired = optionsOrContainer.onSessionExpired;
       this.initialLegacyReview = optionsOrContainer.initialLegacyReview === true;
+      this.initialFolderSetting = optionsOrContainer.initialFolderSetting;
     } else {
       this.container = optionsOrContainer;
       this.session = session;
@@ -241,8 +242,14 @@ export class OperationsScreen {
     // 새 탭 인스턴스 생성 및 초기화
     switch (tabId) {
       case "settings":
-        this.activeTabInstance = new OperationsSettingsTab(this.tabContentEl, () => this.reportSessionExpired(), this.initialLegacyReview);
+        this.activeTabInstance = new OperationsSettingsTab(
+          this.tabContentEl,
+          () => this.reportSessionExpired(),
+          this.initialLegacyReview,
+          this.initialFolderSetting
+        );
         this.initialLegacyReview = false;
+        this.initialFolderSetting = undefined;
         break;
       case "holidays":
         this.activeTabInstance = new OperationsHolidaysTab(this.tabContentEl, () => this.reportSessionExpired());
@@ -258,9 +265,6 @@ export class OperationsScreen {
         break;
       case "site-names":
         this.activeTabInstance = new OperationsSiteNamesTab(this.tabContentEl, () => this.reportSessionExpired());
-        break;
-      case "releases":
-        this.activeTabInstance = new OperationsReleasesTab(this.tabContentEl, () => this.reportSessionExpired());
         break;
     }
 

@@ -5,7 +5,11 @@ import { subscribeTheme } from "../theme-controls";
 type PlotKey = "trend" | "site" | "ratio";
 interface Hit { index: number; x: number; y: number; w: number; h: number; label: string }
 interface Ring { cx: number; cy: number; radius: number; legendX: number; legendY: number; step: number; arcs: { start: number; end: number; index: number }[] }
-const colors = ["#149c8f", "#eab35e", "#6f7fe7"];
+const allowanceSeries = [
+  { start: "#83bdf2", end: "#badcfb", swatch: "#639ed6" },
+  { start: "#eca985", end: "#f8d1ba", swatch: "#c7886b" },
+  { start: "#ad99de", end: "#d9ccf4", swatch: "#957ac7" },
+];
 const compact = (n: number) => n >= 10000 ? `${Number((n / 10000).toFixed(1))}만` : n.toLocaleString("ko-KR");
 const keys: readonly PlotKey[] = ["trend", "site", "ratio"];
 
@@ -114,10 +118,18 @@ export class DashboardCharts {
     const hits: Hit[] = [];
     rows.forEach((r, i) => {
       const x = left + column * i, bar = Math.min(46, column * .47), height = r.totalAmount / max * (bottom - top);
-      if (i === active) { ctx.fillStyle = this.color(`rgba(229,242,246,${.5 + progress * .4})`, "highlight"); this.rounded(ctx, x + 2, top - 3, column - 4, bottom - top + 7, 6); ctx.fill(); }
+      if (i === active) { ctx.fillStyle = this.color(`rgba(222,239,255,${.5 + progress * .4})`, "highlight"); this.rounded(ctx, x + 2, top - 3, column - 4, bottom - top + 7, 6); ctx.fill(); }
       ctx.save(); ctx.globalAlpha = active >= 0 && active !== i ? .48 : 1;
       this.rounded(ctx, x + (column - bar) / 2, bottom - height, bar, height, 5); ctx.clip(); let y = bottom;
-      [r.legalHolidayAmount, r.substituteAmount, r.overtimeAmount].forEach((amount, n) => { const block = amount / max * (bottom - top); const gradient = ctx.createLinearGradient(0, y - block, 0, y); gradient.addColorStop(0, colors[n]); gradient.addColorStop(1, ["#3aafa3", "#f1c47c", "#8d9aeF"][n]); ctx.fillStyle = gradient; ctx.fillRect(x + (column - bar) / 2, y - block, bar, block); y -= block; }); ctx.restore();
+      [r.legalHolidayAmount, r.substituteAmount, r.overtimeAmount].forEach((amount, n) => {
+        const block = amount / max * (bottom - top);
+        const gradient = ctx.createLinearGradient(0, y - block, 0, y);
+        gradient.addColorStop(0, allowanceSeries[n].start);
+        gradient.addColorStop(1, allowanceSeries[n].end);
+        ctx.fillStyle = gradient;
+        ctx.fillRect(x + (column - bar) / 2, y - block, bar, block);
+        y -= block;
+      }); ctx.restore();
       ctx.fillStyle = active === i ? this.color("#456e81") : this.color("#98a7b4"); ctx.textAlign = "center"; ctx.fillText(rows.length === 12 ? `${Number(r.label.slice(5))}월` : r.label.slice(2).replace("-", "."), x + column / 2, bottom + 12);
       hits.push({ index: i, x, y: top - 4, w: column, h: bottom - top + 8, label: `${r.label}\n${dashboardMoney(r.totalAmount)} · ${r.workMinutes.toLocaleString("ko-KR")}분\n법정휴일 ${dashboardMoney(r.legalHolidayAmount)} / 대체 ${dashboardMoney(r.substituteAmount)} / 연장 ${dashboardMoney(r.overtimeAmount)}` });
     });
@@ -125,7 +137,7 @@ export class DashboardCharts {
   }
   private legend(ctx: CanvasRenderingContext2D, w: number, y: number): void {
     ctx.font = "9px Pretendard, sans-serif"; const labels = ["법정휴일", "대체근무", "연장근무"], start = Math.max(1, (w - 216) / 2);
-    labels.forEach((label, i) => { ctx.fillStyle = colors[i]; ctx.beginPath(); ctx.arc(start + i * 72 + 3, y - 3, 3, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = this.color("#96a7b3"); ctx.textAlign = "left"; ctx.fillText(label, start + i * 72 + 11, y); });
+    labels.forEach((label, i) => { ctx.fillStyle = allowanceSeries[i].swatch; ctx.beginPath(); ctx.arc(start + i * 72 + 3, y - 3, 3, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = this.color("#536b82"); ctx.textAlign = "left"; ctx.fillText(label, start + i * 72 + 11, y); });
   }
   private sites(ctx: CanvasRenderingContext2D, w: number, h: number, active: number, progress: number): void {
     const source = this.model!.sites, limit = Math.min(10, Math.max(2, Math.floor((h - 4) / 22))); let rows = source;
@@ -135,23 +147,37 @@ export class DashboardCharts {
     if (!rows.length) { ctx.fillStyle = this.color("#a0afb9"); ctx.textAlign = "center"; ctx.fillText("표시할 산출 내역이 없습니다.", w / 2, h / 2); }
     const hits: Hit[] = [];
     rows.forEach((r, i) => {
-      const y = 2 + i * step, barHeight = Math.min(13, step * .48); ctx.fillStyle = i === active ? this.color("#426b7e") : this.color("#8da0ae"); ctx.textAlign = "left"; let label = r.label; while (ctx.measureText(label).width > labelWidth - 9 && label.length > 1) label = label.slice(0, -2) + "…"; ctx.fillText(label, 0, y + step * .65);
-      ctx.fillStyle = this.color("#f0f5f7", "track"); this.rounded(ctx, labelWidth, y + (step - barHeight) / 2, plot, barHeight, 4); ctx.fill();
-      ctx.save(); ctx.globalAlpha = active >= 0 && active !== i ? .5 : 1; const gradient = ctx.createLinearGradient(labelWidth, 0, labelWidth + plot, 0); gradient.addColorStop(0, i === active ? "#559ac0" : "#81c9c1"); gradient.addColorStop(1, i === active ? "#5476c9" : "#259e93"); ctx.fillStyle = gradient;
+      const y = 2 + i * step, barHeight = Math.min(13, step * .48); ctx.fillStyle = i === active ? this.color("#315d85") : this.color("#536b82"); ctx.textAlign = "left"; let label = r.label; while (ctx.measureText(label).width > labelWidth - 9 && label.length > 1) label = label.slice(0, -2) + "…"; ctx.fillText(label, 0, y + step * .65);
+      ctx.fillStyle = this.color("#edf5fd", "track"); this.rounded(ctx, labelWidth, y + (step - barHeight) / 2, plot, barHeight, 4); ctx.fill();
+      ctx.save();
+      ctx.globalAlpha = active >= 0 && active !== i ? .5 : 1;
+      const gradient = ctx.createLinearGradient(labelWidth, 0, labelWidth + plot, 0);
+      gradient.addColorStop(0, i === active ? "#92c6f4" : "#c0e0fc");
+      gradient.addColorStop(1, i === active ? "#528ac6" : "#75b4ed");
+      ctx.fillStyle = gradient;
       this.rounded(ctx, labelWidth, y + (step - barHeight) / 2, r.totalAmount / max * plot, barHeight + (i === active ? progress : 0), 4); ctx.fill(); ctx.restore();
-      ctx.fillStyle = i === active ? this.color("#396c80") : this.color("#8a9daa"); ctx.textAlign = "right"; ctx.fillText(dashboardMoney(r.totalAmount), w - 1, y + step * .65, valueWidth - 3);
+      ctx.fillStyle = i === active ? this.color("#315d85") : this.color("#536b82"); ctx.textAlign = "right"; ctx.fillText(dashboardMoney(r.totalAmount), w - 1, y + step * .65, valueWidth - 3);
       hits.push({ index: i, x: 0, y, w, h: step, label: `${r.label}\n${dashboardMoney(r.totalAmount)} · ${r.workMinutes.toLocaleString("ko-KR")}분` });
     }); this.hits.set("site", hits);
   }
   private ratio(ctx: CanvasRenderingContext2D, w: number, h: number, active: number, progress: number): void {
     const m = this.model!, small = h < 120, cx = w * .27, cy = h / 2, radius = Math.max(10, Math.min(76, h * .37, w * .22)), legendX = cx + radius + (small ? 13 : 20), step = small ? 18 : 38, legendY = cy - step * 1.25; let angle = -Math.PI / 2;
     const arcs: Ring["arcs"] = []; const hits: Hit[] = [];
-    ctx.strokeStyle = this.color("#f0f4f6", "track"); ctx.lineWidth = radius * .29; ctx.beginPath(); ctx.arc(cx, cy, radius * .83, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = this.color("#edf5fd", "track"); ctx.lineWidth = radius * .29; ctx.beginPath(); ctx.arc(cx, cy, radius * .83, 0, Math.PI * 2); ctx.stroke();
     m.ratio.forEach((r, i) => {
       const end = angle + r.percent / 100 * Math.PI * 2, middle = (angle + end) / 2, offset = i === active ? 5 * progress : 0;
-      if (r.percent) { ctx.save(); ctx.globalAlpha = active >= 0 && active !== i ? .45 : 1; ctx.translate(Math.cos(middle) * offset, Math.sin(middle) * offset); ctx.beginPath(); ctx.arc(cx, cy, radius, angle + .015, Math.max(angle + .015, end - .015)); ctx.arc(cx, cy, radius * .66, Math.max(angle + .015, end - .015), angle + .015, true); ctx.closePath(); const gradient = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius); gradient.addColorStop(0, colors[i]); gradient.addColorStop(1, ["#54bcb0", "#f1ca83", "#9ca7f0"][i]); ctx.fillStyle = gradient; ctx.fill(); ctx.restore(); }
+      if (r.percent) {
+        ctx.save(); ctx.globalAlpha = active >= 0 && active !== i ? .45 : 1;
+        ctx.translate(Math.cos(middle) * offset, Math.sin(middle) * offset);
+        ctx.beginPath(); ctx.arc(cx, cy, radius, angle + .015, Math.max(angle + .015, end - .015));
+        ctx.arc(cx, cy, radius * .66, Math.max(angle + .015, end - .015), angle + .015, true); ctx.closePath();
+        const gradient = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
+        gradient.addColorStop(0, allowanceSeries[i].start);
+        gradient.addColorStop(1, allowanceSeries[i].end);
+        ctx.fillStyle = gradient; ctx.fill(); ctx.restore();
+      }
       arcs.push({ start: angle, end, index: i }); angle = end;
-      const y = legendY + i * step; ctx.fillStyle = colors[i]; ctx.beginPath(); ctx.arc(legendX + 3, y + 3, 3, 0, Math.PI * 2); ctx.fill(); ctx.font = `${small ? 9 : 10}px Pretendard, sans-serif`; ctx.fillStyle = i === active ? this.color("#3b6576") : this.color("#8d9fac"); ctx.textAlign = "left"; ctx.fillText(`${r.label} ${r.percent.toFixed(1)}%`, legendX + 12, y + 6);
+      const y = legendY + i * step; ctx.fillStyle = allowanceSeries[i].swatch; ctx.beginPath(); ctx.arc(legendX + 3, y + 3, 3, 0, Math.PI * 2); ctx.fill(); ctx.font = `${small ? 9 : 10}px Pretendard, sans-serif`; ctx.fillStyle = i === active ? this.color("#315d85") : this.color("#536b82"); ctx.textAlign = "left"; ctx.fillText(`${r.label} ${r.percent.toFixed(1)}%`, legendX + 12, y + 6);
       if (small) { ctx.textAlign = "right"; ctx.fillText(dashboardMoney(r.totalAmount), w - 1, y + 6, Math.max(20, w - legendX - 92)); } else { ctx.fillStyle = this.color("#627f91"); ctx.fillText(dashboardMoney(r.totalAmount), legendX + 12, y + 22, Math.max(20, w - legendX - 15)); }
       hits.push({ index: i, x: legendX, y: y - 5, w: w - legendX, h: step, label: `${r.label} · ${r.percent.toFixed(1)}%\n${dashboardMoney(r.totalAmount)} · ${r.workMinutes.toLocaleString("ko-KR")}분` });
     });

@@ -861,7 +861,7 @@ export const rejectPerformanceFile = async (
   message: "실적 관리는 미승인/승인 2단계만 지원합니다."
 });
 
-export const getPerformanceApprovalHistory = () => ({
+export const getPerformanceApprovalHistory = (includeSnapshots = true) => ({
   ok: true as const,
-  data: listPerformanceApprovalHistory()
+  data: listPerformanceApprovalHistory(includeSnapshots)
 });

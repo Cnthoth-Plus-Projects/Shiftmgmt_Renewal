@@ -497,7 +497,7 @@
 #main-content > :is(.sites-container, .workforce-container, .schedule-screen, .performance-screen) {
   row-gap: var(--workspace-gap);
 }
-#main-content :is(.workspace-more-filters, .workflow-details) > summary {
+#main-content .workflow-details > summary {
   width: fit-content;
   padding: 4px 2px;
   min-height: 28px;
@@ -508,15 +508,31 @@
   font-weight: 600;
   cursor: pointer;
 }
-#main-content :is(.workspace-more-filters, .workflow-details) > summary:focus-visible {
+#main-content .workflow-details > summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 3px;
 }
 .workflow-details[open] > .workflow-steps { margin-block: .35rem; }
 .workflow-details > p { margin: .35rem 0; font-size: .875rem; line-height: 1.55; color: var(--text-sub); }
-.workspace-more-filters[open] { flex-basis: 100%; }
+.workspace-more-toggle {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--control-border, #d4dbe6);
+  border-radius: var(--control-radius, 8px);
+  background: var(--surface, #fff);
+  color: var(--accent);
+  font: inherit;
+  font-size: .8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.workspace-more-toggle:is(:hover, [aria-expanded="true"]) { background: var(--accent-subtle); }
+.workspace-more-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .workspace-more-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding-block: 4px; }
+.workspace-more-fields[hidden] { display: none; }
 #main-content .ops-menu-workspace .ops-menu-heading { min-height: 40px; }
 #main-content .ops-menu-workspace :is(.ops-menu-main, .ops-settings-area-panel) { gap: 6px; }
 #main-content .ops-menu-workspace .dt-toolbar { padding: 4px 8px; flex-wrap: wrap; }
@@ -568,6 +584,7 @@
 #main-content[data-folded-workspace] :is(#sites-kpis, #workforce-kpis, #schedule-kpi-container, #perf-kpi-container, #allowance-kpi-container, #dashboard-kpis, #access-history-summary) { display: none; }
 #main-content[data-folded-workspace="tools"] :is(#sites-toolbar-container, #workforce-list-container, #schedule-toolbar-container, #allowance-toolbar-container, #dashboard-filters, #access-history-filters):not(:has([role="alert"]:not(:empty))) { display: none; }
 #main-content[data-folded-workspace="tools"] #perf-toolbar-container .perf-toolbar-row-top,
+#main-content[data-folded-workspace="tools"] #perf-toolbar-container .workspace-more-fields,
 #main-content[data-folded-workspace="tools"] #perf-toolbar-container .perf-toolbar-row-bottom > :not(.perf-search-form) { display: none; }
 #perf-toolbar-container .perf-search-form { max-width: 100%; margin: 0; }
 #perf-toolbar-container .perf-search-form input { min-width: 0; }

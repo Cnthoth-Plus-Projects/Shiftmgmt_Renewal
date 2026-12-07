@@ -32,7 +32,8 @@ interface NavMenuItem {
   adminOnly?: boolean;
 }
 
-import type { WorkflowTarget } from "./workflow-guide";
+import { guideButton, type WorkflowTarget } from "./workflow-guide";
+import type { RestoreCompletionNotice } from "../restore-feedback";
 
 const MENU_ITEMS: NavMenuItem[] = [
   // 준비
@@ -117,6 +118,7 @@ export class ShellScreen {
   }
   private workflow?: WorkflowTarget;
   private openWorkflow = (target: WorkflowTarget): void => {
+    if (target.menu === "operations" && this.session.role !== "admin") return;
     this.navigateWithDirtyCheck(() => {
       if (target.menu === "home") {
         this.currentTitle = "홈";
@@ -227,6 +229,26 @@ export class ShellScreen {
     });
     void this.statusBar.render();
     this.observeSyncStatus(statusContainer);
+  }
+
+  public showRestoreCompletion(notice: RestoreCompletionNotice): void {
+    this.container.querySelector("#shell-restore-completed")?.remove();
+    const banner = document.createElement("div");
+    banner.id = "shell-restore-completed";
+    banner.className = "notice-banner";
+    const description = document.createElement("span");
+    description.setAttribute("role", "status");
+    banner.append(description, guideButton("확인", () => banner.remove()));
+    this.container.querySelector("#main-content")?.before(banner);
+
+    const pendingCount = notice.pendingLegacyIdentityCount ?? 0;
+    const reviewPath = this.session.role === "admin"
+      ? "번호를 보거나 바꾸려면 ‘운영 관리 → 설정 → 백업·복원 → 임시 사번 확인·수정’을 여세요."
+      : "번호를 확인하거나 바꿔야 하면 관리자에게 문의하세요.";
+    const followUp = pendingCount > 0
+      ? ` 사번이 비어 있던 과거 실적 ${pendingCount.toLocaleString("ko-KR")}건은 임시 사번으로 보관했습니다. ‘실적 관리’에서 근무월을 선택하고 ‘조회’를 누르세요. ${reviewPath}`
+      : "";
+    description.textContent = `데이터베이스 복원이 완료되었습니다. ${notice.tableCount}개 테이블을 복원했습니다.${followUp}`;
   }
 
   public destroy(): void {
@@ -801,6 +823,7 @@ export class ShellScreen {
         session: this.session,
         initialTab: "settings",
         initialLegacyReview,
+        initialFolderSetting: workflow?.menu === "operations" ? workflow.setting : undefined,
         onSessionExpired: () => {
           this.destroy();
           if (this.onSessionExpired) {

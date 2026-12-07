@@ -116,14 +116,18 @@ export const resolveDocumentLayoutFileName = (
   return resolved;
 };
 
+export function resolveMonthlyDocumentOutputDirectory(baseDir: string, tokens: { year: number; month2: string }): string {
+  return path.join(baseDir, resolveDocumentLayoutFileName(monthlyOutputDirectoryPattern, tokens));
+}
+
 export function resolveMonthlyDocumentOutputPath(
   baseDir: string,
   pattern: string,
   tokens: DocumentLayoutFileNameTokens & { year: number; month2: string },
   reservedOutputPaths?: Set<string>
 ): string {
-  const monthDirectory = resolveDocumentLayoutFileName(monthlyOutputDirectoryPattern, tokens);
-  return resolveDocumentLayoutOutputFilePath(path.join(baseDir, monthDirectory), relativeMonthlyOutputPattern(pattern), tokens, reservedOutputPaths);
+  const monthDirectory = resolveMonthlyDocumentOutputDirectory(baseDir, tokens);
+  return resolveDocumentLayoutOutputFilePath(monthDirectory, relativeMonthlyOutputPattern(pattern), tokens, reservedOutputPaths);
 }
 
 export const resolveDocumentLayoutOutputFilePath = (

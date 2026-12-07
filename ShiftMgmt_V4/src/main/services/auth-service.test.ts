@@ -18,7 +18,7 @@ import {
   findStoredOperationAuthByLoginId,
   saveStoredOperationUser
 } from "./operations-storage-service";
-import { initializeSqliteStorage, resetSqliteStorageForTest } from "./sqlite-storage-service";
+import { getSqliteDatabase, initializeSqliteStorage, resetSqliteStorageForTest } from "./sqlite-storage-service";
 
 const authBootstrapEnv = {
   AUTH_BOOTSTRAP_ADMIN_PASSWORD: DEFAULT_ADMIN_BOOTSTRAP_PASSWORD,
@@ -216,7 +216,44 @@ describe("auth-service", () => {
     });
   });
 
-  it("should lock the account after too many invalid attempts and unlock after the window", () => {
+  it("lets the built-in admin sign in after repeated failures and clears a restored lock", () => {
+    initializeSqliteStorage({
+      dbPath: path.resolve(process.cwd(), "artifacts", "tests", "auth-service.test.sqlite"),
+      env: authBootstrapEnv,
+      userDataPath: path.resolve(process.cwd(), "artifacts", "tests", "auth-service-user-data")
+    });
+    resetAuthStateForTest();
+
+    for (let index = 0; index < 6; index += 1) {
+      expect(signIn({ loginId: "admin", password: `wrong-password-${index}` })).toMatchObject({
+        ok: false,
+        errorCode: "AUTH_INVALID_CREDENTIALS"
+      });
+    }
+    expect(findStoredOperationAuthByLoginId("admin")).toMatchObject({ signInFailureCount: 0 });
+    expect(findStoredOperationAuthByLoginId("admin")?.signInLockedUntil).toBeUndefined();
+
+    getSqliteDatabase()!.prepare(`
+      UPDATE app_users
+      SET sign_in_failure_count = 5, sign_in_locked_until = ?
+      WHERE login_id = 'admin'
+    `).run(new Date(Date.now() + 15 * 60 * 1000).toISOString());
+    expect(signIn({ loginId: "admin", password: "wrong-password-while-locked" })).toMatchObject({
+      ok: false,
+      errorCode: "AUTH_INVALID_CREDENTIALS"
+    });
+    expect(signIn({ loginId: "admin", password: DEFAULT_ADMIN_BOOTSTRAP_PASSWORD })).toMatchObject({
+      ok: true,
+      data: { loginId: "admin", role: "admin" }
+    });
+    expect(findStoredOperationAuthByLoginId("admin")).toMatchObject({ signInFailureCount: 0 });
+    expect(findStoredOperationAuthByLoginId("admin")?.signInLockedUntil).toBeUndefined();
+  });
+
+  it.each([
+    { loginId: "operator", password: "operator1234" },
+    { loginId: "delegated-admin", password: "Delegated-Admin-4321!" }
+  ])("locks $loginId after too many invalid attempts and unlocks after the window", ({ loginId, password }) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-14T09:00:00+09:00"));
 
@@ -227,11 +264,21 @@ describe("auth-service", () => {
     });
     resetAuthStateForTest();
 
+    if (loginId === "delegated-admin") {
+      saveStoredOperationUser({
+        loginId,
+        displayName: "추가 관리자",
+        role: "admin",
+        status: "active",
+        password
+      });
+    }
+
     // 4번까지는 아직 잠기지 않는다.
     for (let index = 0; index < 4; index += 1) {
       expect(
         signIn({
-          loginId: "admin",
+          loginId,
           password: `wrong-password-${index}`
         })
       ).toMatchObject({
@@ -240,13 +287,13 @@ describe("auth-service", () => {
       });
     }
 
-    expect(findStoredOperationAuthByLoginId("admin")?.signInFailureCount).toBe(4);
-    expect(findStoredOperationAuthByLoginId("admin")?.signInLockedUntil).toBeUndefined();
+    expect(findStoredOperationAuthByLoginId(loginId)?.signInFailureCount).toBe(4);
+    expect(findStoredOperationAuthByLoginId(loginId)?.signInLockedUntil).toBeUndefined();
 
     // 5번째 실패에서 계정이 잠긴다.
     expect(
       signIn({
-        loginId: "admin",
+        loginId,
         password: "wrong-password-final"
       })
     ).toMatchObject({
@@ -254,16 +301,13 @@ describe("auth-service", () => {
       errorCode: "AUTH_INVALID_CREDENTIALS"
     });
 
-    const lockedUser = findStoredOperationAuthByLoginId("admin");
+    const lockedUser = findStoredOperationAuthByLoginId(loginId);
     expect(lockedUser?.signInFailureCount).toBe(5);
     expect(lockedUser?.signInLockedUntil).toBeTruthy();
 
     // 잠긴 동안에는 올바른 비밀번호로도 차단된다(추측 시도 자체를 봉쇄).
     expect(
-      signIn({
-        loginId: "admin",
-        password: DEFAULT_ADMIN_BOOTSTRAP_PASSWORD
-      })
+      signIn({ loginId, password })
     ).toMatchObject({
       ok: false,
       errorCode: "AUTH_ACCOUNT_LOCKED"
@@ -274,7 +318,7 @@ describe("auth-service", () => {
 
     expect(
       signIn({
-        loginId: "admin",
+        loginId,
         password: "wrong-after-expiry"
       })
     ).toMatchObject({
@@ -282,22 +326,19 @@ describe("auth-service", () => {
       errorCode: "AUTH_INVALID_CREDENTIALS"
     });
 
-    const reattemptUser = findStoredOperationAuthByLoginId("admin");
+    const reattemptUser = findStoredOperationAuthByLoginId(loginId);
     expect(reattemptUser?.signInFailureCount).toBe(1);
     expect(reattemptUser?.signInLockedUntil).toBeUndefined();
 
     // 올바른 비밀번호로 로그인되고 실패 기록이 초기화된다.
     expect(
-      signIn({
-        loginId: "admin",
-        password: DEFAULT_ADMIN_BOOTSTRAP_PASSWORD
-      })
+      signIn({ loginId, password })
     ).toMatchObject({
       ok: true
     });
 
-    expect(findStoredOperationAuthByLoginId("admin")?.signInFailureCount).toBe(0);
-    expect(findStoredOperationAuthByLoginId("admin")?.signInLockedUntil).toBeUndefined();
+    expect(findStoredOperationAuthByLoginId(loginId)?.signInFailureCount).toBe(0);
+    expect(findStoredOperationAuthByLoginId(loginId)?.signInLockedUntil).toBeUndefined();
   });
 
   it("should clear prior failure counts after a successful login", () => {

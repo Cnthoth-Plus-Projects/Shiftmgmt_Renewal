@@ -1,4 +1,4 @@
-﻿import type { LegacyEmployeeNumberFile, LegacyIdentitySummary } from "../../shared/domain/legacy-identity";
+﻿import { isLegacyUnknownCode, type LegacyEmployeeNumberFile, type LegacyIdentitySummary } from "../../shared/domain/legacy-identity";
 import { createButton, el, formatErrorMessage, operationsIcon, sharedDialog, showPromptConfirm } from "./operations-ui";
 
 /** 실제 사번이 확인된 과거 인력만 별도 모달에서 한 번 연결한다. */
@@ -68,7 +68,7 @@ export class OperationsLegacyIdentities {
     this.container.classList.add("legacy-identity-alert");
     this.container.classList.toggle("has-pending", pending > 0);
     const copy = el("div", "legacy-alert-copy"), heading = el("div", "legacy-alert-heading");
-    heading.append(operationsIcon(pending ? "warning" : "verified"), el("h5", "card-subtitle", pending ? "과거 임시 사번 확인이 필요합니다" : "과거 임시 사번 연결"));
+    heading.append(operationsIcon(pending ? "info" : "verified"), el("h5", "card-subtitle", pending ? "자동 부여한 임시 사번" : "과거 임시 사번 연결"));
     copy.append(heading);
     if (!this.identities.length) {
       copy.append(el("p", "card-desc", "현재 연결할 과거 임시 사번 기록이 없습니다. 과거 백업을 복원하면 대상 항목이 표시됩니다."));
@@ -78,10 +78,10 @@ export class OperationsLegacyIdentities {
       "p",
       "card-desc",
       pending
-        ? `미해결 임시 사번 ${pending.toLocaleString("ko-KR")}건 (확인이 필요한 과거 실적 ${pendingEntries.toLocaleString("ko-KR")}건) · 실제 사번이 확인된 항목만 연결해 주세요. 과거 기록과 승인 금액은 보존됩니다.`
+        ? `과거 실적 ${pendingEntries.toLocaleString("ko-KR")}건을 임시 사번으로 조회할 수 있습니다. 새 승인이나 수당 처리가 필요한 항목은 실제 사번을 확인해 주세요.`
         : `모든 과거 임시 사번(${this.identities.length.toLocaleString("ko-KR")}건 · 실적 ${totalEntries.toLocaleString("ko-KR")}건)의 연결을 완료했습니다. 연결 내역은 별도 창에서 확인할 수 있습니다.`
     ));
-    const button = createButton(pending ? "임시 사번 확인·연결" : "연결 내역 보기", "secondary", () => { if (!this.busy) this.openModal(); });
+    const button = createButton(pending ? "임시 사번 확인·수정" : "사번 변경 내역 보기", "secondary", () => { if (!this.busy) this.openModal(); });
     button.id = "btn-open-legacy-identities"; button.prepend(operationsIcon("open_in_new"));
     this.container.replaceChildren(copy, button);
   }
@@ -101,7 +101,7 @@ export class OperationsLegacyIdentities {
         el("li", "", "인사팀이나 기존 담당자에게 이름과 실제 사번이 적힌 Excel 명부를 받아 찾기 쉬운 폴더에 저장합니다."),
         el("li", "", "확인할 이름을 고르고 ‘사번 명부 파일 선택’을 누릅니다. 명부에서 찾은 이름과 근무지를 화면의 근무지·근무일 및 예전 근무표와 대조하세요."),
         el("li", "", "같은 직원이 맞으면 ‘이 사번 입력’을 누릅니다. 다른 자료에서 확인한 번호는 ‘실제 사번’ 칸에 직접 입력할 수 있습니다. ‘연결 사유’에는 확인에 사용한 자료를 적습니다."),
-        el("li", "", "‘실제 사번 연결’을 누릅니다. 이름과 번호를 한 번 더 보고 맞으면 확인 칸에 연결 두 글자를 입력한 뒤 ‘한 번 연결’을 누르세요. 일치하지 않으면 ‘취소’를 누릅니다."),
+        el("li", "", "‘사번 수정 저장’을 누릅니다. 이름과 번호를 한 번 더 보고 맞으면 확인 칸에 연결 두 글자를 입력한 뒤 ‘한 번 연결’을 누르세요. 일치하지 않으면 ‘취소’를 누릅니다."),
         el("li", "", "‘사번 연결 완료’가 보이면 저장된 상태입니다. ‘다음 미확인 항목’을 누르거나 ‘닫기’를 누릅니다. 확인하지 않은 항목은 목록에 남아 나중에 이어서 처리할 수 있습니다.")
       );
       help.appendChild(steps);
@@ -137,7 +137,7 @@ export class OperationsLegacyIdentities {
         el("small", "", `${dateSummary} · ${siteSummary} · 실적 ${identity.entryCount.toLocaleString("ko-KR")}건 · 승인 ${identity.approvedCount.toLocaleString("ko-KR")}건`)
       );
       button.addEventListener("click", () => { if (!this.busy) { this.selectedId = identity.id; this.openModal(); } });
-      const searchText = [identity.name, identity.employeeCode, ...(identity.workDates ?? []), ...(identity.siteNames ?? [])].join(" ").toLowerCase();
+      const searchText = [identity.name, identity.initialCode, identity.employeeCode, ...(identity.workDates ?? []), ...(identity.siteNames ?? [])].join(" ").toLowerCase();
       optionButtons.push({ button, searchText });
       list.append(button);
     }
@@ -156,12 +156,15 @@ export class OperationsLegacyIdentities {
     const heading = el("div", "legacy-detail-heading"); heading.append(el("h3", "", selected.name), this.statusBadge(selected));
     const detailDates = selected.workDates?.length ? selected.workDates.join(", ") : "기록 없음";
     const detailSites = selected.siteNames?.length ? selected.siteNames.join(", ") : "기록 없음";
-    const contextLine = el("p", "legacy-current-code", `근무일: ${detailDates} · 근무지: ${detailSites}`);
-    detail.append(
-      heading,
-      el("p", "legacy-current-code", `${selected.canResolve ? "현재 미확인 번호" : "연결된 사번"}: ${selected.employeeCode}`),
-      contextLine
+    const codes = el("dl", "legacy-employee-codes");
+    codes.append(
+      el("dt", "", isLegacyUnknownCode(selected.initialCode) ? "처음 부여된 임시 사번" : "처음 기록된 사번"),
+      el("dd", "legacy-initial-code", selected.initialCode)
     );
+    if (selected.initialCode !== selected.employeeCode) {
+      codes.append(el("dt", "", "현재 사번"), el("dd", "legacy-saved-code", selected.employeeCode));
+    }
+    detail.append(heading, codes, el("p", "legacy-work-context", `근무일: ${detailDates} · 근무지: ${detailSites}`));
     const metrics = el("div", "legacy-identity-metrics");
     for (const [label, count] of [["보존된 과거 실적", selected.entryCount], ["본인 승인 기록", selected.approvedCount]] as const) {
       const metric = el("div", "legacy-identity-metric"); metric.append(el("span", "", label), el("strong", "", `${count.toLocaleString("ko-KR")}건`)); metrics.append(metric);
@@ -171,13 +174,13 @@ export class OperationsLegacyIdentities {
       const draft = this.drafts.get(selected.id) ?? { code: "", reason: "" }; this.drafts.set(selected.id, draft);
       const code = el("input", "form-control legacy-identity-input"); code.id = `legacy-code-${selected.id}`;
       code.placeholder = "인력 관리에 등록된 실제 사번"; code.value = draft.code; code.autocomplete = "off"; code.disabled = this.busy;
-      detail.append(this.renderEmployeeNumberFile(selected, code));
       const reason = el("textarea", "form-control legacy-identity-input"); reason.id = `legacy-reason-${selected.id}`;
       reason.maxLength = 500; reason.rows = 3; reason.placeholder = "사번을 확인한 근거 또는 연결 사유를 입력하세요"; reason.value = draft.reason; reason.disabled = this.busy;
       for (const [label, input] of [["실제 사번", code], ["연결 사유", reason]] as const) {
         const group = el("div", "legacy-identity-field"), labelEl = el("label", "", label); labelEl.htmlFor = input.id;
         group.append(labelEl, input); detail.append(group);
       }
+      detail.append(this.renderEmployeeNumberFile(selected, code));
       code.addEventListener("input", () => { draft.code = code.value; }); reason.addEventListener("input", () => { draft.reason = reason.value; });
       const warning = el("div", "legacy-identity-caution");
       warning.append(operationsIcon("shield"), el("p", "", "‘인력 관리’에 같은 이름과 실제 사번이 등록되어 있어야 합니다. 없는 직원이면 이 창을 닫고 ‘인력 관리’에서 먼저 등록한 뒤 돌아오세요. 연결은 한 번만 가능하며 근무 내용과 승인 금액은 보존됩니다.")); detail.append(warning);
@@ -201,12 +204,12 @@ export class OperationsLegacyIdentities {
     const error = el("p", "legacy-identity-error", this.errors.get(selected.id) ?? ""); error.id = "legacy-identity-error"; error.setAttribute("role", "alert");
     detail.append(error); columns.append(list, detail); content.append(columns);
     sharedDialog.open({
-      id: "operations-legacy-identities-modal", title: "과거 인력의 사번 확인·연결", width: "960px", content,
+      id: "operations-legacy-identities-modal", title: "임시 사번 확인·수정", width: "960px", content,
       triggerElement: this.container.querySelector<HTMLElement>("#btn-open-legacy-identities"),
       initialFocusSelector: selected.canResolve ? (focusFileButton ? "#btn-select-legacy-employee-number-file" : `#legacy-code-${selected.id}`) : "#btn-close-legacy-identities",
       buttons: [
         { id: "btn-close-legacy-identities", label: "닫기", onClick: () => this.closeModal(), disabled: this.busy },
-        { id: "btn-resolve-legacy-identity", label: selected.canResolve ? "실제 사번 연결" : "연결 완료", variant: "primary", disabled: this.busy || !selected.canResolve, onClick: () => this.confirm(selected) }
+        { id: "btn-resolve-legacy-identity", label: selected.canResolve ? "사번 수정 저장" : "수정 완료", variant: "primary", disabled: this.busy || !selected.canResolve, onClick: () => this.confirm(selected) }
       ], onClose: () => { this.modalToken = null; }
     });
     this.modalToken = sharedDialog.captureToken();

@@ -91,7 +91,7 @@ export const listPerformanceFiles = async (
   const status = query.status ?? "pending";
 
   if (status === "approved") {
-    if (isSqliteStorageReady() && settings) {
+    if (isSqliteStorageReady() && settings && query.refreshArchive !== false) {
       await syncApprovedPerformanceFilesToStorage({
         settings,
         scheduleMonth: query.scheduleMonth

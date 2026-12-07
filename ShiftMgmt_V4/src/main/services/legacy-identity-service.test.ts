@@ -99,6 +99,8 @@ describe("reviewed legacy identities", () => {
     const preview = previewDatabaseMigrationUpdate({ ...context, backupFilePath: normalizedPath });
     await runDatabaseMigrationUpdate({ ...context, backupFilePath: normalizedPath, backupSha256: preview.backupSha256, previewToken: preview.previewToken, confirmationText: "교체" });
     const summary = listLegacyIdentities()[0]; expect(summary.canResolve).toBe(true);
+    const assignedCode = summary.employeeCode;
+    expect(summary.initialCode).toBe(assignedCode);
     const preservedFile = getStoredPerformanceFileDetail(detail.id)!;
     expect(deleteStoredPerformanceFile(detail.id)).toBe(false);
     expect(() => upsertPerformanceFileDetail({ ...preservedFile, entries: [] })).toThrow("이관한 과거");
@@ -117,7 +119,12 @@ describe("reviewed legacy identities", () => {
     expect(() => resolveLegacyIdentity(input, testAdminSession)).toThrow("controlled failure");
     getSqliteDatabase()!.exec("DROP TRIGGER identity_fail");
     expect(computeDatabaseContentFingerprint(getSqliteDatabase()!)).toBe(fingerprint);
-    expect(resolveLegacyIdentity(input, testAdminSession)[0]).toMatchObject({ canResolve: false, employeeCode: person.employeeCode, resolution: { actorUserId: testAdminSession.userId, reason: input.reason } });
+    expect(resolveLegacyIdentity(input, testAdminSession)[0]).toMatchObject({
+      canResolve: false,
+      initialCode: assignedCode,
+      employeeCode: person.employeeCode,
+      resolution: { actorUserId: testAdminSession.userId, reason: input.reason }
+    });
     expect(financial()).toEqual(before);
     fingerprint = computeDatabaseContentFingerprint(getSqliteDatabase()!);
     expect(() => resolveLegacyIdentity(input, testAdminSession)).toThrow("한 번");
@@ -125,7 +132,7 @@ describe("reviewed legacy identities", () => {
     const second = await runDatabaseBackupNow(context);
     const roundtrip = previewDatabaseMigrationUpdate({ ...context, backupFilePath: second.jsonBackupPath });
     await runDatabaseMigrationUpdate({ ...context, backupFilePath: second.jsonBackupPath, backupSha256: roundtrip.backupSha256, previewToken: roundtrip.previewToken, confirmationText: "교체" });
-    expect(listLegacyIdentities()[0]).toMatchObject({ canResolve: false, employeeCode: person.employeeCode });
+    expect(listLegacyIdentities()[0]).toMatchObject({ canResolve: false, initialCode: assignedCode, employeeCode: person.employeeCode });
     expect(financial()).toEqual(before);
     const invalid = JSON.parse(readFileSync(second.jsonBackupPath, "utf8"));
     const setting = invalid.tables.app_setting_entries.find((row: {setting_key: string}) => row.setting_key === LEGACY_IDENTITY_SETTING_KEY);

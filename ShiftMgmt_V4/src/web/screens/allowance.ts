@@ -5,7 +5,7 @@ import type {
   AllowanceApprovalRecord,
   AllowanceProposalApprovalRecord,
 } from "../../shared/domain/allowance-workflow";
-import type { AllowanceDocumentExportRecord } from "../../shared/domain/allowance-document";
+import { allowanceDocumentFolderSettings, type AllowanceDocumentExportRecord } from "../../shared/domain/allowance-document";
 import type { BrowserAppBridge } from "../bridge/app-bridge";
 import {
   type AllowanceFilterState,
@@ -49,7 +49,7 @@ export class AllowanceScreen {
   private bridge: BrowserAppBridge;
   private actionManager: AllowanceActionManager;
   private proposalManager: AllowanceProposalManager;
-  private historyView = new AllowanceHistoryView();
+  private historyView: AllowanceHistoryView;
 
   private table: AllowanceTable | null = null;
   private detailPanel: AllowanceDetailPanel | null = null;
@@ -96,6 +96,11 @@ export class AllowanceScreen {
     this.onSessionExpired = options.onSessionExpired;
     this.onTabChange = options.onTabChange;
     this.openWorkflow = options.onOpenWorkflow;
+    this.historyView = new AllowanceHistoryView(
+      this.session.role === "admin" && this.openWorkflow
+        ? kind => this.openWorkflow?.({ menu: "operations", setting: allowanceDocumentFolderSettings[kind] })
+        : undefined
+    );
     this.fromHome = Boolean(options.guide?.fromHome);
     if (options.guide) {
       this.filter.workMonth = this.filter.scheduleMonth = options.guide.month;

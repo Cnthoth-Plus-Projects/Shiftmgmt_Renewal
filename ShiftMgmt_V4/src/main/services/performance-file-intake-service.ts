@@ -29,6 +29,7 @@ import {
   deleteStoredPerformanceFile,
   getStoredPerformanceFileDetail,
   getStoredPerformanceFileDetailByPath,
+  hasOtherEffectiveApprovedPerformanceSource,
   listStoredPerformanceFileDetails,
   countApprovalBackedPerformanceEntries,
   relinkStoredApprovedPerformanceFilePath,
@@ -987,12 +988,11 @@ const sourceEntryKeys = (detail: PerformanceFileDetail): string[] | null => {
 const reconnectMissingApprovedSource = async (
   detail: PerformanceFileDetail,
   approvedRoot: string,
-  filePaths: string[],
   parsedStats: Stats
 ): Promise<boolean> => {
   if (detail.status === "error") return false;
   const sourceKeys = sourceEntryKeys(detail);
-  if (!sourceKeys || filePaths.filter(file => path.basename(file).toLowerCase() === detail.fileName.toLowerCase()).length !== 1) return false;
+  if (!sourceKeys) return false;
   try {
     const [rootPath, sourcePath, sourceStats] = await Promise.all([
       realpath(approvedRoot), realpath(detail.filePath), lstat(detail.filePath)
@@ -1055,6 +1055,11 @@ export const syncApprovedPerformanceFilesToStorage = async (input: {
   const relocationFilePaths = input.scheduleMonth
     ? (await listFilesRecursive(input.settings.approvedDir)).filter(isSupportedPerformanceFile)
     : filePaths;
+  const relocationNameCounts = new Map<string, number>();
+  for (const filePath of relocationFilePaths) {
+    const fileName = path.basename(filePath).toLowerCase();
+    relocationNameCounts.set(fileName, (relocationNameCounts.get(fileName) ?? 0) + 1);
+  }
   const issues = await repairApprovedSources(input.settings, input.scheduleMonth);
   let processedCount = 0;
   let parsedCount = 0;
@@ -1099,11 +1104,9 @@ export const syncApprovedPerformanceFilesToStorage = async (input: {
         resolveEntryApprovalStatus: false
       });
 
-      const hasRelocationCandidate = listStoredPerformanceFileDetails({
-        directoryTypes: ["approved"], statuses: ["approved"], scheduleMonth: input.scheduleMonth
-      }, { resolveApprovalFields: false, resolveEntryApprovalStatus: false }).some(old =>
-        old.isEffective && old.filePath.toLowerCase() !== filePath.toLowerCase() && old.fileName.toLowerCase() === path.basename(filePath).toLowerCase()
-      );
+      // A source can only reconnect when exactly one archive workbook has its name.
+      const hasRelocationCandidate = relocationNameCounts.get(path.basename(filePath).toLowerCase()) === 1 &&
+        hasOtherEffectiveApprovedPerformanceSource(filePath, input.scheduleMonth);
       if (existingPathDetail && !hasRelocationCandidate && !input.forceReparse && canReuseStoredDetail(existingPathDetail, fileStats)) {
         backfillPerformanceApprovalSnapshotSourceSignatures(existingPathDetail);
 
@@ -1153,7 +1156,8 @@ export const syncApprovedPerformanceFilesToStorage = async (input: {
       }
 
       try {
-        if (await reconnectMissingApprovedSource(detail, input.settings.approvedDir, relocationFilePaths, fileStats)) {
+        if (relocationNameCounts.get(detail.fileName.toLowerCase()) === 1 &&
+            await reconnectMissingApprovedSource(detail, input.settings.approvedDir, fileStats)) {
           processedCount += 1;
           parsedCount += 1;
           updatePerformanceFileSyncState(syncId, { processedCount, parsedCount, message: `${detail.fileName} 승인 원본 연결을 복구했습니다.` });

@@ -14,9 +14,16 @@ async function bridge(page, method, ...args) {
 }
 
 export async function setAdditionalFiltersOpen(page, open) {
-  const details = page.locator("details.workspace-more-filters");
-  if ((await details.evaluate(el => el.open)) !== open) await details.locator("summary").click();
-  assert.equal(await details.evaluate(el => el.open), open);
+  const button = page.locator(".workspace-more-toggle:visible");
+  await button.scrollIntoViewIfNeeded();
+  const before = await button.boundingBox();
+  if ((await button.getAttribute("aria-expanded")) !== String(open)) await button.click();
+  assert.equal(await button.getAttribute("aria-expanded"), String(open));
+  const panel = page.locator("#" + await button.getAttribute("aria-controls"));
+  assert.equal(await panel.isVisible(), open);
+  const after = await button.boundingBox();
+  assert(before && after && Math.abs(before.x - after.x) <= 1 && Math.abs(before.y - after.y) <= 1,
+    "The detailed filters button stays in the same position");
 }
 
 async function assertBodySpace(page, selector, minimum) {
@@ -174,8 +181,20 @@ export async function verifyPerformanceGuidance({page, fixture, isolatedRoot, ro
     await page.getByRole("button", {name: "홈", exact: true}).click();
     await page.getByRole("button", {name: "대기 실적 보기"}).click();
     await ready();
-    assert.equal(await page.locator("#perf-filter-month").inputValue(), "2026-05");
+    const monthField = page.locator("#perf-filter-month");
+    assert.equal(await monthField.inputValue(), "2026-05");
     assert.equal(await page.locator("#perf-filter-scope").inputValue(), "pending");
+    await setAdditionalFiltersOpen(page, true);
+    await setAdditionalFiltersOpen(page, false);
+    await monthField.press("ArrowDown");
+    const monthPicker = page.getByRole("dialog", {name: "근무월 선택"});
+    await monthPicker.getByRole("button", {name: "이전 해"}).click();
+    await monthPicker.getByRole("button", {name: "2025년 5월", exact: true}).click();
+    assert.equal(await monthField.inputValue(), "2025-05");
+    await page.getByText("변경한 조건은 조회를 누르면 적용됩니다.", {exact: true}).waitFor();
+    await monthField.press("ArrowDown");
+    await monthPicker.getByRole("button", {name: "이번 달 선택"}).click();
+    assert.equal(await monthField.inputValue(), "2026-05");
     await page.getByRole("button", {name: "홈의 할 일로 돌아가기"}).click();
     await page.getByRole("button", {name: "대기 실적 보기"}).waitFor();
     const saved = page.locator('[id^="todo-unreleased-"]').first();

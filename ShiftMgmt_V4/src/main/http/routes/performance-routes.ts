@@ -222,9 +222,10 @@ export const registerPerformanceRoutes = (
   });
 
   // 15. performance:list-approval-history
-  registry.register("performance:list-approval-history", () =>
-    getPerformanceApprovalHistory(),
-  );
+  registry.register("performance:list-approval-history", (args) => {
+    const options = args[0] as { includeSnapshots?: boolean } | undefined;
+    return getPerformanceApprovalHistory(options?.includeSnapshots !== false);
+  });
 
   // 16. performance:open-source-file
   registry.register("performance:open-source-file", async (args, context) => {

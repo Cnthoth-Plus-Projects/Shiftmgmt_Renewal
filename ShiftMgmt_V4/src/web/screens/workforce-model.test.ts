@@ -13,6 +13,7 @@ import {
   validateWageRateFormInput,
   filterEmployees,
   sortEmployeesByWorksite,
+  summarizeWorkforce,
   paginateEmployeesForHeight,
   arePendingFileSetsEqual,
   escapeHtmlAttribute
@@ -48,6 +49,26 @@ describe("사용자 요청 필터와 건수 조회의 불완전 자료", () => {
       { id: "c", name: "다", employeeCode: "C", employmentType: "정규", currentShiftGroup: "B조", status: "active" }
     ] as EmployeeRecord[];
     expect(filterEmployees(employees, { employmentType: "정규", shiftGroup: "A조" }).map(e => e.id)).toEqual(["a"]);
+  });
+
+  it("정규직 집계와 정규직 필터에서 BP, 계약, 미분류 인력을 제외한다", () => {
+    const employees = [
+      { id: "regular", employmentType: "정규", status: "active" },
+      { id: "legacy-regular", employmentType: "정규직", status: "leave" },
+      { id: "retired-regular", employmentType: "정규", status: "retired" },
+      { id: "partner", employmentType: "BP", status: "active" },
+      { id: "contract", employmentType: "계약", status: "active" },
+      { id: "unclassified", employmentType: "미분류", status: "active" },
+      { id: "blank", employmentType: "", status: "active" }
+    ] as EmployeeRecord[];
+
+    expect(summarizeWorkforce(employees)).toEqual({
+      total: 3, active: 1, leave: 1, retiredOrScheduled: 1, unassignedActive: 1, missingWage: 4
+    });
+    expect(filterEmployees(employees, { employmentType: "정규" }).map(employee => employee.id))
+      .toEqual(["regular", "legacy-regular", "retired-regular"]);
+    expect(filterEmployees(employees, { employmentType: "BP" }).map(employee => employee.id)).toEqual(["partner"]);
+    expect(filterEmployees(employees, { employmentType: "all" })).toEqual(employees);
   });
   it("빈 목록 뒤 파일 추가와 중복 파일 식별값을 같은 자료로 취급하지 않는다", () => {
     expect(arePendingFileSetsEqual([], ["new"])).toBe(false);

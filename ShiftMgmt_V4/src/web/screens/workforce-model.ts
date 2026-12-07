@@ -131,6 +131,30 @@ export function paginateEmployeesForHeight(
   return pages;
 }
 
+const isRegularEmployee = (employee: EmployeeRecord): boolean => {
+  const employmentType = employee.employmentType?.trim();
+  return employmentType === "정규" || employmentType === "정규직";
+};
+
+export function summarizeWorkforce(employees: EmployeeRecord[]) {
+  const regular = employees.filter(isRegularEmployee);
+  const active = regular.filter(employee => matchesEmployeeEmploymentStatus(employee, "active"));
+  return {
+    total: regular.length,
+    active: active.length,
+    leave: regular.filter(employee => matchesEmployeeEmploymentStatus(employee, "leave")).length,
+    retiredOrScheduled: regular.filter(employee =>
+      matchesEmployeeEmploymentStatus(employee, "retired") || matchesEmployeeEmploymentStatus(employee, "scheduled")
+    ).length,
+    unassignedActive: active.filter(employee => !employee.currentSiteId).length,
+    missingWage: employees.filter(employee =>
+      !isBpEmploymentType(employee.employmentType) &&
+      matchesEmployeeEmploymentStatus(employee, "active") &&
+      employee.currentHourlyRate === undefined
+    ).length
+  };
+}
+
 export function filterEmployees(
   employees: EmployeeRecord[],
   options: EmployeeFilterOptions
@@ -140,7 +164,12 @@ export function filterEmployees(
   const trimmedKeyword = (options.keyword || "").trim().toLowerCase();
 
   return employees.filter((emp) => {
-    if (options.employmentType && options.employmentType !== "all" && normalizeEmploymentTypeLabel(emp.employmentType) !== options.employmentType) return false;
+    if (options.employmentType && options.employmentType !== "all") {
+      const matchesType = options.employmentType === "정규"
+        ? isRegularEmployee(emp)
+        : normalizeEmploymentTypeLabel(emp.employmentType) === options.employmentType;
+      if (!matchesType) return false;
+    }
     if (options.shiftGroup && options.shiftGroup !== "all" && emp.currentShiftGroup !== options.shiftGroup) return false;
     // 삭제된 근무지(고아 배정) 필터
     if (options.orphanOnly) {

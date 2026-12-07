@@ -46,7 +46,8 @@ import type { AllowanceCalculationSnapshot } from "../domain/calculation";
 import type { AuthSessionPolicy } from "../config/auth-session-policy";
 import type {
   AllowanceDocumentExportFormat,
-  AllowanceDocumentExportRecord
+  AllowanceDocumentExportRecord,
+  AllowanceDocumentKind
 } from "../domain/allowance-document";
 import type { AllowanceCalculationResultRecord } from "../domain/allowance-service";
 import type {
@@ -876,6 +877,7 @@ export interface AllowanceEarlyPayoutInput {
 export interface PerformanceFileListQuery {
   status?: "pending" | "approved";
   scheduleMonth?: string;
+  refreshArchive?: boolean;
 }
 
 export interface PerformanceFileDetailQuery extends PerformanceFileListQuery {
@@ -1320,7 +1322,7 @@ export interface OperationsBridge {
 }
 
 
-export interface AllowanceDocumentFolderInput { exportId: string; documentKind: "proposal" | "attachment1" | "attachment2" }
+export interface AllowanceDocumentFolderInput { exportId: string; documentKind: AllowanceDocumentKind }
 
 export interface AllowanceBridge {
   openAllowanceDocumentFolder: (input: AllowanceDocumentFolderInput) => Promise<BridgeResult<null>>;
@@ -1401,6 +1403,6 @@ export interface PerformanceBridge {
   hideApprovedRow: (
     input: PerformanceApprovedRowHideInput
   ) => Promise<BridgeResult<PerformanceApprovedRowHiddenResult>>;
-  listApprovalHistory: () => Promise<BridgeResult<PerformanceApprovalRecord[]>>;
+  listApprovalHistory: (options?: { includeSnapshots?: boolean }) => Promise<BridgeResult<PerformanceApprovalRecord[]>>;
   openPerformanceSourceFile: (fileId: string) => Promise<BridgeResult<null>>;
 }

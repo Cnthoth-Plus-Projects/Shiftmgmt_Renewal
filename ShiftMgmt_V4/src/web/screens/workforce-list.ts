@@ -218,7 +218,7 @@ export class WorkforceList {
     const countBadge = document.createElement("div");
     countBadge.className = "workforce-count-badge";
     countBadge.id = "workforce-count-label";
-    countBadge.textContent = `전체 ${this.employees.length}명`;
+    countBadge.textContent = `목록 ${this.employees.length}건`;
     filterRight.appendChild(countBadge);
 
     const compactNote = document.createElement("span");
@@ -360,7 +360,7 @@ export class WorkforceList {
       groupTd.colSpan = 11;
       groupTd.innerHTML = `
         <span class="material-symbols-outlined workforce-group-toggle-icon" aria-hidden="true">${isCollapsed ? "expand_more" : "expand_less"}</span>
-        <span>${this.escape(siteName)} · 전체 ${totalInGroup}명 · 이 페이지 ${groupEmps.length}명${continued ? " · 이어서" : ""}</span>
+        <span>${this.escape(siteName)} · 목록 ${totalInGroup}건 · 이 페이지 ${groupEmps.length}건${continued ? " · 이어서" : ""}</span>
       `;
       groupTr.appendChild(groupTd);
 
@@ -467,7 +467,7 @@ export class WorkforceList {
     pager.replaceChildren();
     const total = this.employees.length, pages = this.pages.length, range = this.pages[this.page - 1];
     const description = document.createElement("span"); description.setAttribute("role", "status"); description.setAttribute("aria-live", "polite");
-    description.textContent = total ? `검색 결과 ${total}명 · ${range.start + 1}–${range.end}명 · ${this.page}/${pages}페이지` : "검색 결과 0명";
+    description.textContent = total ? `검색 결과 ${total}건 · ${range.start + 1}–${range.end}번째 · ${this.page}/${pages}페이지` : "검색 결과 0건";
     pager.appendChild(description);
     pager.appendChild(renderPagination({currentPage:this.page,totalPages:pages,totalCount:total,idPrefix:"employees",label:"인력 목록 페이지 이동",onPageChange:page=>{
       this.page = page;

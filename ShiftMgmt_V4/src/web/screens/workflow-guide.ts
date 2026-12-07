@@ -1,3 +1,5 @@
+import type { AllowanceDocumentFolderSetting } from "../../shared/domain/allowance-document";
+
 export interface ScheduleTarget {
   month: string;
   siteId: string;
@@ -6,11 +8,13 @@ export interface ScheduleTarget {
 }
 
 export type PreparationIssue = "pattern" | "assignments" | "new-site";
+export type WorkflowFolderSetting = "scheduleExportDir" | AllowanceDocumentFolderSetting;
 export type WorkflowTarget =
   | { menu: "home"; scheduleSelection?: Pick<ScheduleTarget, "siteId" | "month"> }
   | { menu: "schedule-create"; target: ScheduleTarget }
   | { menu: "sites"; target: ScheduleTarget; issue: PreparationIssue }
   | { menu: "proposal-export" }
+  | { menu: "operations"; setting: WorkflowFolderSetting }
   | { menu: "performance-intake"; month: string; fromHome?: boolean; fromAllowance?: boolean; fromProposal?: boolean }
   | { menu: "allowance-calc"; month: string; status: "all" | "pending" | "approved"; fromHome?: boolean };
 

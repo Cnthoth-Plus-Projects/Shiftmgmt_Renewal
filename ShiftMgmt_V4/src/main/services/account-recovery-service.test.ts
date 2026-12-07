@@ -67,19 +67,17 @@ describe("account-recovery-service", () => {
     expect(row.account_recovery_key_hash.startsWith("scrypt:")).toBe(true);
   });
 
-  it("should reset the admin account after repeated invalid sign-in attempts with a valid recovery key", async () => {
+  it("should reset the admin account with a restored sign-in lock and a valid recovery key", async () => {
     initializeRecoveryTestDatabase("account-recovery-reset");
     const recoveryKey = rotateAdminAccountRecoveryKey().recoveryKey;
 
-    for (let index = 0; index < 5; index += 1) {
-      signIn({
-        loginId: "admin",
-        password: `wrong-password-${index}`
-      });
-    }
+    getSqliteDatabase()!.prepare(`
+      UPDATE app_users
+      SET sign_in_failure_count = 5, sign_in_locked_until = ?
+      WHERE login_id = 'admin'
+    `).run(new Date(Date.now() + 15 * 60 * 1000).toISOString());
 
     expect(findStoredOperationAuthByLoginId("admin")?.signInFailureCount).toBe(5);
-    // 5회 연속 실패로 계정이 잠긴다(복구키로 잠금을 푼다).
     expect(findStoredOperationAuthByLoginId("admin")?.signInLockedUntil).toBeTruthy();
 
     const result = await recoverAdminAccount({

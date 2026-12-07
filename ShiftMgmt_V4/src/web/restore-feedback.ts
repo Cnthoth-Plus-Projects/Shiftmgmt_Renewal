@@ -8,6 +8,7 @@ export interface RestoreCompletionNotice {
   reviewRequested?: true;
 }
 let pendingNotice: RestoreCompletionNotice | null = null;
+const completionListeners = new Set<(notice: RestoreCompletionNotice) => void>();
 
 const sanitizePendingCount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
@@ -23,17 +24,17 @@ export function rememberRestoreCompletion(
     ...(pendingLegacyIdentityCount !== undefined ? { pendingLegacyIdentityCount } : {})
   };
   persistNotice(pendingNotice);
+  for (const listener of completionListeners) listener(pendingNotice);
+}
+
+/** 화면이 열려 있는 동안 뒤늦게 도착하는 복원 결과를 전달한다. */
+export function subscribeRestoreCompletion(listener: (notice: RestoreCompletionNotice) => void): () => void {
+  completionListeners.add(listener);
+  return () => { completionListeners.delete(listener); };
 }
 
 function persistNotice(notice: RestoreCompletionNotice): void {
   try { window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(notice)); } catch { /* 저장소가 막힌 경우 현재 화면의 안내는 유지한다. */ }
-}
-
-export function requestRestoreIdentityReview(): void {
-  const notice = getRestoreCompletion();
-  if (!notice?.pendingLegacyIdentityCount) return;
-  pendingNotice = { ...notice, reviewRequested: true };
-  persistNotice(pendingNotice);
 }
 
 export function getRestoreCompletion(): RestoreCompletionNotice | null {

@@ -79,9 +79,9 @@ export function renderPerformanceToolbar(
     });
     const sync = container.querySelector("#perf-sync-text");
     if (sync && sync.textContent !== syncStatusText) sync.textContent = syncStatusText;
-    const summary = container.querySelector(".workspace-more-filters summary");
-    const summaryText = `상세 조건${extraCount ? ` · ${extraCount}개 선택` : ""}`;
-    if (summary && summary.textContent !== summaryText) summary.textContent = summaryText;
+    const moreToggle = container.querySelector("#btn-perf-more-filters");
+    const moreLabel = `상세 조건${extraCount ? ` · ${extraCount}개 선택` : ""}`;
+    if (moreToggle && moreToggle.textContent !== moreLabel) moreToggle.textContent = moreLabel;
     return;
   }
   const sitesOptions = [
@@ -169,25 +169,32 @@ export function renderPerformanceToolbar(
         </button>
       </form>
 
-      <details class="workspace-more-filters">
-        <summary>상세 조건${extraCount ? ` · ${extraCount}개 선택` : ""}</summary>
-        <div class="workspace-more-fields">
-          <div class="perf-control-group">
-            <label for="perf-filter-date" class="perf-control-label">근무일</label>
-            <input type="date" id="perf-filter-date" class="perf-input" value="${escapeHtml(filter.workDate ?? "")}" aria-label="근무일 선택">
-          </div>
-          <div class="perf-control-group">
-            <label for="perf-filter-density" class="perf-control-label">밀도</label>
-            <select id="perf-filter-density" class="perf-select" aria-label="행 밀도">
-              <option value="compact" ${filter.density === "compact" ? "selected" : ""}>조밀</option>
-              <option value="normal" ${filter.density === "normal" ? "selected" : ""}>기본</option>
-              <option value="spacious" ${filter.density === "spacious" ? "selected" : ""}>넓게</option>
-            </select>
-          </div>
-        </div>
-      </details>
+      <button type="button" id="btn-perf-more-filters" class="workspace-more-toggle" aria-expanded="false" aria-controls="perf-more-filters">상세 조건${extraCount ? ` · ${extraCount}개 선택` : ""}</button>
+    </div>
+    <div id="perf-more-filters" class="workspace-more-fields" hidden>
+      <div class="perf-control-group">
+        <label for="perf-filter-date" class="perf-control-label">근무일</label>
+        <input type="date" id="perf-filter-date" class="perf-input" value="${escapeHtml(filter.workDate ?? "")}" aria-label="근무일 선택">
+      </div>
+      <div class="perf-control-group">
+        <label for="perf-filter-density" class="perf-control-label">밀도</label>
+        <select id="perf-filter-density" class="perf-select" aria-label="행 밀도">
+          <option value="compact" ${filter.density === "compact" ? "selected" : ""}>조밀</option>
+          <option value="normal" ${filter.density === "normal" ? "selected" : ""}>기본</option>
+          <option value="spacious" ${filter.density === "spacious" ? "selected" : ""}>넓게</option>
+        </select>
+      </div>
     </div>
   `;
+
+  const moreToggle = container.querySelector<HTMLButtonElement>("#btn-perf-more-filters");
+  const moreFilters = container.querySelector<HTMLElement>("#perf-more-filters");
+  if (moreToggle && moreFilters) {
+    moreToggle.addEventListener("click", () => {
+      moreFilters.hidden = !moreFilters.hidden;
+      moreToggle.setAttribute("aria-expanded", String(!moreFilters.hidden));
+    });
+  }
 
   // 탭 클릭 이벤트
   const tabBtns = container.querySelectorAll<HTMLButtonElement>(".perf-tab-btn");

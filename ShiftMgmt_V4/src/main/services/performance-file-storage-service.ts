@@ -643,7 +643,24 @@ export const listStoredApprovedPerformanceFiles = (scheduleMonth?: string): Perf
         `).all()
   ) as Array<Record<string, unknown>>;
 
-  return rows.map((row) => toDetail(row)).map(toQueueItem);
+  return rows.map((row) => toQueueItem(toDetail(row, { resolveEntryApprovalStatus: false })));
+};
+
+export const hasOtherEffectiveApprovedPerformanceSource = (filePath: string, scheduleMonth?: string): boolean => {
+  const database = getSqliteDatabase();
+  if (!database || !isSqliteStorageReady()) return false;
+
+  const fileName = path.basename(filePath).toLowerCase();
+  const month = scheduleMonth || null;
+  return database.prepare(`
+    SELECT file_path, file_name
+    FROM performance_files
+    WHERE directory_type = 'approved' AND status = 'approved' AND is_effective = 1
+      AND (? IS NULL OR schedule_month = ?)
+  `).all(month, month).some((row) =>
+    String(row.file_name).toLowerCase() === fileName &&
+    String(row.file_path).toLowerCase() !== filePath.toLowerCase()
+  );
 };
 
 export const listStoredPerformanceFileDetails = (

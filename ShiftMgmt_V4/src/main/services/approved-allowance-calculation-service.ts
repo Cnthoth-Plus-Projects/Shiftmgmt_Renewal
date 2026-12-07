@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 
 import type {
   AllowanceApprovedCalculationInput,
@@ -152,6 +153,13 @@ const resolveRawCategory = (workType: WorkType) => {
   return "연장근무";
 };
 
+const prepareCalculationItemsQuery = (database: DatabaseSync) => database.prepare(`
+  SELECT allowance_code, work_minutes, multiplier, amount
+  FROM allowance_calculation_items
+  WHERE calculation_id = ?
+  ORDER BY allowance_code ASC
+`);
+
 const listStoredCalculationRecords = (): AllowanceCalculationResultRecord[] => {
   const database = getSqliteDatabase();
 
@@ -162,16 +170,8 @@ const listStoredCalculationRecords = (): AllowanceCalculationResultRecord[] => {
       ORDER BY created_at DESC
     `).all() as Array<Record<string, unknown>>;
 
-    return rows.map((row) => {
-      const itemRows = database.prepare(`
-        SELECT *
-        FROM allowance_calculation_items
-        WHERE calculation_id = ?
-        ORDER BY allowance_code ASC
-      `).all(String(row.id)) as Array<Record<string, unknown>>;
-
-      return toCalculationResultRecord(row, itemRows);
-    });
+    const queryItems = prepareCalculationItemsQuery(database);
+    return rows.map((row) => toCalculationResultRecord(row, queryItems.all(String(row.id))));
   }
 
   return [...calculationResultsStore];
@@ -188,10 +188,26 @@ export const listAllowanceCalculationHistory = (): AllowanceCalculationResultRec
 
 export const getLatestAllowanceCalculationByApprovalId = (
   approvalId: string
-): AllowanceCalculationResultRecord | null =>
-  listStoredCalculationRecords().find(
+): AllowanceCalculationResultRecord | null => {
+  const database = getSqliteDatabase();
+  if (database && isSqliteStorageReady()) {
+    const row = database.prepare(`
+      SELECT *
+      FROM allowance_calculations
+      WHERE performance_approval_id = ?
+      ORDER BY created_at DESC
+      LIMIT 1
+    `).get(approvalId);
+
+    return row
+      ? toCalculationResultRecord(row, prepareCalculationItemsQuery(database).all(String(row.id)))
+      : null;
+  }
+
+  return calculationResultsStore.find(
     (record) => record.snapshot.performanceApprovalId === approvalId
   ) ?? null;
+};
 
 export const getAllowanceCalculationById = (
   calculationId: string

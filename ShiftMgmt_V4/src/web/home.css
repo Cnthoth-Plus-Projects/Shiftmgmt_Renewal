@@ -239,6 +239,25 @@
   gap: 8px;
 }
 
+#todo-startup-recovery {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+#todo-startup-recovery .todo-actions { flex-wrap: wrap; }
+.home-recovery-instructions {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  background: var(--surface-2, #F4F6F8);
+  border: 1px solid var(--line, #E2E5EA);
+  border-radius: 8px;
+}
+.home-recovery-issues {
+  margin: 0;
+  padding-inline-start: 22px;
+  overflow-wrap: anywhere;
+}
+.home-recovery-issues li + li { margin-top: 8px; }
+
 /* C6 빈 상태 일러스트 토큰 */
 .empty-state-card {
   background: var(--surface, #FFFFFF);

@@ -1,8 +1,7 @@
-// 릴리즈 이력 탭 (R09)
+// 활동 이력의 패치노트 탭
 import type { ReleaseHistoryListQuery } from "../../shared/bridge/contracts";
 import type { ReleaseManifest } from "../../shared/domain/app-update";
 import {
-  OperationsWorkspace,
   el,
   createFormGroup,
   formatErrorMessage
@@ -10,7 +9,6 @@ import {
 import { DataTable } from "../data-table";
 
 export class OperationsReleasesTab {
-  private workspace?: OperationsWorkspace;
   private container: HTMLElement;
   private onSessionExpired?: () => void;
   private isDestroyed = false;
@@ -38,7 +36,6 @@ export class OperationsReleasesTab {
   }
 
   public destroy(): void {
-    this.workspace?.destroy();
     this.isDestroyed = true;
     this.loadRequestId++;
     this.container.innerHTML = "";
@@ -48,7 +45,7 @@ export class OperationsReleasesTab {
     if (this.isDestroyed) return;
     const reqId = ++this.loadRequestId;
     this.container.innerHTML = "";
-    const loading = el("div", "loading-spinner", "릴리즈 이력을 불러오는 중...");
+    const loading = el("div", "loading-spinner", "패치노트를 불러오는 중...");
     this.container.appendChild(loading);
 
     const bridge = window.appBridge;
@@ -72,7 +69,7 @@ export class OperationsReleasesTab {
           this.onSessionExpired?.();
         }
         this.container.appendChild(
-          el("div", "alert-danger", formatErrorMessage(res, "릴리즈 이력을 불러오지 못했습니다."))
+          el("div", "alert-danger", formatErrorMessage(res, "패치노트를 불러오지 못했습니다."))
         );
         return;
       }
@@ -86,19 +83,13 @@ export class OperationsReleasesTab {
       if (this.isDestroyed) return;
       if (this.isDestroyed || this.loadRequestId !== reqId) return;
       loading.remove();
-      this.container.appendChild(el("div", "alert-danger", `릴리즈 이력 조회 오류: ${String(e)}`));
+      this.container.appendChild(el("div", "alert-danger", `패치노트 조회 오류: ${String(e)}`));
     }
   }
 
   private render(): void {
-    this.workspace?.destroy();
     this.container.innerHTML = "";
     const wrap = el("div", "operations-releases-wrap");
-
-    // 1. 헤더 및 필터 바
-    const header = el("div", "tab-header");
-    header.appendChild(el("h3", "tab-title", "시스템 릴리즈 이력 (읽기 전용)"));
-    wrap.appendChild(header);
 
     const filterBar = el("div", "releases-filter-bar");
 
@@ -198,20 +189,10 @@ export class OperationsReleasesTab {
     this.detailPanelEl = detailCol;
     contentRow.appendChild(detailCol);
 
-    wrap.appendChild(contentRow);
-    const panel = el("div", "ops-releases-panel"); panel.append(filterBar, contentRow);
-    if (this.manageNotes) {
-      wrap.replaceChildren(panel);
-      this.container.append(wrap);
-      this.renderDetail();
-      return;
-    }
-    this.workspace = new OperationsWorkspace(wrap, { id: "releases",
-      areas: [{ id: "updates", label: "업데이트 내역", hint: "버전별 변경 내용 조회", icon: "history", description: "버전을 검색하고 목록에서 선택하면 변경 내용을 확인할 수 있습니다. 이 화면은 조회 전용이며 업데이트를 설치하거나 자료를 바꾸지 않습니다.", content: panel }],
-      footerText: "필수 업데이트와 백업 필요 표시는 해당 버전의 안내입니다. 실제 설치는 별도 적용 절차를 따릅니다." });
-    this.container.appendChild(wrap);
-    this.workspace.observeTable(this.table, listCol);
-
+    const panel = el("div", "ops-releases-panel");
+    panel.append(filterBar, contentRow);
+    wrap.append(panel);
+    this.container.append(wrap);
     this.renderDetail();
   }
 
@@ -220,7 +201,7 @@ export class OperationsReleasesTab {
     this.detailPanelEl.innerHTML = "";
 
     if (!this.selectedRelease) {
-      this.detailPanelEl.appendChild(el("div", "detail-empty", "릴리즈를 선택하면 상세 정보가 표시됩니다."));
+      this.detailPanelEl.appendChild(el("div", "detail-empty", "버전을 선택하면 변경 내용을 확인할 수 있습니다."));
       return;
     }
 
@@ -251,7 +232,7 @@ export class OperationsReleasesTab {
 
     if (rel.notes && rel.notes.length > 0) {
       const notesBox = el("div", "detail-section");
-      notesBox.appendChild(el("h5", "section-sub", "릴리즈 노트"));
+      notesBox.appendChild(el("h5", "section-sub", "변경 내용"));
       const ul = el("ul", "release-notes-list");
       rel.notes.forEach((n) => {
         const li = el("li", "");

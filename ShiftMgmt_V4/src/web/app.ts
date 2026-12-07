@@ -5,7 +5,7 @@ import { LoginScreen } from "./screens/login";
 import { ShellScreen } from "./screens/shell";
 import { installCommonControls } from "./common-controls";
 import { installTableLayout } from "./table-layout";
-import { clearRestoreCompletion, getRestoreCompletion } from "./restore-feedback";
+import { clearRestoreCompletion, getRestoreCompletion, subscribeRestoreCompletion, type RestoreCompletionNotice } from "./restore-feedback";
 import { showNotice } from "./screens/operations-ui";
 
 installCommonControls();
@@ -15,6 +15,23 @@ installTableLayout();
 // 브리지 세션 확인 -> 상태별(로그인 L1~L5 / 셸) 렌더링 조정
 
 let activeScreen: LoginScreen | ShellScreen | null = null;
+
+subscribeRestoreCompletion(notice => {
+  const screen = activeScreen;
+  if (screen instanceof ShellScreen) {
+    queueMicrotask(() => {
+      if (activeScreen === screen) void showRestoreCompletionInSession(screen, notice);
+    });
+  }
+});
+
+async function showRestoreCompletionInSession(screen: ShellScreen, notice: RestoreCompletionNotice): Promise<void> {
+  const session = await window.appBridge?.getSession().catch(() => null);
+  if (activeScreen !== screen || !session?.ok || !session.data ||
+      getRestoreCompletion()?.completedAt !== notice.completedAt) return;
+  screen.showRestoreCompletion(notice);
+  clearRestoreCompletion();
+}
 
 function getRootElement(): HTMLElement {
   let root = document.getElementById("app");

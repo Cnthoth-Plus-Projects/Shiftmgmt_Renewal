@@ -37,7 +37,8 @@ import {
   getLatestPerformanceApprovalByLogicalKey,
   getLatestPerformanceApprovalByEntryId,
   listPerformanceApprovalHistory,
-  listLatestPerformanceApprovalsByLogicalKey
+  listLatestPerformanceApprovalsByLogicalKey,
+  summarizePerformanceApprovalArchive
 } from "./performance-approval-service";
 import {
   syncApprovedPerformanceFilesToStorage,
@@ -816,7 +817,11 @@ export const listPerformanceOverview = async (
     latestApprovals
   );
 
-  return { ...buildOverviewSnapshot([...rowByLogicalKey.values()], reapprovalFiles, syncIssues), approvedCopies };
+  const approvalArchiveSummary = approvalScope === "approved" && section === "all" && query.scheduleMonth
+    ? summarizePerformanceApprovalArchive(query.scheduleMonth)
+    : undefined;
+
+  return { ...buildOverviewSnapshot([...rowByLogicalKey.values()], reapprovalFiles, syncIssues), approvedCopies, approvalArchiveSummary };
 };
 
 export const getPerformanceComparison = (

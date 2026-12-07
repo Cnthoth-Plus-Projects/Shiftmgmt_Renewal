@@ -147,9 +147,14 @@ describe("performance-queue-service", () => {
     // FLOW-02: archive location alone must not replace a missing approval record.
     resetPerformanceApprovalStateForTest();
     resetPerformanceFileStorageForTest();
+    const settings = { pendingDir: fixture.pendingDir, approvedDir: fixture.approvedDir };
+    expect(await listPerformanceFiles(
+      { status: "approved", scheduleMonth: "2026-03", refreshArchive: false }, settings
+    )).toHaveLength(0);
+    expect(getStoredPerformanceFileDetailByPath(approvedDetail!.filePath, "approved")).toBeNull();
     const unsignedItems = await listPerformanceFiles(
       { status: "approved", scheduleMonth: "2026-03" },
-      { pendingDir: fixture.pendingDir, approvedDir: fixture.approvedDir }
+      settings
     );
     expect(unsignedItems).toHaveLength(0);
     const unsignedDetail = getStoredPerformanceFileDetailByPath(approvedDetail!.filePath, "approved");

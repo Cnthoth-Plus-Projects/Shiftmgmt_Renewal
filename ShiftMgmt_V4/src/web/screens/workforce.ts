@@ -19,12 +19,12 @@ import type {
   WorkforceWageBulkUpdatePreviewInput
 } from "../../shared/bridge/contracts";
 import { canPerformAction } from "../../shared/domain/authorization";
-import { isBpEmploymentType } from "../../shared/domain/employment-type";
 import {
   arePendingFileSetsEqual,
   calculatePendingPerformanceImpact,
   filterEmployees,
-  sortEmployeesByWorksite
+  sortEmployeesByWorksite,
+  summarizeWorkforce
 } from "./workforce-model";
 import { WorkforceDialog } from "./workforce-dialog";
 import { WorkforceList } from "./workforce-list";
@@ -34,7 +34,6 @@ import { WorkforceWage } from "./workforce-wage";
 import { TeamMemberWithAssignment, WorkforceAssignment } from "./workforce-assignment";
 import { WorkforceBulk } from "./workforce-bulk";
 import { WorkforceRehire } from "./workforce-rehire";
-import { matchesEmployeeEmploymentStatus } from "../../shared/domain/employee-employment";
 
 export interface WorkforceScreenOptions {
   container: HTMLElement;
@@ -323,7 +322,7 @@ export class WorkforceScreen {
     // 카운트 라벨 업데이트
     const countLabel = this.container.querySelector<HTMLElement>("#workforce-count-label");
     if (countLabel) {
-      countLabel.textContent = `전체 ${this.allEmployees.length}명 · 조건 일치 ${filtered.length}명`;
+      countLabel.textContent = `목록 ${this.allEmployees.length}건 · 검색 결과 ${filtered.length}건`;
     }
   }
 
@@ -428,14 +427,14 @@ export class WorkforceScreen {
     const area = this.container.querySelector<HTMLElement>("#workforce-kpis");
     if (!area) return;
     area.replaceChildren();
-    const active = this.allEmployees.filter(e => matchesEmployeeEmploymentStatus(e,"active"));
+    const counts = summarizeWorkforce(this.allEmployees);
     const cards: Array<[string, number, string]> = [
-      ["전체 인력", this.allEmployees.length, "검색 조건과 관계없는 전체 등록 인력"],
-      ["재직", active.length, "재직 상태인 인력"],
-      ["휴직", this.allEmployees.filter(e => matchesEmployeeEmploymentStatus(e,"leave")).length, "휴직 상태인 인력"],
-      ["퇴사 / 재입사 예정", this.allEmployees.filter(e => matchesEmployeeEmploymentStatus(e,"retired")||matchesEmployeeEmploymentStatus(e,"scheduled")).length, "퇴사 인력과 아직 새 재직기간이 시작되지 않은 재입사 예약 인력"],
-      ["미배정 재직", active.filter(e => !e.currentSiteId).length, "현재 근무지 배정이 없는 재직 인력"],
-      ["시급 확인 필요", active.filter(e => !isBpEmploymentType(e.employmentType) && e.currentHourlyRate === undefined).length, "서울 기준 오늘 유효한 시급이 없는 재직 인력입니다. 상세에서 적용 기간과 예정 시급을 확인해 주세요."]
+      ["전체 인력 (정규직)", counts.total, "고용형태가 정규 또는 정규직으로 등록된 전체 인력"],
+      ["재직 (정규직)", counts.active, "재직 상태인 정규직 인력"],
+      ["휴직 (정규직)", counts.leave, "휴직 상태인 정규직 인력"],
+      ["퇴사 / 재입사 예정", counts.retiredOrScheduled, "퇴사했거나 재입사를 예약한 정규직 인력"],
+      ["미배정 재직", counts.unassignedActive, "현재 근무지 배정이 없는 재직 정규직 인력"],
+      ["시급 확인 필요", counts.missingWage, "서울 기준 오늘 유효한 시급이 없는 BP 외 재직 인력입니다. 상세에서 적용 기간과 예정 시급을 확인해 주세요."]
     ];
     for (const [label, count, help] of cards) { const card = document.createElement("div"); card.className = "workforce-kpi"; card.title = help; const title = document.createElement("span"); title.textContent = label; const value = document.createElement("strong"); value.textContent = `${count}명`; card.append(title, value); area.appendChild(card); }
   }

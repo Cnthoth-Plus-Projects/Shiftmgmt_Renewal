@@ -656,6 +656,7 @@ export function listLegacyIdentities(): LegacyIdentitySummary[] {
       id: identity.id,
       ...(identity.origin ? { origin: identity.origin } : {}),
       name: identity.name,
+      initialCode: identity.initialCode,
       employeeCode: identity.currentCode,
       entryCount: identity.entryIds.length,
       approvedCount: identity.approvalIds.length,

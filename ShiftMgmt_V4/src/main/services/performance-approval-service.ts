@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type {
+  PerformanceApprovalArchiveSummary,
   PerformanceApprovalRecord,
   PerformanceEntryRecord,
   PerformanceFileDetail
@@ -53,12 +54,17 @@ const toRecord = (row: Record<string, unknown>): PerformanceApprovalRecord => ({
   archivedFilePath: row.archived_file_path ? String(row.archived_file_path) : undefined
 });
 
-const listRecords = (whereSql?: string, params: unknown[] = []) => {
+const listRecords = (whereSql?: string, params: unknown[] = [], includeSnapshots = true) => {
   const database = getSqliteDatabase();
 
   if (database && isSqliteStorageReady()) {
+    const columns = includeSnapshots ? "*" : `
+      id, file_id, entry_id, logical_key, file_name, schedule_key, employee_code,
+      employee_name, work_date, work_type, decision, processed_at, processed_by,
+      processed_by_name, comment, rejection_reason, archived_file_name, archived_file_path
+    `;
     const rows = database.prepare(`
-      SELECT *
+      SELECT ${columns}
       FROM performance_approvals
       ${whereSql ? `WHERE ${whereSql}` : ""}
       ORDER BY processed_at DESC
@@ -87,7 +93,8 @@ const listRecords = (whereSql?: string, params: unknown[] = []) => {
 
       return true;
     })
-    .sort((left, right) => right.processedAt.localeCompare(left.processedAt));
+    .sort((left, right) => right.processedAt.localeCompare(left.processedAt))
+    .map((record) => includeSnapshots ? record : { ...record, snapshotJson: undefined });
 };
 
 export const createPerformanceApprovalRecord = (
@@ -248,7 +255,29 @@ export const getApprovedEntryIdsByFileId = (fileId: string) => {
   );
 };
 
-export const listPerformanceApprovalHistory = (): PerformanceApprovalRecord[] => listRecords();
+export const listPerformanceApprovalHistory = (includeSnapshots = true): PerformanceApprovalRecord[] =>
+  listRecords(undefined, [], includeSnapshots);
+
+export function summarizePerformanceApprovalArchive(scheduleMonth: string): PerformanceApprovalArchiveSummary | undefined {
+  const database = getSqliteDatabase();
+  if (!database || !isSqliteStorageReady()) return undefined;
+
+  const rows = database.prepare(`
+    SELECT approval.id, file.directory_type AS directoryType
+    FROM performance_approvals approval
+    LEFT JOIN performance_files file ON file.id = approval.file_id
+    WHERE approval.decision = 'approved'
+      AND COALESCE(NULLIF(file.schedule_month, ''), SUBSTR(approval.work_date, 1, 7)) = ?
+  `).all(scheduleMonth) as Array<{ id: string; directoryType: string | null }>;
+
+  return {
+    scheduleMonth,
+    storedApprovalCount: rows.length,
+    archivedApprovalCount: rows.filter(row => row.directoryType === "approved").length,
+    pendingFileApprovalCount: rows.filter(row => row.directoryType === "pending").length,
+    unlinkedApprovalIds: rows.filter(row => row.directoryType === null).map(row => row.id)
+  };
+}
 
 export const hasApprovedSnapshotMissingSourceSignature = (fileId: string) =>
   listRecords("file_id = ?", [fileId]).some((record) => {

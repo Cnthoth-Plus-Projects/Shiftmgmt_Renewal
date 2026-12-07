@@ -3,7 +3,7 @@ import { createThemeControl } from "../theme-controls";
 import type { AuthSession } from "../../shared/domain/model";
 import { getPasswordPolicyChecks, isStrongPasswordSatisfied } from "../../shared/config/auth-password-policy";
 import { APP_LOGO_ALT_TEXT } from "../../shared/config/app-brand";
-import { getRestoreCompletion, requestRestoreIdentityReview } from "../restore-feedback";
+import { getRestoreCompletion, subscribeRestoreCompletion, type RestoreCompletionNotice } from "../restore-feedback";
 
 export type LoginViewMode = "L1" | "L2" | "L3" | "L4" | "L5";
 export type PostChangeState = "idle" | "checking" | "limited" | "loginChosen" | "accepted";
@@ -17,6 +17,7 @@ export interface LoginScreenOptions {
 
 export class LoginScreen {
   private destroyThemeControl?: () => void;
+  private unsubscribeRestoreCompletion?: () => void;
   private container: HTMLElement;
   private mode: LoginViewMode = "L1";
   private currentSession: AuthSession | null = null;
@@ -93,6 +94,7 @@ export class LoginScreen {
 
   private render(): void {
     this.destroyThemeControl?.();
+    this.unsubscribeRestoreCompletion?.();
     this.container.innerHTML = "";
 
     const wrapper = document.createElement("div");
@@ -109,61 +111,16 @@ export class LoginScreen {
     logo.height = 64;
     card.appendChild(logo);
 
-    const restored = getRestoreCompletion();
-    if (restored) {
-      const notice = document.createElement("section");
-      notice.id = "login-restore-completed";
-      notice.className = "login-restore-completed";
-      notice.setAttribute("role", "status");
-      notice.setAttribute("aria-live", "polite");
-      const title = document.createElement("strong");
-      title.textContent = "데이터베이스 복원이 완료되었습니다.";
-      const message = document.createElement("p");
-      message.textContent = `${restored.tableCount}개 테이블을 복원했습니다. 계정도 백업 당시의 계정으로 바뀌었으므로, 해당 백업에서 사용하던 아이디와 비밀번호로 다시 로그인해 주세요.`;
-      const help = document.createElement("p");
-      help.textContent = "백업 당시의 비밀번호가 기억나지 않으면, 복구키를 준비한 뒤 ‘백업 계정 복구하기’를 선택하세요. 복구 버튼이나 복구키가 없으면 관리자에게 문의하세요.";
-      notice.append(title, message, help);
-      if ((restored.pendingLegacyIdentityCount ?? 0) > 0) {
-        const legacyWarning = document.createElement("p");
-        legacyWarning.id = "login-restore-legacy-warning";
-        legacyWarning.textContent = `과거 실적 ${restored.pendingLegacyIdentityCount!.toLocaleString("ko-KR")}건에 임시 직원번호가 있습니다. 실제 사번이 적힌 별도 인사 명부를 준비해 주세요. ‘로그인 후 임시 사번 확인’을 누르면 아래 로그인 칸으로 이동합니다.`;
-        notice.appendChild(legacyWarning);
-        if (this.mode === "L1" || this.mode === "L2") {
-          const review = document.createElement("button");
-          review.type = "button";
-          review.id = "btn-login-restore-review";
-          review.className = "btn-secondary mt-16";
-          review.textContent = "로그인 후 임시 사번 확인";
-          const loginInstructions = "아래 ‘로그인 ID’와 ‘비밀번호’에 백업 당시의 관리자 계정을 입력하고 ‘로그인’을 누르세요. 로그인에 성공하면 임시 사번 확인 화면이 열립니다.";
-          review.addEventListener("click", () => {
-            requestRestoreIdentityReview();
-            status.textContent = loginInstructions;
-            this.container.querySelector<HTMLInputElement>("#login-id")?.focus();
-          });
-          const status = document.createElement("p");
-          status.id = "login-restore-review-instructions";
-          if (restored.reviewRequested) status.textContent = loginInstructions;
-          notice.append(review, status);
-        }
-      }
-      if (this.recoveryConfigured && (this.mode === "L1" || this.mode === "L2")) {
-        const recovery = document.createElement("button");
-        recovery.type = "button";
-        recovery.className = "login-recovery-link";
-        recovery.textContent = "백업 계정 복구하기";
-        recovery.addEventListener("click", () => {
-          this.setMode("L5");
-          this.container.querySelector<HTMLInputElement>("#l5-key")?.focus();
-        });
-        notice.appendChild(recovery);
-      }
-      card.appendChild(notice);
-    }
+    const restoreSlot = document.createElement("div");
+    restoreSlot.className = "login-restore-slot";
+    restoreSlot.setAttribute("role", "status");
+    restoreSlot.setAttribute("aria-live", "polite");
+    card.appendChild(restoreSlot);
 
     switch (this.mode) {
       case "L1":
       case "L2":
-        this.renderL1OrL2(card);
+        this.renderL1OrL2(card, restoreSlot);
         break;
       case "L3":
         this.renderL3(card);
@@ -181,15 +138,64 @@ export class LoginScreen {
     wrapper.appendChild(theme.element);
     wrapper.appendChild(card);
     this.container.appendChild(wrapper);
+
+    const showRestoreCompletion = (notice: RestoreCompletionNotice) => {
+      this.renderRestoreCompletion(restoreSlot, notice);
+    };
+    const restored = getRestoreCompletion();
+    if (restored) showRestoreCompletion(restored);
+    this.unsubscribeRestoreCompletion = subscribeRestoreCompletion(showRestoreCompletion);
   }
 
-  /** L1 (초기 폼) 및 L2 (인증 실패) 렌더링 */
   public destroy(): void {
     this.destroyThemeControl?.();
     this.destroyThemeControl = undefined;
+    this.unsubscribeRestoreCompletion?.();
+    this.unsubscribeRestoreCompletion = undefined;
   }
 
-  private renderL1OrL2(card: HTMLElement): void {
+  private renderRestoreCompletion(slot: HTMLElement, restored: RestoreCompletionNotice): void {
+    const notice = document.createElement("section");
+    notice.id = "login-restore-completed";
+    notice.className = "login-restore-completed";
+    const title = document.createElement("strong");
+    title.textContent = "데이터베이스 복원이 완료되었습니다.";
+    const message = document.createElement("p");
+    message.textContent = `${restored.tableCount}개 테이블을 복원했습니다. 기본 admin으로 로그인할 때는 이 PC에서 쓰던 비밀번호를 입력하세요. 다른 계정은 백업에 저장된 정보로 로그인합니다.`;
+    notice.append(title, message);
+
+    const pendingCount = restored.pendingLegacyIdentityCount ?? 0;
+    if (pendingCount > 0) {
+      const legacyWarning = document.createElement("p");
+      legacyWarning.id = "login-restore-legacy-warning";
+      legacyWarning.textContent = `사번이 비어 있던 과거 실적 ${pendingCount.toLocaleString("ko-KR")}건은 임시 사번으로 보관했습니다. 로그인 후 ‘실적 관리’에서 근무월을 선택하고 ‘조회’를 누르세요.`;
+      const legacyPath = document.createElement("p");
+      legacyPath.textContent = "처음 부여된 번호를 보거나 바꾸려면 ‘운영 관리 → 설정 → 백업·복원 → 임시 사번 확인·수정’을 여세요.";
+      notice.append(legacyWarning, legacyPath);
+    }
+
+    const footerRecovery = slot.parentElement?.querySelector(".login-footer-help .login-recovery-link");
+    const restoreRecoveryFocus = footerRecovery === document.activeElement;
+    if (this.recoveryConfigured && (this.mode === "L1" || this.mode === "L2")) {
+      const help = document.createElement("p");
+      help.textContent = "기본 admin의 비밀번호가 기억나지 않으면, 이 PC의 계정복구키를 준비한 뒤 ‘관리자 계정 복구’를 선택하세요.";
+      const recovery = document.createElement("button");
+      recovery.type = "button";
+      recovery.className = "login-recovery-link";
+      recovery.textContent = "관리자 계정 복구";
+      recovery.addEventListener("click", () => {
+        this.setMode("L5");
+        this.container.querySelector<HTMLInputElement>("#l5-key")?.focus();
+      });
+      footerRecovery?.remove();
+      notice.append(help, recovery);
+    }
+    slot.replaceChildren(notice);
+    if (restoreRecoveryFocus) notice.querySelector("button")?.focus();
+  }
+
+  /** L1 (초기 폼) 및 L2 (인증 실패) 렌더링 */
+  private renderL1OrL2(card: HTMLElement, restoreSlot: HTMLElement): void {
     const header = document.createElement("div");
     header.className = "login-header";
     header.innerHTML = `
@@ -199,7 +205,7 @@ export class LoginScreen {
       </h1>
       <p class="login-subtitle">업무를 시작하려면 로그인해 주세요</p>
     `;
-    card.insertBefore(header, card.querySelector("#login-restore-completed"));
+    card.insertBefore(header, restoreSlot);
 
     if (this.mode === "L2") {
       const banner = document.createElement("div");
@@ -757,7 +763,7 @@ export class LoginScreen {
     if (getRestoreCompletion()) {
       const recoveryHelp = document.createElement("p");
       recoveryHelp.className = "login-subtitle";
-      recoveryHelp.textContent = "백업 당시의 계정복구키를 입력하고 ‘확인’을 누르세요. 성공하면 로그인 화면에 임시 비밀번호가 표시됩니다. 키를 모르면 ‘취소’를 눌러 돌아가고 관리자에게 문의하세요.";
+      recoveryHelp.textContent = "이 PC에서 발급한 계정복구키를 입력하고 ‘확인’을 누르세요. 성공하면 로그인 화면에 임시 비밀번호가 표시됩니다.";
       card.appendChild(recoveryHelp);
     }
 

@@ -21,6 +21,7 @@ import {
 } from "./home-model";
 
 import { copyGuidance, guideButton, guideDetails, guideSteps, type OpenWorkflow, type ScheduleTarget } from "./workflow-guide";
+import { showHomeRecoveryDetails } from "./home-recovery-details";
 
 export interface HomeScreenOptions {
   scheduleSelection?: Pick<ScheduleTarget, "siteId" | "month">;
@@ -876,6 +877,13 @@ export class HomeScreen {
 
         // 실제 액션 버튼이 있는 항목 (복구 재시도, 관리자 감시 재시작)
         if (item.actionKind === "retry-recovery") {
+          const status = this.recoveryStatus;
+          if (status) {
+            const openScheduleFolderSettings = this.session.role === "admin" && this.openWorkflow
+              ? () => this.openWorkflow?.({ menu: "operations", setting: "scheduleExportDir" })
+              : undefined;
+            actionsEl.appendChild(guideButton("복구 내역 보기", () => showHomeRecoveryDetails(status, openScheduleFolderSettings)));
+          }
           const actionBtn = document.createElement("button");
           actionBtn.type = "button";
           actionBtn.className = "btn-secondary btn-sm";

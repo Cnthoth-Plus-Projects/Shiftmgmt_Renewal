@@ -96,7 +96,7 @@ export function renderAllowanceToolbar(
     checkedCount = 0,
   } = options;
 
-  const detailsOpen = container.querySelector<HTMLDetailsElement>(".workspace-more-filters")?.open === true;
+  const detailsOpen = container.querySelector("#btn-allowance-more-filters")?.getAttribute("aria-expanded") === "true";
   const extraCount =
     Number(Boolean(filter.workType && filter.workType !== "all")) +
     Number(Boolean(filter.payoutType && filter.payoutType !== "all")) +
@@ -231,9 +231,9 @@ export function renderAllowanceToolbar(
           />
         </div>
 
-        <details class="workspace-more-filters"${detailsOpen ? " open" : ""}>
-          <summary>상세 조건${extraCount ? ` · ${extraCount}개 적용` : ""}</summary>
-          <div class="workspace-more-fields">
+        <button type="button" id="btn-allowance-more-filters" class="workspace-more-toggle" aria-expanded="${detailsOpen}" aria-controls="allowance-more-filters">상세 조건${extraCount ? ` · ${extraCount}개 적용` : ""}</button>
+      </div>
+      <div id="allowance-more-filters" class="workspace-more-fields"${isResultsTab && detailsOpen ? "" : " hidden"}>
             <div class="allowance-control-group">
               <label for="sel-allowance-worktype" class="allowance-control-label">근무유형</label>
               <select id="sel-allowance-worktype" class="allowance-select">
@@ -261,11 +261,18 @@ export function renderAllowanceToolbar(
                 <option value="spacious"${filter.density === "spacious" ? " selected" : ""}>넓게</option>
               </select>
             </div>
-          </div>
-        </details>
       </div>
     </div>
   `;
+
+  const moreToggle = container.querySelector<HTMLButtonElement>("#btn-allowance-more-filters");
+  const moreFilters = container.querySelector<HTMLElement>("#allowance-more-filters");
+  if (moreToggle && moreFilters) {
+    moreToggle.addEventListener("click", () => {
+      moreFilters.hidden = !moreFilters.hidden;
+      moreToggle.setAttribute("aria-expanded", String(!moreFilters.hidden));
+    });
+  }
 
   container.querySelectorAll<HTMLButtonElement>(".allowance-tab-btn").forEach(btn => {
     btn.addEventListener("click", () => {

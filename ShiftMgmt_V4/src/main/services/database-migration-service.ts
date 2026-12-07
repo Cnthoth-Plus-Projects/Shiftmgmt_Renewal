@@ -52,6 +52,7 @@ import { initializePolicyHistory, isPolicyHistoryInitialized, matchesPolicyCrite
 import { isValidPolicyKind, isValidRuleKey, isValidDateString, parsePolicyApplicationSnapshot, type PolicyRuleKey } from "../../shared/domain/policy-history";
 
 const APP_SETTINGS_TABLE_NAME = "app_setting_entries";
+const DEFAULT_ADMIN_LOGIN_ID = "admin";
 
 const JSON_IMPORT_TABLE_ORDER_V1 = [
   "sites",
@@ -1653,6 +1654,7 @@ export const checkDatabaseMigrationRequirements = (input: {
 };
 
 interface OperatingSettingsCapture {
+  defaultAdmin: Record<string, unknown> | undefined;
   holidayApiBaseUrl: string;
   databaseBackupSchedule: string;
   databaseBackupTime: string;
@@ -1688,6 +1690,9 @@ const captureOperatingSettings = (
   }
 
   return {
+    defaultAdmin: database
+      .prepare(`SELECT ${TABLE_SCHEMA_COLUMNS.app_users.map(quoteSqlIdentifier).join(", ")} FROM app_users WHERE login_id = ?`)
+      .get(DEFAULT_ADMIN_LOGIN_ID) as Record<string, unknown> | undefined,
     holidayApiBaseUrl: map.get("holiday_api_base_url") ?? currentSettings.holidayApiBaseUrl,
     databaseBackupSchedule:
       map.get("database_backup_schedule") ?? currentSettings.databaseBackupSchedule,
@@ -1853,8 +1858,15 @@ const importJsonBackupIntoDatabase = (input: {
   const preserveLegacyPoolRows = snapshot.schemaVersion === 1 ||
     identityRegistry?.identities.some((identity) => identity.origin === "auto") === true;
 
-  // 경고 메시지 1 & 2: 계정 교체 및 외부 파일 미포함 경고
-  warningMessages.push("계정 정보(app_users)가 백업 파일의 계정으로 교체됩니다.");
+  const restoredUsers = (snapshot.tables.app_users ?? []).filter(row => row.login_id !== DEFAULT_ADMIN_LOGIN_ID);
+  const defaultAdmin = operatingSettings.defaultAdmin;
+  if (defaultAdmin) {
+    if (restoredUsers.some(row => row.id === defaultAdmin.id)) {
+      throw new Error("백업의 다른 사용자 ID가 이 PC의 기본 admin 계정과 겹칩니다. 백업의 사용자 계정을 확인해 주세요.");
+    }
+    restoredUsers.push(defaultAdmin);
+  }
+  warningMessages.push("복원 후 기본 admin은 이 PC에서 쓰던 계정과 비밀번호로 로그인합니다. 다른 계정은 백업의 계정 정보가 적용됩니다.");
   warningMessages.push(
     "실적 파일 등 외부 파일 자체는 JSON 백업에 포함되지 않으므로 기기 간 이동 시 별도 보존이 필요할 수 있습니다."
   );
@@ -1866,7 +1878,7 @@ const importJsonBackupIntoDatabase = (input: {
   try {
     // 1. 일반 39개 표 복원
     for (const tableName of JSON_IMPORT_TABLE_ORDER) {
-      const rows = snapshot.tables[tableName] ?? [];
+      const rows = tableName === "app_users" ? restoredUsers : snapshot.tables[tableName] ?? [];
       if (Array.isArray(rows) && rows.length > 0) {
         insertTableRows(database, tableName, rows);
       }
@@ -2125,7 +2137,7 @@ const importJsonBackupIntoDatabase = (input: {
   const pendingLegacyIdentityCount = countPendingLegacyIdentities(identityRegistry);
   if (pendingLegacyIdentityCount > 0) {
     warningMessages.push(
-      `사번이 확인되지 않은 과거 실적 ${pendingLegacyIdentityCount.toLocaleString("ko-KR")}건에 임시 번호(LEGACY-UNKNOWN-)가 적용되어 있습니다. 복원 후 관리 > 과거 사번 연결에서 실제 사번을 연결해 주세요.`
+      `사번이 비어 있던 과거 실적 ${pendingLegacyIdentityCount.toLocaleString("ko-KR")}건에 임시 사번(LEGACY-UNKNOWN-)을 자동 부여했습니다. 복원 후 실적 관리에서 조회할 수 있습니다.`
     );
   }
 

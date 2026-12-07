@@ -105,7 +105,7 @@ export class AccessHistoryScreen {
         tabs.querySelectorAll("button").forEach(tab => tab.setAttribute("aria-pressed", String(tab === button)));
         notesPanel.hidden = view !== "notes";
         if (view === "notes" && !this.releaseTab) {
-          this.releaseTab = new OperationsReleasesTab(notesPanel, this.onSessionExpired, true);
+          this.releaseTab = new OperationsReleasesTab(notesPanel, this.onSessionExpired, this.session.role === "admin");
           void this.releaseTab.init();
         }
       };
