@@ -1,9 +1,10 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { backup, DatabaseSync } from "node:sqlite";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveStoredEmployeeWageRate, closeStoredEmployeeWageRate, listStoredEmployeeWageRates, saveStoredEmployeeAssignment, closeStoredEmployeeAssignment } from "./employee-history-service";
 import { listStoredEmployeeAssignments } from "./employee-history-service";
 import { listStoredShiftPatterns, saveStoredShiftPattern } from "./shift-pattern-storage-service";
@@ -16,6 +17,7 @@ import {
   getSqliteDatabase,
   closeSqliteStorage,
   initializeSqliteStorage,
+  migrateDatabase,
   resetSqliteStorageForTest
 } from "./sqlite-storage-service";
 import {
@@ -347,10 +349,31 @@ describe("employee-storage-service", () => {
 
 describe("W-04: hire-date metadata correction", () => {
   let fixtureRoot: string;
+  let emptyDatabase: Buffer;
+
+  beforeAll(async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-w04-schema-"));
+    const templatePath = path.join(directory, "schema.sqlite");
+    const schema = new DatabaseSync(":memory:");
+    try {
+      migrateDatabase(schema);
+      await backup(schema, templatePath);
+      emptyDatabase = readFileSync(templatePath);
+    } finally {
+      schema.close();
+      rmSync(templatePath, { force: true });
+      rmdirSync(directory);
+    }
+  });
+
   beforeEach(() => {
     fixtureRoot = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-w04-unit-"));
-    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-31T03:00:00Z"));
-    initializeSqliteStorage({ dbPath: path.join(fixtureRoot, "test.sqlite") }); listStoredEmployees();
+    const dbPath = path.join(fixtureRoot, "test.sqlite");
+    writeFileSync(dbPath, emptyDatabase, { flag: "wx" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-31T03:00:00Z"));
+    initializeSqliteStorage({ dbPath });
+    listStoredEmployees();
   });
   afterEach(() => {
     vi.useRealTimers(); resetEmployeeStorageForTest(); resetSqliteStorageForTest();
