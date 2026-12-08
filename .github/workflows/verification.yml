@@ -18,8 +18,12 @@ permissions:
 
 jobs:
   windows:
-    name: Windows checks
+    name: Windows checks (${{ matrix.shard }}/3)
     runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     timeout-minutes: 35
     defaults:
       run:
@@ -56,9 +60,11 @@ jobs:
         run: npm run build
 
       - name: Run regression tests
+        env:
+          VERIFICATION_SHARD: ${{ matrix.shard }}/3
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'shiftmgmt-regression.xml'
-          npm test -- --reporter=default --reporter=junit "--outputFile.junit=$report"
+          npm test -- "--shard=$env:VERIFICATION_SHARD" --reporter=default --reporter=junit "--outputFile.junit=$report"
 
       - name: Audit dependencies
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -71,7 +77,7 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-verification
+          name: windows-verification-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/shiftmgmt-regression.xml
             ${{ runner.temp }}/shiftmgmt-npm-audit.json
