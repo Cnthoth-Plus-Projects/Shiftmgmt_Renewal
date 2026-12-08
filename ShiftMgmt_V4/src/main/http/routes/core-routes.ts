@@ -233,10 +233,20 @@ export const registerCoreRoutes = (
       }
     }
     const { result, setCookie } = sessionManager.handleSignOut(context.cookie);
-    if (exiting && result.ok) context.requestApplicationExit?.();
+    if (exiting && result.ok) {
+      const waitForLauncher = context.requestApplicationExit?.() === "launcher";
+      return {
+        status: 200,
+        body: createIpcSuccess({
+          applicationClosed: Boolean(context.requestApplicationExit) && !waitForLauncher,
+          ...(waitForLauncher && { launcherExitPending: true })
+        }),
+        setCookie,
+      };
+    }
     return {
       status: 200,
-      body: exiting && result.ok ? createIpcSuccess({ applicationClosed: Boolean(context.requestApplicationExit) }) : result,
+      body: result,
       setCookie,
     };
   });

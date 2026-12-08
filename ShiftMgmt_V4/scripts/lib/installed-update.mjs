@@ -335,7 +335,7 @@ export function rejectInstalledUpdate(update) {
 export function runUpdatedLauncher(update, { args = [], log = console.log, timeoutMs = 120_000 } = {}) {
   const forwarded = [];
   for (let index = 0; index < args.length; index++) {
-    if (args[index] === "--no-browser" || args[index] === "--native-exit-prompt") forwarded.push(args[index]);
+    if (["--no-browser", "--native-exit-prompt", "--native-logout-handoff"].includes(args[index])) forwarded.push(args[index]);
     if (["--progress-file", "--control-file"].includes(args[index]) && path.isAbsolute(args[index + 1] ?? "")) forwarded.push(args[index], args[++index]);
   }
   return new Promise(resolve => {

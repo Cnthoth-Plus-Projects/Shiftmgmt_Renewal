@@ -12,6 +12,8 @@ import { isNewerVersion, matchesRunningInstallation, newRestartId, rejectInstall
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const option = name => { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : undefined; };
 const progressFile = option("--progress-file"), controlFile = option("--control-file");
+const nativeLogoutHandoff = process.argv.includes("--native-logout-handoff") &&
+  [progressFile, controlFile].every(file => file && path.isAbsolute(file));
 let progress = 0, runningVersion = "", runningUrl = "", controlPoll;
 const openingUpdate = process.argv.includes("--update-launch");
 const retryUpdate = process.argv.includes("--retry-update");
@@ -148,25 +150,30 @@ async function startInstalled() {
   let port = Number(process.env.SHIFTMGMT_PORT ?? "8734");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("실행 포트 설정을 확인해 주세요.");
   const updateContext = updateBaseContext(root, config, manifest, verified);
-  // An already running 1.0.11 native window cannot display the new backup choices.
-  // Transfer its first update to the new native window before it takes any user work.
+  // Older native windows do not handle the logout handoff. Start the updated
+  // window before the user starts work.
   if (updateContext.root !== root && progressFile && controlFile && process.argv.includes("--skip-update") &&
-      !process.argv.includes("--native-exit-prompt")) {
+      !nativeLogoutHandoff) {
     const windowSession = newRestartId();
     const sessionDirectory = path.join(os.tmpdir(), "shiftmgmt-start-" + windowSession.replaceAll("-", ""));
     const args = ["-NoLogo", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File",
-      path.join(root, "scripts/start-window.ps1"), "-HandoffSession", windowSession];
+      path.join(root, "scripts/desktop-launcher.ps1"), "-InstallRoot", updateContext.root, "-HandoffSession", windowSession];
     if (process.argv.includes("--no-browser")) args.push("-NoBrowser");
     report(36, "새 실행 창 열기", "업데이트된 종료·백업 창을 준비하고 있습니다.");
-    // Windows PowerShell 5.1 can exit without running -File under DETACHED_PROCESS.
-    // unref plus independent stdio lets the native window outlive this short handoff.
+    // The desktop launcher starts the new window in its own PowerShell process.
+    // The previous launcher can finish without closing that window.
     const powershell = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
     const host = spawn(powershell, args, { windowsHide: true, stdio: "ignore" });
-    await new Promise((resolve, reject) => { host.once("spawn", resolve); host.once("error", reject); });
-    host.unref();
+    await new Promise((resolve, reject) => {
+      host.once("error", reject);
+      host.once("exit", code => {
+        if (code === 0) resolve();
+        else reject(new Error("업데이트된 실행 창을 열지 못했습니다."));
+      });
+    });
     const progressPath = path.join(sessionDirectory, "progress.jsonl");
     const deadline = Date.now() + 75000;
-    while (Date.now() < deadline && host.exitCode === null) {
+    while (Date.now() < deadline) {
       let packet;
       try { packet = JSON.parse(readFileSync(progressPath, "utf8").trimEnd().split("\n").at(-1)); }
       catch { /* The first record or its final line may still be being written. */ }
@@ -183,8 +190,9 @@ async function startInstalled() {
       }
       await delay(200);
     }
-    if (existsSync(sessionDirectory) && host.exitCode === null) {
-      writeFileSync(path.join(sessionDirectory, "stop.request"), "stop");
+    if (existsSync(sessionDirectory)) {
+      try { writeFileSync(path.join(sessionDirectory, "stop.request"), "stop", { flag: "wx" }); }
+      catch (error) { if (error.code !== "EEXIST") throw error; }
     }
     throw new Error("새 창이 준비되지 않았습니다. 바탕화면 바로가기를 다시 열어 주세요.");
   }
@@ -258,14 +266,23 @@ async function startInstalled() {
   };
   let controlBusy = false;
   let applicationServer;
+  let sessionManager;
+  let launcherExitPending = false;
   if (controlFile && path.isAbsolute(controlFile)) controlPoll = setInterval(async () => {
     if (controlBusy || !existsSync(controlFile)) return;
     controlBusy = true;
     try {
       const action = readFileSync(controlFile, "utf8").trim();
-      if (!["stop", "backup-and-stop"].includes(action)) return;
+      if (!["stop", "backup-and-stop", "stop-after-logout"].includes(action)) return;
       unlinkSync(controlFile);
-      if (runningUrl) {
+      if (action === "stop-after-logout") {
+        if (!launcherExitPending || sessionManager?.getMapSize()) {
+          launcherExitPending = false;
+          report(100, "프로그램 종료 확인", "프로그램 종료를 눌러 현재 백업 여부를 선택하세요.", "exit-confirmation-required");
+          return;
+        }
+        launcherExitPending = false;
+      } else if (runningUrl) {
         await prepareExit(action === "backup-and-stop");
       } else if (action === "backup-and-stop") {
         throw new Error("자료 준비가 끝난 뒤 다시 시도해 주세요.");
@@ -291,11 +308,24 @@ async function startInstalled() {
   delete process.env.AUTH_BOOTSTRAP_OPERATOR_PASSWORD;
   delete process.env.AUTH_BOOTSTRAP_REVIEWER_PASSWORD;
   const { startServer } = await import(pathToFileURL(path.join(root, "dist/server/main/server.js")).href);
-  const { listStoredOperationUsers } = await import(pathToFileURL(path.join(root, "dist/server/main/services/operations-storage-service.js")).href);
-  const server = startServer({ dataDir: dataRoot, port, version: manifest.version, log: () => {} });
+  const { prepareStartupOperationUsers } = await import(pathToFileURL(path.join(root, "dist/server/main/services/startup-preparation-service.js")).href);
+  let onLauncherExitRequested;
+  if (nativeLogoutHandoff) {
+    const { SessionManager } = await import(pathToFileURL(path.join(root, "dist/server/main/http/session.js")).href);
+    sessionManager = new SessionManager();
+    onLauncherExitRequested = () => {
+      launcherExitPending = true;
+      try {
+        report(100, "로그아웃 완료", "프로그램 종료를 누르면 교대근무관리 시스템이 닫힙니다.", "awaiting-exit");
+      } catch {
+        console.warn("로그아웃 상태를 실행 창에 기록하지 못했습니다.");
+      }
+    };
+  }
+  const server = startServer({ dataDir: dataRoot, port, version: manifest.version, log: () => {}, sessionManager, onLauncherExitRequested });
   applicationServer = server;
-  // 초기 계정은 기존 서비스가 첫 조회에 준비한다. Chrome을 열기 전에 준비/안내한다.
-  listStoredOperationUsers();
+  // Chrome을 열기 전에 초기 계정과 기본 설정을 준비한다.
+  prepareStartupOperationUsers();
   await new Promise((resolve, reject) => {
     const onError = error => {
       if (error.code !== "EADDRINUSE") { reject(error); return; }
@@ -330,9 +360,14 @@ async function startInstalled() {
   if (!health.ok || health.data.version !== manifest.version || path.resolve(health.data.dataDir) !== dataRoot) throw new Error("실행 상태를 확인하지 못했습니다.");
   console.log(`\n교대근무관리 시스템 ${manifest.version}\n접속: ${url}\n자료 폴더: ${dataRoot}`);
   const bootstrapPath = path.join(dataRoot, "data/bootstrap-credentials.json");
-  if (!progressFile && existsSync(bootstrapPath)) {
-    const admin = JSON.parse(readFileSync(bootstrapPath, "utf8")).credentials?.["user-admin"];
-    if (admin) console.log(`\n처음 로그인: ${admin.loginId}\n임시 비밀번호: ${admin.password}\n로그인 후 본인만 아는 비밀번호로 변경해 주세요. 이 정보는 공유하지 마세요.`);
+  const bootstrapAvailable = existsSync(bootstrapPath);
+  let firstAdminLogin = false;
+  if (bootstrapAvailable) {
+    try {
+      const admin = JSON.parse(readFileSync(bootstrapPath, "utf8")).credentials?.["user-admin"];
+      firstAdminLogin = Boolean(admin);
+      if (!progressFile && admin) console.log(`\n처음 로그인: ${admin.loginId}\n임시 비밀번호: ${admin.password}\n로그인 후 본인만 아는 비밀번호로 변경해 주세요. 이 정보는 공유하지 마세요.`);
+    } catch { /* Keep the service available if the local guidance file cannot be read. */ }
   }
   console.log("\n프로그램을 끝내려면 이 창에서 Q를 입력하고 Enter를 누르세요. 작업 중에는 이 창을 열어 두세요.");
   const input = createInterface({ input: process.stdin });
@@ -361,7 +396,8 @@ async function startInstalled() {
       console.log("백업을 저장하지 못했습니다. 백업 폴더를 확인하고 다시 선택해 주세요. " + consoleChoices);
     }
   });
-  if (!process.argv.includes("--no-browser")) {
+  const browserOpened = !process.argv.includes("--no-browser");
+  if (browserOpened) {
     report(94, "화면 열기", "교대근무관리 화면을 엽니다.");
     const child = spawn(chrome.path, ["--new-window", url], { detached: true, stdio: "ignore", windowsHide: true });
     await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
@@ -373,7 +409,9 @@ async function startInstalled() {
       { windowsHide: true, stdio: "ignore" });
     refresh.on("error", () => {}); refresh.unref();
   }
-  report(100, "준비 완료", "프로그램을 사용할 수 있습니다.", "ready", { bootstrapPath: existsSync(bootstrapPath) ? bootstrapPath : null });
+  report(100, "준비 완료", "프로그램을 사용할 수 있습니다.", "ready", {
+    browserOpened, firstAdminLogin, bootstrapPath: bootstrapAvailable ? bootstrapPath : null
+  });
 }
 
 try {

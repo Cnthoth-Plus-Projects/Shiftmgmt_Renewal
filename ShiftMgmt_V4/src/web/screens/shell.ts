@@ -330,7 +330,8 @@ export class ShellScreen {
       try {
         const result = await window.appBridge?.signOut({ closeApplication: true, backup });
         if (!result?.ok) throw new Error(result?.message || "프로그램에 연결할 수 없습니다. 잠시 후 다시 눌러 주세요.");
-        if (!result.data?.applicationClosed) {
+        const waitingForLauncher = result.data?.launcherExitPending === true;
+        if (!result.data?.applicationClosed && !waitingForLauncher) {
           this.exitDialog.close();
           this.onSignOut();
           return;
@@ -341,10 +342,12 @@ export class ShellScreen {
         const title = document.createElement("h1");
         title.textContent = "로그아웃했습니다";
         const detail = document.createElement("p");
-        detail.textContent = (backup ? "백업 파일을 저장했습니다. " : "") + "이 창을 닫으세요. 다시 사용할 때는 바탕화면의 교대근무관리 시스템을 여세요.";
+        detail.textContent = (backup ? "백업 파일을 저장했습니다. " : "") + (waitingForLauncher
+          ? "교대근무관리 실행기에서 ‘프로그램 종료’를 누르세요. 실행기가 보이지 않으면 작업 표시줄 알림 영역에서 실행 상태를 열 수 있습니다."
+          : "이 창을 닫으세요. 다시 사용할 때는 바탕화면의 교대근무관리 시스템을 여세요.");
         card.append(title, detail);
         this.container.replaceChildren(card);
-        window.close();
+        if (!waitingForLauncher) window.close();
       } catch (error) {
         status.textContent = error instanceof Error ? error.message : "종료하지 못했습니다. 다시 시도해 주세요.";
       } finally {
@@ -662,7 +665,7 @@ export class ShellScreen {
     logoutBtn.type = "button";
     logoutBtn.className = "btn-secondary btn-logout";
     logoutBtn.textContent = "로그아웃";
-    logoutBtn.title = "백업 여부를 선택하고 프로그램을 종료합니다";
+    logoutBtn.title = "백업 여부를 선택하고 로그아웃합니다";
     logoutBtn.addEventListener("click", () => this.confirmExit(logoutBtn));
 
     right.appendChild(roleBadge);

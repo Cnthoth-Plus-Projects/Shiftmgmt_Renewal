@@ -1,9 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import {
-  closeSqliteStorage,
-  initializeSqliteStorage,
-} from "./services/sqlite-storage-service";
+import { closeSqliteStorage } from "./services/sqlite-storage-service";
+import { initializeStartupSqliteStorage } from "./services/startup-preparation-service";
 import { repairStoredOvertimePerformanceData } from "./services/performance-overtime-repair-service";
 import {
   restartDatabaseBackupRuntime,
@@ -69,7 +67,7 @@ export class AppRuntime {
 
     this.storageServices = {
       initializeSqliteStorage:
-        options.storageServices?.initializeSqliteStorage ?? initializeSqliteStorage,
+        options.storageServices?.initializeSqliteStorage ?? initializeStartupSqliteStorage,
       closeSqliteStorage:
         options.storageServices?.closeSqliteStorage ?? closeSqliteStorage,
       repairStoredOvertimePerformanceData:

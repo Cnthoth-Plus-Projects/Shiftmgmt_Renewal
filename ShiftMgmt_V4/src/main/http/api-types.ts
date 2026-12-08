@@ -39,7 +39,7 @@ export interface RequestContext {
   readonly session?: AuthSession | null;
   readonly dialogBridge: DialogBridge;
   readonly meta: ChannelContractMeta;
-  readonly requestApplicationExit?: () => void;
+  readonly requestApplicationExit?: () => "launcher" | "immediate";
   readonly recordActivity: (input: ActivityRecordInput) => Promise<void>;
 }
 

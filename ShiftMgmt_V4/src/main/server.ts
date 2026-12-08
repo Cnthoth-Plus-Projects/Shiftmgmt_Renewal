@@ -89,6 +89,7 @@ export function resolvePort(): number {
 
 export interface CreateServerOptions {
   onApplicationExit?: () => void;
+  onLauncherExitRequested?: () => void;
   /** 판 번호(기본값 = 루트 VERSION 파일) */
   version?: string;
   /** 데이터 폴더(기본값 = %LOCALAPPDATA%\ShiftMgmt_V4) */
@@ -159,6 +160,7 @@ export function createServer(options: CreateServerOptions = {}): Server {
     options.previewArtifactResolver ?? documentLayoutPreviewArtifactService;
 
   const staticFiles = createStaticFiles({ root: staticRoot });
+  const requestApplicationExit = options.onLauncherExitRequested ?? options.onApplicationExit;
   const context: ApiContext = { version, dataDir, routeRegistry };
 
   const server = createHttpServer((req, res) => {
@@ -312,8 +314,9 @@ export function createServer(options: CreateServerOptions = {}): Server {
             version,
             dataDir,
             dialogBridge,
-            requestApplicationExit: options.onApplicationExit && (() => {
-              res.once("finish", () => setImmediate(() => options.onApplicationExit?.()));
+            requestApplicationExit: requestApplicationExit && (() => {
+              res.once("finish", () => setImmediate(requestApplicationExit));
+              return options.onLauncherExitRequested ? "launcher" : "immediate";
             }),
           },
         );

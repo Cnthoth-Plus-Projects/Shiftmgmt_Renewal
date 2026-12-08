@@ -54,11 +54,13 @@ describe("Installed startup file verification", () => {
     const progress = vi.fn();
     const result = await verifyInstalledPackage(f.root, progress);
     expect(result.manifestHash).toBe(hash(readFileSync(path.join(f.root, "PACKAGE_MANIFEST.json"))));
-    expect(progress).toHaveBeenLastCalledWith(f.manifest.files.length, f.manifest.files.length);
+    expect(progress.mock.calls).toEqual(f.manifest.files.map((_, index) => [index + 1, f.manifest.files.length]));
     contents[size - 1] = 43;
     writeFileSync(file, contents);
     utimesSync(file, time, time);
-    await expect(verifyInstalledPackage(f.root)).rejects.toThrow(member);
+    const failedProgress = vi.fn();
+    await expect(verifyInstalledPackage(f.root, failedProgress)).rejects.toThrow(member);
+    expect(failedProgress).not.toHaveBeenCalledWith(f.manifest.files.length, f.manifest.files.length);
   });
 
   it("rejects a directory junction before verifying the files under it", async () => {

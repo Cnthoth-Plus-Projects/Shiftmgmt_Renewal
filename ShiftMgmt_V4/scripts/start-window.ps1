@@ -21,7 +21,7 @@ $stderrPath = Join-Path $sessionDir 'error.log'
   <Border Margin="18" Padding="26" Background="White" BorderBrush="#E0E7F0" BorderThickness="1" CornerRadius="16">
     <Grid><Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition Height="54"/><RowDefinition Height="38"/><RowDefinition Height="28"/><RowDefinition Height="54"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <Grid><Image x:Name="Logo" Width="205" Height="60" HorizontalAlignment="Left" Stretch="Uniform"/><TextBlock x:Name="Version" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#73839A" FontSize="12"/></Grid>
-      <StackPanel Grid.Row="1" VerticalAlignment="Center"><TextBlock Text="교대근무관리 시스템" FontSize="22" FontWeight="Bold"/><TextBlock Text="업무를 시작할 준비를 하고 있습니다" Foreground="#73839A" FontSize="12" Margin="0,4,0,0"/></StackPanel>
+      <StackPanel Grid.Row="1" VerticalAlignment="Center"><TextBlock Text="교대근무관리 시스템" FontSize="22" FontWeight="Bold"/><TextBlock x:Name="Subtitle" Text="업무를 시작할 준비를 하고 있습니다" Foreground="#73839A" FontSize="12" Margin="0,4,0,0"/></StackPanel>
       <Grid Grid.Row="2" VerticalAlignment="Bottom" Margin="0,0,0,8"><TextBlock x:Name="Stage" Text="시작 준비" FontWeight="SemiBold" FontSize="14"/><TextBlock x:Name="Percent" Text="0%" HorizontalAlignment="Right" FontWeight="Bold" FontSize="18" Foreground="#3E56B6"/></Grid>
       <ProgressBar x:Name="Progress" Grid.Row="3" Minimum="0" Maximum="100" Height="9" VerticalAlignment="Center" BorderThickness="0" Background="#E9EEF6" Foreground="#3E56B6"/>
       <TextBlock x:Name="Message" Grid.Row="4" Text="실행 환경을 준비합니다." TextWrapping="Wrap" FontSize="12" Foreground="#61748C" Margin="0,10,0,0"/>
@@ -41,7 +41,7 @@ $stderrPath = Join-Path $sessionDir 'error.log'
           <Button x:Name="OpenLog" Content="안내 보기" Visibility="Collapsed" Padding="12,7" Margin="0,0,8,0"/>
           <Button x:Name="RetryCheck" AutomationProperties.AutomationId="RetryUpdateCheck" Content="다시 확인" Visibility="Collapsed" Padding="12,7" Margin="0,0,8,0"/>
           <Button x:Name="Continue" AutomationProperties.AutomationId="ContinueInstalledVersion" Content="기존 버전 계속 사용" Visibility="Collapsed" Padding="14,7" FontWeight="SemiBold" Background="#E8F0FF" Foreground="#253F83"/>
-          <Button x:Name="Exit" Content="닫기" Padding="14,7"/>
+          <Button x:Name="Exit" AutomationProperties.AutomationId="ExitProgram" Content="닫기" Padding="14,7"/>
         </WrapPanel>
       </Grid>
     </Grid>
@@ -50,7 +50,7 @@ $stderrPath = Join-Path $sessionDir 'error.log'
 '@
 $window = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $xaml))
 $ui = @{}
-foreach ($name in 'Logo','Version','Stage','Percent','Progress','Message','Hint','OpenLog','Exit','Recovery','RecoveryTitle','RecoveryMessage','RecoveryHint','RetryCheck','Continue') { $ui[$name] = $window.FindName($name) }
+foreach ($name in 'Logo','Version','Subtitle','Stage','Percent','Progress','Message','Hint','OpenLog','Exit','Recovery','RecoveryTitle','RecoveryMessage','RecoveryHint','RetryCheck','Continue') { $ui[$name] = $window.FindName($name) }
 $logoPath = Join-Path $installRoot 'dist\browser\web\assets\brand-logo-transparent.png'
 if (Test-Path -LiteralPath $logoPath) { $ui.Logo.Source = New-Object Windows.Media.Imaging.BitmapImage ([Uri]$logoPath) }
 $iconPath = Join-Path $installRoot 'dist\browser\web\assets\brand-app.ico'
@@ -59,7 +59,7 @@ if (Test-Path -LiteralPath $iconPath) {
   $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([Uri]$iconPath)
   $brandTrayIcon = New-Object Drawing.Icon $iconPath,32,32
 }
-$state = @{ process=$null; ready=$false; existing=$false; exitPending=$false; prompting=$false; progressLength=0; closing=$false; failed=$false; url=$null; hideAt=$null; infoPath=$null; updateNotice=$null; noticeFile=$null; retryWindow=$null }
+$state = @{ process=$null; ready=$false; existing=$false; awaitingExit=$false; exitPending=$false; prompting=$false; progressLength=0; closing=$false; failed=$false; url=$null; hideAt=$null; infoPath=$null; updateNotice=$null; noticeFile=$null; retryWindow=$null }
 $tray = New-Object Windows.Forms.NotifyIcon
 if ($brandTrayIcon) { $tray.Icon = $brandTrayIcon } else { $tray.Icon = [Drawing.SystemIcons]::Application }
 $tray.Text = '교대근무관리 시스템'
@@ -68,7 +68,16 @@ $openItem = $menu.Items.Add('프로그램 열기')
 $statusItem = $menu.Items.Add('실행 상태 보기')
 $exitItem = $menu.Items.Add('프로그램 종료')
 $tray.ContextMenuStrip = $menu
-$openProgram = { if ($state.url) { Start-Process -FilePath $state.url } else { $window.Show(); $window.Activate() | Out-Null } }
+function Show-LauncherWindow {
+  $state.hideAt=$null
+  if ($window.WindowState -eq 'Minimized') { $window.WindowState='Normal' }
+  $window.Topmost=$true
+  $window.Show()
+  $window.Activate() | Out-Null
+  # Keep the final exit action visible while Windows manages keyboard focus.
+  if (!$state.awaitingExit) { $window.Topmost=$false }
+}
+$openProgram = { if ($state.url) { Start-Process -FilePath $state.url } else { Show-LauncherWindow } }
 $openItem.Add_Click($openProgram)
 $tray.Add_DoubleClick($openProgram)
 function Get-RecentUpdateNotice {
@@ -109,13 +118,13 @@ function Set-RecoveryPanel($notice) {
   }
 }
 $statusItem.Add_Click({
-  if ($state.ready -and !$state.exitPending -and !$state.closing) {
+  if ($state.ready -and !$state.awaitingExit -and !$state.exitPending -and !$state.closing) {
     $state.updateNotice = Get-RecentUpdateNotice
     Set-RecoveryPanel $state.updateNotice
   }
-  $window.Show()
-  $window.Activate() | Out-Null
+  Show-LauncherWindow
 })
+$tray.Add_BalloonTipClicked({ $statusItem.PerformClick() })
 function Select-ExitAction {
   [xml]$markup = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="교대근무관리 시스템 · 종료" Width="490" SizeToContent="Height" WindowStartupLocation="CenterScreen" ResizeMode="NoResize" Topmost="True" FontFamily="Malgun Gothic" Background="White">
@@ -144,7 +153,9 @@ $stopProgram = {
   if ($state.closing -or $state.exitPending -or $state.prompting) { return }
   if (!$state.process -or $state.process.HasExited) { $window.Close(); return }
   $action = 'stop'
-  if ($state.ready) {
+  if ($state.awaitingExit) {
+    $action = 'stop-after-logout'
+  } elseif ($state.ready) {
     $state.prompting = $true
     try { $action = Select-ExitAction } finally { $state.prompting = $false }
     if ($action -eq 'cancel') { return }
@@ -157,7 +168,7 @@ $stopProgram = {
     [IO.File]::Move($requestTemp, $controlPath)
   } catch {
     $state.exitPending=$false
-    $ui.Message.Text='종료 요청을 전달하지 못했습니다. 업무 화면 오른쪽 위 로그아웃을 눌러 주세요.'
+    $ui.Message.Text='종료 요청을 전달하지 못했습니다. 프로그램 종료를 다시 눌러 주세요.'
     $window.Show()
     return
   }
@@ -213,7 +224,7 @@ $window.Add_Closing({
   param($sender,$event)
   if ($state.process -and !$state.process.HasExited) {
     $event.Cancel=$true
-    if ($state.ready -and !$state.closing) { $window.Hide() }
+    if ($state.ready -and !$state.closing) { $window.Topmost=$false; $window.Hide() }
     elseif ($state.existing) { $state.closing=$true; $window.Hide() }
     else { & $stopProgram }
   }
@@ -261,6 +272,12 @@ $timer.Add_Tick({
         if ($packet.status -eq 'backup-error' -and $state.exitPending) {
           $state.exitPending=$false; $ui.Exit.IsEnabled=$true; $ui.Hint.Text='문제를 해결한 뒤 프로그램 종료를 다시 눌러 주세요.'; $window.Show()
         }
+        if ($packet.status -eq 'exit-confirmation-required') {
+          $state.awaitingExit=$false; $state.exitPending=$false; $ui.Exit.IsEnabled=$true
+          $ui.Hint.Text=''
+          Show-LauncherWindow
+          $ui.Exit.Focus() | Out-Null
+        }
         if ($packet.status -eq 'restarting') { $state.closing=$true; return }
         if ($packet.status -eq 'existing') {
           $state.existing=$true
@@ -273,14 +290,34 @@ $timer.Add_Tick({
           } else { $state.closing=$true }
         }
         if ($packet.status -eq 'ready' -and -not $state.ready) {
-          $state.ready=$true; $state.hideAt=[DateTime]::UtcNow.AddMilliseconds(900); $tray.Visible=$true
+          $state.ready=$true; $tray.Visible=$true
           $ui.Exit.Content='프로그램 종료'
           $ui.Hint.Text='알림 영역 아이콘에서 프로그램을 열거나 종료할 수 있습니다.'
-          if ($packet.bootstrapPath) { $state.infoPath=$packet.bootstrapPath; $ui.OpenLog.Content='최초 로그인 안내'; $ui.OpenLog.Visibility='Visible'; $state.hideAt=$null }
+          if ($packet.bootstrapPath) { $state.infoPath=$packet.bootstrapPath; $ui.OpenLog.Content='최초 로그인 안내'; $ui.OpenLog.Visibility='Visible' }
           if ($state.updateNotice) {
             Set-RecoveryPanel $state.updateNotice
-            $window.Activate() | Out-Null
+            if (!$packet.browserOpened) { $window.Activate() | Out-Null }
           }
+          if ($packet.browserOpened -and !$KeepWindow) {
+            $state.hideAt=[DateTime]::UtcNow.AddMilliseconds(900)
+            if ($state.updateNotice) {
+              $tray.ShowBalloonTip(7000, '업데이트 안내', '알림 영역의 실행 상태 보기에서 업데이트 안내를 확인할 수 있습니다.', [Windows.Forms.ToolTipIcon]::Info)
+            } elseif ($packet.firstAdminLogin) {
+              $tray.ShowBalloonTip(7000, '최초 로그인 안내', '알림 영역의 실행 상태 보기에서 최초 로그인 안내를 열 수 있습니다.', [Windows.Forms.ToolTipIcon]::Info)
+            }
+          }
+        }
+        if ($packet.status -eq 'awaiting-exit') {
+          $state.ready=$true; $state.awaitingExit=$true; $state.exitPending=$false; $tray.Visible=$true
+          $window.Title='교대근무관리 시스템 · 종료'
+          $ui.Subtitle.Text='업무 화면에서 로그아웃했습니다.'
+          Set-RecoveryPanel $null
+          $ui.OpenLog.Visibility='Collapsed'
+          $ui.Hint.Text=''
+          $ui.Exit.Content='프로그램 종료'
+          $ui.Exit.IsEnabled=$true
+          Show-LauncherWindow
+          $ui.Exit.Focus() | Out-Null
         }
         $state.progressLength=$completeLength
       }
@@ -304,7 +341,7 @@ $window.Add_ContentRendered({
     $nodePath = Join-Path $installRoot 'runtime\node.exe'
     $launcherPath = Join-Path $PSScriptRoot 'start-installed.mjs'
     $launchArgs = @(('"{0}"' -f $launcherPath),'--progress-file',('"{0}"' -f $progressPath),'--control-file',('"{0}"' -f $controlPath))
-    $launchArgs += '--native-exit-prompt'
+    $launchArgs += @('--native-exit-prompt', '--native-logout-handoff')
     if ($HandoffSession -ne [Guid]::Empty) { $launchArgs += '--skip-update' }
     if ($NoBrowser) { $launchArgs += '--no-browser' }
     if ($RetryUpdate) { $launchArgs += '--retry-update' }

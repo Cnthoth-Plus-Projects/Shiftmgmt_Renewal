@@ -1076,7 +1076,10 @@ export interface AuthBridge {
   ) => Promise<BridgeResult<AccountRecoveryResult>>;
   signOut: {
     (): Promise<BridgeResult<null>>;
-    (options: { closeApplication: true; backup: boolean }): Promise<BridgeResult<{ applicationClosed: boolean }>>;
+    (options: { closeApplication: true; backup: boolean }): Promise<BridgeResult<{
+      applicationClosed: boolean;
+      launcherExitPending?: true;
+    }>>;
   };
   getSession: () => Promise<BridgeResult<AuthSession | null>>;
 }

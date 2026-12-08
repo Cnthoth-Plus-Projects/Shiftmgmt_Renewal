@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const streamingThreshold = 4 * 1024 * 1024;
 
 export function listPackageFiles(root, relative = "") {
   const result = [];
@@ -71,7 +72,7 @@ export function verifyPackage(root, { installed = false, onProgress } = {}) {
 
 async function verifyFile(root, item) {
   const file = path.join(root, item.path);
-  if (item.bytes <= 4 * 1024 * 1024) {
+  if (item.bytes <= streamingThreshold) {
     const bytes = await readFile(file);
     checkDigest(item, bytes.length, sha256(bytes));
     return;
@@ -89,13 +90,30 @@ export async function verifyInstalledPackage(root, onProgress) {
   root = path.resolve(root);
   const verified = readPackageList(root, true);
   const { files } = verified.manifest;
-  // Bound concurrent file opens and memory, including the large bundled Node runtime.
-  const batchSize = 16;
-  for (let index = 0; index < files.length; index += batchSize) {
-    const batch = files.slice(index, index + batchSize);
-    await Promise.all(batch.map(item => verifyFile(root, item)));
-    onProgress?.(index + batch.length, files.length);
-  }
+  // Start streaming large files early and keep the other slots busy while Windows opens files.
+  const ordered = [
+    ...files.filter(item => item.bytes > streamingThreshold),
+    ...files.filter(item => item.bytes <= streamingThreshold)
+  ];
+  let next = 0;
+  let checked = 0;
+  let stopped = false;
+  const readers = Array.from({ length: Math.min(16, files.length) }, async () => {
+    try {
+      while (!stopped && next < ordered.length) {
+        await verifyFile(root, ordered[next++]);
+        if (stopped) return;
+        checked++;
+        onProgress?.(checked, files.length);
+      }
+    } catch (error) {
+      stopped = true;
+      throw error;
+    }
+  });
+  const results = await Promise.allSettled(readers);
+  const failed = results.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
   checkVersion(root, verified.manifest);
   return verified;
 }

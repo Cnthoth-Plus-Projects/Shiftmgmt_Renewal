@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$InstallRoot,
     [string]$DesktopDirectory = [Environment]::GetFolderPath('Desktop'),
     [switch]$NoBrowser,
-    [switch]$RefreshOnly
+    [switch]$RefreshOnly,
+    [Guid]$HandoffSession = [Guid]::Empty
 )
 
 # A caller running PowerShell 7 can pass its module directories to Windows PowerShell 5.1.
@@ -112,7 +113,12 @@ if (Test-Path -LiteralPath (Join-Path $wrapperRoot 'installation.json') -PathTyp
 $windowScript = Join-Path $entryRoot 'scripts\start-window.ps1'
 $arguments = @('-NoLogo', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $windowScript + '"'))
 if ($NoBrowser) { $arguments += '-NoBrowser' }
+if ($HandoffSession -ne [Guid]::Empty) { $arguments += @('-HandoffSession', $HandoffSession.ToString()) }
 $window = Start-Process -FilePath $powershell -ArgumentList $arguments -WorkingDirectory $base -WindowStyle Hidden -PassThru
+if ($HandoffSession -ne [Guid]::Empty) {
+    # The updating process checks the new window's progress file.
+    exit 0
+}
 $deadline = [DateTime]::UtcNow.AddMinutes(3)
 while (!$window.HasExited -and [DateTime]::UtcNow -lt $deadline) {
     Start-Sleep -Milliseconds 800

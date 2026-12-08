@@ -263,7 +263,10 @@ try {
   await stop();
   assert.ok(!existsSync(path.join(data, "launcher.lock")));
   passed("Q 정상 종료·실행 잠금 해제");
-  await start(target, port);
+  const nativeProgress = path.join(work, "native-progress.jsonl");
+  const nativeControl = path.join(work, "native-stop.request");
+  await start(target, port, ["--progress-file", nativeProgress, "--control-file", nativeControl,
+    "--native-exit-prompt", "--native-logout-handoff"]);
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.ok(!captured.includes("임시 비밀번호:"));
   context = await browser.newContext();
@@ -312,14 +315,28 @@ try {
     assert.ok(!existsSync(path.join(data, "launcher.lock")));
     child = undefined;
   }
-  await exitUsing(() => choices.getByRole("button", { name: "저장 후 닫기", exact: true }).click());
+  await choices.getByRole("button", { name: "저장 후 닫기", exact: true }).click();
+  await page.getByRole("heading", { name: "로그아웃했습니다" }).waitFor();
+  assert.ok(await page.getByText(/실행기에서 ‘프로그램 종료’를 누르세요/).isVisible());
+  assert.equal((await page.evaluate(() => window.appBridge.getSession())).data, null);
+  const lastNativeStatus = () => {
+    const records = readFileSync(nativeProgress, "utf8");
+    return JSON.parse(records.slice(0, records.lastIndexOf("\n")).split("\n").at(-1)).status;
+  };
+  for (let attempt = 0; lastNativeStatus() !== "awaiting-exit" && attempt < 40; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(lastNativeStatus(), "awaiting-exit");
+  assert.equal(child.exitCode, null);
+  assert.ok(existsSync(path.join(data, "launcher.lock")));
+  await exitUsing(() => writeFileSync(nativeControl, "stop-after-logout", { flag: "wx" }));
   const backups = () => readdirSync(backupDir).filter(name => name.endsWith(".json"));
   assert.equal(backups().length, 1);
   const saved = JSON.parse(readFileSync(path.join(backupDir, backups()[0]), "utf8"));
   assert.equal(saved.purpose, "logout");
   assert.ok(saved.tables.employees && saved.tables.app_setting_entries);
   await context.close();
-  passed("로그아웃 세 선택·취소 후 세션 유지·백업 실패 후 재시도·실제 JSON 한 개와 종료");
+  passed("로그아웃 세 선택·취소와 백업 실패 후 세션 유지·JSON 한 개와 실행기 최종 종료");
 
   occupiedPort = createServer(socket => socket.end());
   await new Promise(resolve => occupiedPort.listen(0, "127.0.0.1", resolve));

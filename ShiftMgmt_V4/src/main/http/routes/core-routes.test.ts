@@ -41,7 +41,7 @@ describe("core-routes", () => {
     const manager = new SessionManager();
     const registry = new RouteRegistry(manager);
     registerCoreRoutes(registry, manager);
-    const requestApplicationExit = vi.fn();
+    const requestApplicationExit = vi.fn<() => "immediate" | "launcher">(() => "immediate");
     const context = {
       headers: {}, signal: new AbortController().signal, version: "test", dataDir: "test-data",
       dialogBridge: { showDialog: vi.fn(), dispose: vi.fn() }, requestApplicationExit
@@ -63,6 +63,15 @@ describe("core-routes", () => {
       expect(signOut).toHaveBeenCalledOnce();
       expect(requestApplicationExit).toHaveBeenCalledOnce();
       expect(prepare).toHaveBeenCalledWith(context.dataDir, true);
+
+      requestApplicationExit.mockReturnValueOnce("launcher");
+      prepare.mockResolvedValueOnce(undefined);
+      const launcherExit = await registry.dispatch("auth:sign-out", [{ closeApplication: true, backup: false }], context);
+      expect(launcherExit?.body).toEqual({ ok: true, data: { applicationClosed: false, launcherExitPending: true } });
+      expect(launcherExit?.setCookie).toContain("Max-Age=0");
+      expect(prepare).toHaveBeenLastCalledWith(context.dataDir, false);
+      expect(signOut).toHaveBeenCalledTimes(2);
+      expect(requestApplicationExit).toHaveBeenCalledTimes(2);
     } finally {
       vi.restoreAllMocks();
     }
