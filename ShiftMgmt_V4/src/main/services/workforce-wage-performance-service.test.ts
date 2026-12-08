@@ -1,26 +1,77 @@
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as intake from "./performance-file-intake-service";
 import { refreshPendingPerformanceForWageChanges } from "./workforce-wage-performance-service";
-import { prepareReturnedScheduleFixture, syncPreparedReturnedSchedule, testAdminSession } from "./performance-test-helpers";
+import { prepareReturnedScheduleFixture, syncPreparedReturnedSchedule, testAdminSession, type PreparedReturnedScheduleFixture } from "./performance-test-helpers";
 import { listStoredEmployees, listStoredEmployeesForSiteMonth, saveStoredEmployee } from "./employee-storage-service";
 import { listStoredEmployeeWageRates, saveStoredEmployeeWageRate } from "./employee-history-service";
 import { approvePerformanceFile } from "./performance-approval-flow-service";
 import { resetPerformanceApprovalStateForTest } from "./performance-approval-service";
 import { getStoredPerformanceFileDetail, resetPerformanceFileStorageForTest } from "./performance-file-storage-service";
 import { closeSqliteStorage, initializeSqliteStorage, getSqliteDatabase, resetSqliteStorageForTest } from "./sqlite-storage-service";
-import { saveStoredAppSettings } from "./app-settings-storage-service";
+import { getStoredAppSettingsSnapshot, saveStoredAppSettings } from "./app-settings-storage-service";
 import { listPerformanceOverview } from "./performance-management-service";
 import { restoreMissingMonthlySchedulesFromExportedPlans } from "./monthly-schedule-restore-service";
 import { listStoredMonthlySchedules } from "./monthly-schedule-storage-service";
 
 const roots: string[] = [];
-const prepare = async (templateVariant?:"sample1"|"sample2") => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-w06-")); roots.push(root);
-  const fixture = await prepareReturnedScheduleFixture({ rootDir: root,templateVariant });
+let sampleOne: { fixture: PreparedReturnedScheduleFixture; files: ReadonlyMap<string, Buffer> } | undefined;
+
+const copySampleOne = (rootDir: string, source: NonNullable<typeof sampleOne>): PreparedReturnedScheduleFixture => {
+  const origin = source.fixture;
+  const relocate = (file: string) => {
+    const relative = path.relative(origin.rootDir, file);
+    if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(".." + path.sep)) {
+      throw new Error("Unexpected path outside the schedule fixture");
+    }
+    return path.join(rootDir, relative);
+  };
+  const fixture = {
+    ...origin, rootDir, dbPath: relocate(origin.dbPath), userDataPath: relocate(origin.userDataPath),
+    pendingDir: relocate(origin.pendingDir), approvedDir: relocate(origin.approvedDir),
+    exportDir: relocate(origin.exportDir), exportedPath: relocate(origin.exportedPath), filePath: relocate(origin.filePath)
+  };
+  mkdirSync(fixture.userDataPath, { recursive: true });
+  mkdirSync(fixture.approvedDir, { recursive: true });
+  for (const [file, bytes] of source.files) {
+    const target = relocate(file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+  }
+  const { database } = initializeSqliteStorage({ dbPath: fixture.dbPath });
+  const { pendingDir, approvedDir, exportDir, userDataPath } = fixture;
+  const settings = getStoredAppSettingsSnapshot({ userDataPath });
+  saveStoredAppSettings({
+    ...settings,
+    pendingDir, approvedDir, scheduleExportDir: exportDir,
+    allowanceProposalExportDir: relocate(settings.allowanceProposalExportDir),
+    allowanceAttachment1ExportDir: relocate(settings.allowanceAttachment1ExportDir),
+    allowanceAttachment2ExportDir: relocate(settings.allowanceAttachment2ExportDir),
+    databaseBackupDir: relocate(settings.databaseBackupDir)
+  }, { userDataPath });
+  const updated = database.prepare("UPDATE schedule_plan_exports SET output_path = ? WHERE output_path = ?")
+    .run(fixture.exportedPath, origin.exportedPath);
+  expect(updated.changes).toBe(1);
+  return fixture;
+};
+
+const prepare = async (templateVariant: "sample1" | "sample2" = "sample1") => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-w06-"));
+  roots.push(root);
+  const fixture = templateVariant === "sample1" && sampleOne
+    ? copySampleOne(root, sampleOne)
+    : await prepareReturnedScheduleFixture({ rootDir: root, templateVariant });
+  if (templateVariant === "sample1" && !sampleOne) {
+    // Keep the actual exported and returned Excel bytes plus the pre-intake SQLite state.
+    // A closed connection flushes the database before independent cases copy it.
+    closeSqliteStorage();
+    const files = new Map([fixture.dbPath, fixture.exportedPath, fixture.filePath].map(file => [file, readFileSync(file)] as const));
+    sampleOne = { fixture: { ...fixture }, files };
+    initializeSqliteStorage({ dbPath: fixture.dbPath });
+  }
   const detail = await syncPreparedReturnedSchedule(fixture);
   const target = detail.entries.find(e => e.section === "overtime")!;
   const employee = listStoredEmployees().find(e => e.employeeCode === target.employeeCode)!;
