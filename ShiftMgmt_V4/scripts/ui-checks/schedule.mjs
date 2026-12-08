@@ -210,7 +210,10 @@ async function main() {
     };
     const closeNotice = async () => { await page.locator('#btn-notice-close').waitFor(); await page.click('#btn-notice-close'); await waitReady(); };
     const calendarTarget = async (id = 'new') => {
-      if (await page.locator('#tab-btn-calendar').count()) await page.click('#tab-btn-calendar');
+      const toolbar = page.locator('#schedule-toolbar-container');
+      if (!await toolbar.isVisible()) await page.locator('.header-workspace-tools').click();
+      const calendarTab = page.locator('#tab-btn-calendar');
+      if (await calendarTab.getAttribute('aria-selected') !== 'true') await calendarTab.click();
       await page.selectOption('#select-schedule-site', seedResult.mainSiteId); await page.fill('#input-schedule-year', '2026'); await page.locator('#input-schedule-year').press('Tab');
       await page.selectOption('#select-schedule-month', '5'); await waitReady(); await page.selectOption('#select-schedule-version', id); await waitReady();
     };
@@ -438,11 +441,71 @@ async function main() {
       expectedRejections.N12 = true;
     });
     await run('S17',async()=>{
+      await calendarTarget();
       await page.setViewportSize({width:1024,height:768});
-      await calendarTarget();await page.click('#btn-schedule-view-all');const teamNames=await page.locator('.schedule-team-select').evaluateAll(rows=>rows.map(r=>r.dataset.team));assert.deepEqual(teamNames,['A조','B조','C조','D조'],'each team appears once per site');assert.equal(await page.locator('.schedule-roster-row .col-sticky-1').count(),0,'no duplicated team label on person rows');const count=async()=>page.locator('.schedule-month-day[data-date="2026-05-05"] .schedule-day-count').innerText(),before=await count();const next=page.locator('#btn-schedule-roster-next');if(await next.isEnabled())await next.click();assert.equal(await count(),before,'sidebar page never limits month aggregation');
-      const holiday=page.locator('.schedule-month-day[data-date="2026-05-05"]');assert(await holiday.locator('.schedule-public-holiday-label').isVisible());assert((await holiday.getAttribute('aria-label')).includes('공휴일'));await holiday.focus();await page.keyboard.press('ArrowRight');assert.equal(await page.locator('.schedule-month-day:focus').getAttribute('data-date'),'2026-05-06');await page.keyboard.press('Enter');await page.waitForSelector('#schedule-day-modal');assert((await page.locator('#schedule-day-modal').innerText()).includes('전체'));await page.keyboard.press('Escape');assert.equal(await page.locator('.schedule-month-day:focus').getAttribute('data-date'),'2026-05-06');
+      await page.click('#btn-schedule-view-all');const teamNames=await page.locator('.schedule-team-select').evaluateAll(rows=>rows.map(r=>r.dataset.team));assert.deepEqual(teamNames,['A조','B조','C조','D조'],'each team appears once per site');assert.equal(await page.locator('.schedule-roster-row .col-sticky-1').count(),0,'no duplicated team label on person rows');const count=async()=>page.locator('.schedule-month-day[data-date="2026-05-05"] .schedule-day-count').innerText(),before=await count();const next=page.locator('#btn-schedule-roster-next');if(await next.isEnabled())await next.click();assert.equal(await count(),before,'sidebar page never limits month aggregation');
+      const cdp = await context.newCDPSession(page);
+      const checkHangulSearch = async (searchId, names) => {
+        const search = page.locator(searchId);
+        const name = (await names.first().innerText()).trim();
+        assert.match(name, /^[가-힣]/, 'search fixture has a Korean name');
+        const original = await search.elementHandle();
+        await search.focus();
+        const originalRows = await names.allTextContents();
+        const setComposition = text => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+        const hasOriginalFocus = () => original.evaluate(input => input.isConnected && document.activeElement === input);
+        for (const text of [name[0].normalize('NFD')[0], name[0]]) {
+          await setComposition(text);
+          assert(await hasOriginalFocus(), `${searchId} keeps the original input during Hangul composition`);
+          assert.equal(await search.inputValue(), text);
+          assert.deepEqual(await names.allTextContents(), originalRows, 'partial letters do not filter the roster');
+        }
+        await cdp.send('Input.insertText', { text: name });
+        assert(await hasOriginalFocus(), `${searchId} keeps focus when Hangul is committed`);
+        assert.equal(await search.inputValue(), name);
+        assert.deepEqual(await names.allTextContents(), [name], 'the committed name finds the selected employee');
+        await search.fill('');
+        const clearedRows = await names.allTextContents();
+        await setComposition('ㄱ');
+        await setComposition('');
+        assert(await hasOriginalFocus(), `${searchId} keeps focus when composition is canceled`);
+        assert.equal(await search.inputValue(), '');
+        assert.deepEqual(await names.allTextContents(), clearedRows);
+        await original.dispose();
+      };
+      const calendarLayout = () => page.evaluate(() => ['.schedule-staff-pane', '.schedule-month-pane'].map(selector => document.querySelector(selector).getBoundingClientRect().toJSON()));
+      const boundsBeforeSearch = await calendarLayout();
+      await checkHangulSearch('#schedule-staff-search', page.locator('.schedule-roster-row td'));
+      assert.deepEqual(await calendarLayout(), boundsBeforeSearch, 'Hangul composition and filtering preserve both calendar columns');
+      const detailButton = page.locator('#btn-schedule-person-detail');
+      const buttonStyles = await detailButton.evaluate(button => {
+        const original = document.documentElement.getAttribute('data-theme');
+        const colors = text => text.match(/\d+/g).slice(0, 3).map(Number);
+        const luminance = text => colors(text).map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+          .reduce((sum, linearValue, index) => sum + linearValue * [.2126, .7152, .0722][index], 0);
+        const settings = ['light', 'dark'].map(theme => {
+          document.documentElement.setAttribute('data-theme', theme);
+          const { backgroundColor, color } = getComputedStyle(button);
+          const backgroundLuminance = luminance(backgroundColor);
+          const contrast = (backgroundLuminance + .05) / (luminance(color) + .05);
+          return { theme, backgroundColor, color, backgroundLuminance, contrast, height: button.getBoundingClientRect().height, fits: button.clientWidth >= button.scrollWidth };
+        });
+        if (original === null) document.documentElement.removeAttribute('data-theme');
+        else document.documentElement.setAttribute('data-theme', original);
+        return settings;
+      });
+      for (const style of buttonStyles) {
+        assert(style.backgroundLuminance >= .6 && style.contrast >= 4.5, `${style.theme} detail button uses a light background with readable text`);
+        assert(style.height === 20 && style.fits, `${style.theme} detail button preserves original size`);
+      }
+      const holiday=page.locator('.schedule-month-day[data-date="2026-05-05"]');assert(await holiday.locator('.schedule-public-holiday-label').isVisible());assert((await holiday.getAttribute('aria-label')).includes('공휴일'));await holiday.focus();await page.keyboard.press('ArrowRight');assert.equal(await page.locator('.schedule-month-day:focus').getAttribute('data-date'),'2026-05-06');await page.keyboard.press('Enter');await page.waitForSelector('#schedule-day-modal');assert((await page.locator('#schedule-day-modal').innerText()).includes('전체'));
+      await checkHangulSearch('#schedule-day-search', page.locator('#schedule-day-modal .schedule-day-table tbody td:nth-child(2)'));
+      proof.scheduleSearch = { hangulInputs: ['roster', 'day'], buttonStyles };
+      await cdp.detach();
+      await page.keyboard.press('Escape');assert.equal(await page.locator('.schedule-month-day:focus').getAttribute('data-date'),'2026-05-06');
       const calendarBeforeSearch=await page.locator('.schedule-month-grid').innerText();
       await page.fill('#schedule-staff-search','존재하지않는사람');assert.equal(await page.locator('.schedule-roster-row').count(),0);assert.equal(await page.locator('.schedule-month-day').count(),31);assert(await page.locator('#btn-schedule-roster-next').isDisabled());
+      assert.deepEqual(await calendarLayout(), boundsBeforeSearch, 'an empty search preserves both calendar columns');
       assert.equal(await page.locator('.schedule-month-grid').innerText(),calendarBeforeSearch,'member search never limits calendar to matching individuals');assert.equal(await page.locator('.schedule-team-visible').count(),4,'team visibility controls remain available without member matches');
       await page.click('#btn-schedule-view-all');await page.locator('.schedule-team-select').last().click();assert.equal(await page.locator('.schedule-month-grid').innerText(),calendarBeforeSearch,'expanding membership does not change active teams');
       for(const team of ['B조','C조','D조'])await page.locator(`.schedule-team-visible[data-team="${team}"]`).uncheck();
@@ -468,6 +531,7 @@ async function main() {
       await page.getByRole('button',{name:'다음 달',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#schedule-reading-dialog')?.open&&document.querySelector('#schedule-reading-dialog h2')?.textContent.includes('6월'));await page.getByRole('button',{name:'이전 달',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#schedule-reading-dialog')?.open&&document.querySelector('#schedule-reading-dialog h2')?.textContent.includes('5월'));
       await page.keyboard.press('Escape');assert.equal(await page.locator('#schedule-reading-dialog').count(),0);assert.equal(await page.locator(':focus').getAttribute('id'),'btn-schedule-reading','focus returns to expansion control');
       const beforeWrites=take(await api('listMonthlySchedules'),'calendar writes').length;await page.getByRole('button',{name:'다음 달',exact:true}).click();await waitReady();assert.equal(await page.locator('#select-schedule-month').inputValue(),'6');assert.equal(await page.locator('.schedule-month-day').count(),30);await page.getByRole('button',{name:'이전 달',exact:true}).click();await waitReady();assert.equal(await page.locator('#select-schedule-month').inputValue(),'5');assert.equal(take(await api('listMonthlySchedules'),'calendar no-write').length,beforeWrites);await page.screenshot({path:path.join(capturesDir,'S17-calendar.png')});
+      if (!await page.locator('#btn-schedule-preview').isVisible()) await page.locator('.header-workspace-tools').click();
       const original=take(await api('listShiftPatterns',seedResult.mainSiteId),'calendar exception source').find(p=>p.id===seedResult.mainPatternId);take(await api('saveShiftPattern',{...original,holidayPolicy:{version:1,rules:{public:{mode:'off',excludedDutyCodes:[]}},dateExceptions:[{id:'ui04-calendar-exception',from:'2026-05-05',to:'2026-05-05',scope:'team',teamLabel:'A조',reason:'달력 반영 시험',dutyCode:'N',timing:{startTime:'21:00',endTime:'08:00',breakMinutes:60}},{id:'ui04-calendar-person-name',from:'2026-05-05',to:'2026-05-05',scope:'employee',employeeId:seedResult.mainEmployeeIds[0],reason:'주간 근무자 이름 확인',dutyCode:'D',timing:{startTime:'07:00',endTime:'19:00',breakMinutes:60}}]}}),'calendar exception fixture');await page.click('#btn-schedule-preview');await waitReady();await page.click('#btn-schedule-view-all');
       const assignedName=fixturePeople.find(e=>e.id===seedResult.mainEmployeeIds[0]).name,nightName=fixturePeople.find(e=>e.id===seedResult.mainEmployeeIds[4]).name;
       const dayWorker=page.locator('.schedule-month-day[data-date="2026-05-05"] .schedule-day-team[data-team="A조"][data-duty="D"] .schedule-day-names'),nightWorkers=page.locator('.schedule-month-day[data-date="2026-05-05"] .schedule-day-team[data-team="A조"][data-duty="N"] .schedule-day-names');

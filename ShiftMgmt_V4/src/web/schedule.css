@@ -703,6 +703,10 @@
 .schedule-month-arrow:disabled { opacity:.4; cursor:default; }
 .schedule-month-arrow .material-symbols-outlined { font-size:19px; }
 .schedule-person-detail-button { height:29px; padding:4px 8px; font-size:11px; border:1px solid #d9e2f3; border-radius:6px; background:#f6f8fd; color:#58709b; cursor:pointer; }
+.schedule-person-detail-button:enabled,
+:root[data-theme="dark"] #app .schedule-person-detail-button:enabled { background-color:#deeafd; border-color:#9eb4de; color:#263e73; }
+.schedule-person-detail-button:enabled:hover,
+:root[data-theme="dark"] #app .schedule-person-detail-button:enabled:hover { background-color:#d1e1f7; }
 .schedule-month-grid { display:flex; flex:1; min-height:0; min-width:0; flex-direction:column; }
 .schedule-month-weekdays { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); flex:0 0 29px; background:#fbfcfe; border-bottom:1px solid #e6ebf4; }
 .schedule-month-weekdays > div { display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:#8290a5; }

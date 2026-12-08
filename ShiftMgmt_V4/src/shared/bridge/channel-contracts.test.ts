@@ -82,9 +82,9 @@ describe("channel-contracts", () => {
     expect(getChannelContract("allowance:open-document-folder")).toMatchObject({
       guard: "session",
       dialog: "openPath",
-      usesDataDir: true
+      usesDataDir: false
     });
-    expect(dataDirCount).toBe(30);
+    expect(dataDirCount).toBe(29);
   });
 
   it("guards preset writes with existing planner permission", () => {

@@ -537,10 +537,10 @@ export class AllowanceHistoryView {
                     `<div class="allowance-file-item">
                       <span class="allowance-badge badge-locked">${f.label}</span><strong>${esc(f.name)}</strong>
                       <div class="allowance-document-path"><span>출력 당시 경로</span><code class="allowance-path-code">${esc(f.path)}</code></div>
-                      <button type="button" class="allowance-btn secondary btn-open-document-folder" data-export-id="${esc(e.id)}" data-document-kind="${f.kind}" aria-label="${f.label} 저장 폴더 열기"><span class="material-symbols-outlined" aria-hidden="true">folder_open</span>폴더 열기</button>
+                      <button type="button" class="allowance-btn secondary btn-open-document-folder" data-export-id="${esc(e.id)}" data-document-kind="${f.kind}" aria-label="${f.label} 출력 당시 폴더 열기"><span class="material-symbols-outlined" aria-hidden="true">folder_open</span>폴더 열기</button>
                       <button type="button" class="allowance-btn secondary btn-copy-path" data-copy-path="${esc(f.path)}" title="출력 당시 파일 경로 복사">경로 복사</button>
                       <div class="allowance-document-folder-actions">
-                        ${this.configureDocumentFolder ? `<button type="button" class="allowance-btn secondary" data-configure-document-folder="${f.kind}" aria-label="${f.label} 저장 폴더 설정">저장 폴더 설정</button>` : ""}
+                        ${this.configureDocumentFolder ? `<button type="button" class="allowance-btn secondary" data-configure-document-folder="${f.kind}" aria-label="${f.label} 다음 출력 폴더 설정">다음 출력 폴더 설정</button>` : ""}
                         <span class="allowance-copy-feedback" role="status" hidden></span>
                       </div>
                     </div>`
@@ -642,12 +642,11 @@ export class AllowanceHistoryView {
           const result = await window.appBridge!.openAllowanceDocumentFolder({ exportId: button.dataset.exportId!, documentKind: button.dataset.documentKind as AllowanceDocumentKind });
           if (!button.isConnected) return;
           if (feedback) {
-            const guidance = this.configureDocumentFolder
-              ? " 저장 폴더 설정에서 이 문서의 경로를 지정해 주세요."
-              : " 관리자에게 이 문서의 저장 폴더를 확인해 달라고 요청하세요.";
             feedback.textContent = result.ok
-              ? "현재 설정된 저장 폴더를 열었습니다."
-              : result.message + (result.errorCode === "ALLOWANCE_DOCUMENT_FOLDER_UNAVAILABLE" ? guidance : "");
+              ? "출력 당시 폴더를 열었습니다."
+              : result.message + (result.errorCode === "ALLOWANCE_DOCUMENT_FOLDER_UNAVAILABLE"
+                ? " 경로 복사로 원래 저장 위치를 확인해 주세요."
+                : "");
             feedback.classList.toggle("error", !result.ok);
           }
         } catch {

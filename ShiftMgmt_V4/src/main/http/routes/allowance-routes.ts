@@ -55,10 +55,10 @@ export const registerAllowanceRoutes = (
   registry: RouteRegistry,
   sessionManager: SessionManager,
 ): void => {
-  registry.register("allowance:open-document-folder", (args, context) => openAllowanceDocumentFolder(args[0] as AllowanceDocumentFolderInput, {
-    userDataPath: context.dataDir,
-    openFolder: async folder => (await context.dialogBridge.showDialog({ operation: "openPath", path: folder }, context.signal)).ok,
-  }));
+  registry.register("allowance:open-document-folder", (args, context) => openAllowanceDocumentFolder(
+    args[0] as AllowanceDocumentFolderInput,
+    async folder => (await context.dialogBridge.showDialog({ operation: "openPath", path: folder }, context.signal)).ok,
+  ));
   // 1. allowance:run-approved-calculation
   registry.register("allowance:run-approved-calculation", async (args, context) => {
     const input = args[0] as AllowanceApprovedCalculationInput;
