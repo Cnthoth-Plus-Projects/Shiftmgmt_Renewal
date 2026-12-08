@@ -2479,12 +2479,15 @@ export const writeAttachmentTwoWorkbook = async (input: {
   titleCell.alignment = { ...titleCell.alignment, wrapText: true };
   worksheet.getRow(1).height = Math.max(worksheet.getRow(1).height ?? 0, 32);
   worksheet.getCell("G2").value = formatProposalDateRange(input.workMonth);
-  clearCellRange(worksheet, {
+  const bodyRange = {
     startRow: dataStartRow,
     endRow: Math.max(worksheet.rowCount, 86),
     startColumn: 1,
     endColumn: 7
-  });
+  };
+  // The template's subtotal merges belong to its sample rows.
+  unmergeCellsInRange(worksheet, bodyRange);
+  clearCellRange(worksheet, bodyRange);
 
   let currentRow = dataStartRow;
   let runningIndex = 1;
@@ -2513,9 +2516,12 @@ export const writeAttachmentTwoWorkbook = async (input: {
       runningIndex += 1;
     });
 
+    mergeCellsWithContext(worksheet, `A${currentRow}:C${currentRow}`, {
+      documentKind: "별첨2 Excel",
+      feature: "근무지별 지급 요약",
+      section: "근무지 소계"
+    });
     worksheet.getCell(`A${currentRow}`).value = "소   계";
-    worksheet.getCell(`B${currentRow}`).value = "소   계";
-    worksheet.getCell(`C${currentRow}`).value = "소   계";
     worksheet.getCell(`D${currentRow}`).value = toNullableCellValue(departmentSubstitute);
     worksheet.getCell(`E${currentRow}`).value = toNullableCellValue(departmentOvertime);
     worksheet.getCell(`F${currentRow}`).value = toNullableCellValue(departmentHoliday);
@@ -2524,9 +2530,12 @@ export const writeAttachmentTwoWorkbook = async (input: {
     currentRow += 1;
   });
 
+  mergeCellsWithContext(worksheet, `A${currentRow}:C${currentRow}`, {
+    documentKind: "별첨2 Excel",
+    feature: "근무지별 지급 요약",
+    section: "전체 합계"
+  });
   worksheet.getCell(`A${currentRow}`).value = "합   계";
-  worksheet.getCell(`B${currentRow}`).value = "합   계";
-  worksheet.getCell(`C${currentRow}`).value = "합   계";
   worksheet.getCell(`D${currentRow}`).value = toNullableCellValue(
     input.rows.reduce((sum, row) => sum + row.substituteAmount, 0)
   );

@@ -445,10 +445,50 @@ async function main() {
       return {days:[14,31],pagination:[28,3],rangeRepeat:true,teamCopy:true,cancelAtomic:true,oneOuterUndo:true,actualPersistence:true};
     });
     await page.evaluate(()=>window.__T.clean());await enterSites();await page.click('#btn-sites-create');await page.fill('#wizard-site-name','상세 편집 확인');await page.click('#btn-wizard-next');await page.click('#btn-pattern-details');await page.locator('#sites-pattern-detail-modal input[aria-label="상세 반복 일수"]').fill('31');await page.click('#btn-detail-resize');
-    for(const viewport of [{width:1440,height:900},{width:1706,height:825}]){await page.setViewportSize(viewport);await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});const fit=await page.evaluate(()=>{const canvas=document.querySelector('.sites-detail-canvas'),tiles=[...document.querySelectorAll('.sites-detail-day')],modal=document.querySelector('#sites-pattern-detail-modal .workforce-modal-box');return{x:canvas.scrollWidth-canvas.clientWidth,tileCount:tiles.length,minWidth:Math.min(...tiles.map(e=>e.getBoundingClientRect().width)),overflow:tiles.some(e=>e.scrollWidth>e.clientWidth+1),bottom:modal.getBoundingClientRect().bottom,height:innerHeight};});assert(fit.x<=1&&!fit.overflow&&fit.minWidth>=90&&fit.bottom<=fit.height,JSON.stringify(fit));await page.screenshot({path:path.join(capturesDir,`D10-detail-${viewport.width}.png`)});}
+    const detailViewports = [
+      {width:1440,height:900}, {width:1706,height:825}, {width:1024,height:600}, {width:900,height:640}
+    ];
+    for(const viewport of detailViewports){await page.setViewportSize(viewport);await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});const fit=await page.evaluate(()=>{const canvas=document.querySelector('.sites-detail-canvas'),tiles=[...document.querySelectorAll('.sites-detail-day')],modal=document.querySelector('#sites-pattern-detail-modal .workforce-modal-box');return{x:canvas.scrollWidth-canvas.clientWidth,tileCount:tiles.length,minWidth:Math.min(...tiles.map(e=>e.getBoundingClientRect().width)),overflow:tiles.some(e=>e.scrollWidth>e.clientWidth+1),bottom:modal.getBoundingClientRect().bottom,height:innerHeight};});assert(fit.x<=1&&!fit.overflow&&fit.minWidth>=90&&fit.bottom<=fit.height,JSON.stringify(fit));await page.screenshot({path:path.join(capturesDir,`D10-detail-${viewport.width}.png`)});}
     await page.click('#btn-pattern-detail-cancel');await page.locator('.btn-edit-duty[data-idx="2"]').click();const time=page.locator('#sites-duty-editor-modal .duty-end');const old=await time.inputValue();await time.click();await page.waitForSelector('.ui-time-picker');
+    await page.waitForFunction(() => {
+      const popup = document.querySelector('.ui-time-picker');
+      if (!popup) return false;
+      const box = popup.getBoundingClientRect();
+      return box.left >= 0 && box.top >= 0 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1;
+    });
     await page.locator('.ui-time-picker .ui-time-hour').fill('8');await page.locator('.ui-time-picker .ui-time-minute').fill('7');await page.screenshot({path:path.join(capturesDir,'D10-time-picker.png')});await page.keyboard.press('Escape');assert.equal(await time.inputValue(),old,'Escape cancels time draft');assert(await page.locator('#sites-duty-editor-modal').isVisible(),'Escape does not close owning editor');await time.click();await page.locator('.ui-time-picker .ui-time-hour').fill('8');await page.locator('.ui-time-picker .ui-time-minute').fill('7');await page.getByRole('button',{name:'선택한 시간 적용',exact:true}).click();assert.equal(await page.locator('#sites-duty-editor-modal .duty-end').inputValue(),'08:07');await page.click('#btn-duty-apply');assert((await page.locator('.sites-palette-summary').innerText()).includes('08:07'));
-    await page.click('#cycle-start-date');assert(await page.locator('.ui-calendar-grid').isVisible(),'shared calendar intact');await page.keyboard.press('Escape');await page.click('#sel-sim-team');assert(await page.locator('.ui-listbox').isVisible(),'shared select intact');await page.keyboard.press('Escape');await page.click('#btn-wizard-cancel');await page.click('#btn-confirm-ok');return {...details,timePicker:{oddMinutes:'08:07',escapePreserved:true,changeApplied:true,dateSelectPreserved:true}};
+    const cycleDate = page.locator('#cycle-start-date');
+    const calendar = page.locator('.ui-calendar-grid');
+    await cycleDate.evaluate(field => {
+      const scroller = field.closest('.sites-pattern-workspace');
+      window.addEventListener('pointerdown', () => {
+        scroller.scrollTop += scroller.scrollTop > 0 ? -1 : 1;
+      }, {capture:true, once:true});
+    });
+    await cycleDate.click();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert(await calendar.isVisible(), 'queued workspace scroll must leave the calendar open');
+    await page.screenshot({path:path.join(capturesDir,'D10-compact-calendar.png')});
+    const scrollDelta = await cycleDate.evaluate(field => {
+      const scroller = field.closest('.sites-pattern-workspace');
+      const before = scroller.scrollTop;
+      scroller.scrollTop += before > 0 ? -32 : 32;
+      return scroller.scrollTop - before;
+    });
+    assert.notEqual(scrollDelta, 0, 'workspace actually scrolled after the calendar opened');
+    await calendar.waitFor({state:'hidden'});
+    await cycleDate.click();
+    await calendar.waitFor({state:'visible'});
+    await page.keyboard.press('Escape');
+    await page.click('#sel-sim-team');
+    await page.locator('.ui-listbox').waitFor({state:'visible'});
+    await page.keyboard.press('Escape');
+    await page.click('#btn-wizard-cancel');
+    await page.click('#btn-confirm-ok');
+    return {...details, detailViewports, timePicker:{
+      oddMinutes:'08:07', escapePreserved:true, changeApplied:true, dateSelectPreserved:true,
+      compactCalendarSurvivedQueuedScroll:true, closeOnActualScroll:true
+    }};
   });
 
   await checked('S23',async()=>{

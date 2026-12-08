@@ -2401,6 +2401,49 @@ describe("allowance-document-export-service", () => {
     expect(grandTotalFound).toBe(true);
   });
 
+  it("keeps sequence numbers, worksites and names on attachment2 rows that span template subtotals", async () => {
+    mkdirSync(testRoot, { recursive: true });
+    const outputPath = path.resolve(testRoot, "attachment2-over-template-subtotals.xlsx");
+    const firstSiteCount = 10;
+    const rows = Array.from({ length: 88 }, (_, index) => ({
+      ...createProposalExportRowForTest({
+        department: index < firstSiteCount ? "근무지A" : "근무지B",
+        amount: 1000 + index
+      }),
+      employeeName: "검수 인력 " + (index + 1)
+    }));
+    const sumAmounts = (items: ProposalExportRowForTest[]) =>
+      items.reduce((sum, row) => sum + row.totalAllowanceAmount, 0);
+    const totalAllowanceAmount = sumAmounts(rows);
+
+    await writeAttachmentTwoWorkbookForTest({
+      outputPath,
+      workMonth: "2026-05",
+      rows,
+      totalAllowanceAmount,
+      definition: getDefaultDocumentLayoutDefinition({ documentKind: "attachment2-xlsx" })
+    });
+
+    const { worksheet, merges } = await readWorkbookMerges(outputPath);
+    rows.forEach((row, index) => {
+      const rowNumber = index + 5 + (index < firstSiteCount ? 0 : 1);
+      expect(worksheet.getCell(rowNumber, 1).value).toBe(index + 1);
+      expect(worksheet.getCell(rowNumber, 2).value).toBe(row.department);
+      expect(worksheet.getCell(rowNumber, 3).value).toBe(row.employeeName);
+      expect(worksheet.getCell(rowNumber, 7).value).toBe(row.totalAllowanceAmount);
+    });
+    expect(merges).toContain("A3:A4");
+    expect([...merges].filter(range => /^A\d+:C\d+$/.test(range)).sort()).toEqual([
+      "A15:C15", "A94:C94", "A95:C95"
+    ]);
+    expect(worksheet.getCell("A15").value).toBe("소   계");
+    expect(worksheet.getCell("A94").value).toBe("소   계");
+    expect(worksheet.getCell("A95").value).toBe("합   계");
+    expect(worksheet.getCell("G15").value).toBe(sumAmounts(rows.slice(0, firstSiteCount)));
+    expect(worksheet.getCell("G94").value).toBe(sumAmounts(rows.slice(firstSiteCount)));
+    expect(worksheet.getCell("G95").value).toBe(totalAllowanceAmount);
+  });
+
   it("should exclude Pool, BP, and unassigned non-BP employees from allowance approval and document export, keeping only valid assigned employees (N5)", async () => {
     const fixture = await prepareReturnedScheduleFixture({
       rootDir: testRoot,

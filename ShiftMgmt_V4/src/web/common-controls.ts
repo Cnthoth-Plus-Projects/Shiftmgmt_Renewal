@@ -3,6 +3,7 @@
 export function installCommonControls(): void {
   let anchor: HTMLSelectElement | HTMLInputElement | null = null;
   let popup: HTMLDivElement | null = null;
+  let anchorBounds: DOMRect | null = null;
   let activeIndex = -1;
   let items: HTMLOptionElement[] = [];
   let month = new Date();
@@ -19,12 +20,13 @@ export function installCommonControls(): void {
     previous?.setAttribute("aria-expanded", "false");
     previous?.removeAttribute("aria-controls");
     previous?.removeAttribute("aria-activedescendant");
-    popup?.remove(); popup = null; anchor = null; items = [];
+    popup?.remove(); popup = null; anchor = null; anchorBounds = null; items = [];
     if (focus && previous?.isConnected && !previous.disabled) previous.focus();
   };
   const position = () => {
     if (!anchor || !popup) return;
     const r = anchor.getBoundingClientRect();
+    anchorBounds = r;
     const width = anchor instanceof HTMLSelectElement ? Math.max(180, r.width) : anchor.type === "time" ? 340 : 312;
     popup.style.width = `${Math.min(width, window.innerWidth - 24)}px`;
     popup.style.left = `${Math.max(12, Math.min(r.left, window.innerWidth - popup.offsetWidth - 12))}px`;
@@ -275,7 +277,15 @@ export function installCommonControls(): void {
   }, true);
   document.addEventListener("change", e => { if (e.target === anchor) close(); }, true);
   document.addEventListener("focusin", e => { if (popup && e.target !== anchor && e.target instanceof Node && !popup.contains(e.target)) close(); });
-  document.addEventListener("scroll", e => { if (popup && e.target instanceof Node && !popup.contains(e.target)) close(); }, true);
+  document.addEventListener("scroll", e => {
+    if (!anchor || !popup || !(e.target instanceof Node) || popup.contains(e.target)) return;
+    if (anchorBounds && e.target.contains(anchor)) {
+      const current = anchor.getBoundingClientRect();
+      // A queued scroll notification can arrive after the popup was positioned.
+      if (current.top === anchorBounds.top && current.left === anchorBounds.left) return;
+    }
+    close();
+  }, true);
   window.addEventListener("resize", () => close());
   new MutationObserver(records => {
     if (anchor && (!anchor.isConnected || anchor.matches(":disabled") || records.some(r => r.type === "childList" && anchor?.contains(r.target)))) close();
