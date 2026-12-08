@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, 
 import { pathToFileURL } from "node:url";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 const roots: string[] = [];
 const verifier = path.resolve("scripts/verify-windows-package.mjs");
@@ -345,27 +345,66 @@ describe("Installed startup automatic updates", () => {
     expect((await u.runUpdatedLauncher({ root: path.join(f.root, "missing"), cache: f.cache }, { timeoutMs: 1000, log: vi.fn() })).started).toBe(false);
   });
 
-  it.each(["../escape.txt", "ShiftMgmt-1.0.5-win-x64/../../escape.txt", "ShiftMgmt-1.0.5-win-x64/dir/../escape.txt", "other-root/file.txt", "ShiftMgmt-1.0.5-win-x64/CON.txt", "ShiftMgmt-1.0.5-win-x64\\..\\..\\escape.txt"])("rejects unsafe archive member %s before extraction", async member => {
-    const u = await loadUpdater(), f = fixture(), zip = path.join(f.root, "unsafe.zip"), dest = path.join(f.root, "unpacked");
-    const script = String.raw`Add-Type -AssemblyName System.IO.Compression.FileSystem; $z=[IO.Compression.ZipFile]::Open($env:SM_TEST_ZIP,'Create');try{$e=$z.CreateEntry($env:SM_TEST_ENTRY);$s=New-Object IO.StreamWriter($e.Open());$s.Write('unsafe');$s.Dispose()}finally{$z.Dispose()}`;
-    const made = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { env: { ...process.env, SM_TEST_ZIP: zip, SM_TEST_ENTRY: member }, windowsHide: true, encoding: "utf8" });
+});
+
+describe("Windows update archive validation", () => {
+  const expectedPackage = "ShiftMgmt-1.0.5-win-x64";
+  const unsafeMembers = ["../escape.txt", "ShiftMgmt-1.0.5-win-x64/../../escape.txt", "ShiftMgmt-1.0.5-win-x64/dir/../escape.txt", "other-root/file.txt", "ShiftMgmt-1.0.5-win-x64/CON.txt", "ShiftMgmt-1.0.5-win-x64\\..\\..\\escape.txt"];
+  let archiveRoot: string;
+
+  beforeAll(() => {
+    archiveRoot = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-zip-test-"));
+    // Prepare the same inputs in one native process. Each case independently calls the real extractor.
+    const entries = unsafeMembers.map(name => ({ name, contents: "unsafe" }));
+    entries.push({ name: expectedPackage + "/VERSION", contents: "1.0.5" });
+    const script = String.raw`$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$entries = ConvertFrom-Json -InputObject $env:SM_TEST_ENTRIES
+for ($i = 0; $i -lt $entries.Count; $i++) {
+  $file = Join-Path $env:SM_TEST_ARCHIVE_ROOT ($i.ToString() + '.zip')
+  $zip = [IO.Compression.ZipFile]::Open($file, 'Create')
+  try {
+    $writer = New-Object IO.StreamWriter($zip.CreateEntry($entries[$i].name).Open())
+    try { $writer.Write($entries[$i].contents) } finally { $writer.Dispose() }
+  } finally { $zip.Dispose() }
+}`;
+    const made = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      env: { ...process.env, SM_TEST_ARCHIVE_ROOT: archiveRoot, SM_TEST_ENTRIES: JSON.stringify(entries) },
+      windowsHide: true, encoding: "utf8"
+    });
     expect(made.status, made.stderr).toBe(0);
-    expect(() => u.unpackUpdateZip(zip, dest, "ShiftMgmt-1.0.5-win-x64")).toThrow(); expect(existsSync(dest)).toBe(false);
+  });
+
+  afterAll(() => {
+    if (archiveRoot) rmSync(archiveRoot, { recursive: true, force: true });
+  });
+
+  it.each(unsafeMembers.map((member, index) => [member, index] as const))("rejects unsafe archive member %s before extraction", async (_member, index) => {
+    const updater = await loadUpdater();
+    const zip = path.join(archiveRoot, index + ".zip");
+    const destination = path.join(archiveRoot, "rejected-" + index);
+    expect(() => updater.unpackUpdateZip(zip, destination, expectedPackage)).toThrow();
+    expect(existsSync(destination)).toBe(false);
   });
 
   it("extracts a valid archive through the actual Windows reader", async () => {
-    const u = await loadUpdater(), f = fixture(), zip = path.join(f.root, "valid.zip"), dest = path.join(f.root, "unpacked");
-    const script = String.raw`Add-Type -AssemblyName System.IO.Compression.FileSystem; $z=[IO.Compression.ZipFile]::Open($env:SM_TEST_ZIP,'Create');try{$e=$z.CreateEntry('ShiftMgmt-1.0.5-win-x64/VERSION');$s=New-Object IO.StreamWriter($e.Open());$s.Write('1.0.5');$s.Dispose()}finally{$z.Dispose()}`;
-    const made = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { env: { ...process.env, SM_TEST_ZIP: zip }, windowsHide: true, encoding: "utf8" });
-    expect(made.status, made.stderr).toBe(0); u.unpackUpdateZip(zip, dest, "ShiftMgmt-1.0.5-win-x64");
-    expect(readFileSync(path.join(dest, "ShiftMgmt-1.0.5-win-x64/VERSION"), "utf8")).toBe("1.0.5");
+    const updater = await loadUpdater();
+    const zip = path.join(archiveRoot, unsafeMembers.length + ".zip");
+    const destination = path.join(archiveRoot, "unpacked");
+    updater.unpackUpdateZip(zip, destination, expectedPackage);
+    expect(readFileSync(path.join(destination, expectedPackage, "VERSION"), "utf8")).toBe("1.0.5");
   });
 
   it("accepts the backslash entries produced by Windows Compress-Archive", async () => {
-    const u = await loadUpdater(), f = fixture(), source = path.join(f.root, "ShiftMgmt-1.0.5-win-x64"), zip = path.join(f.root, "windows.zip"), dest = path.join(f.root, "unpacked");
+    const updater = await loadUpdater();
+    const root = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-compress-test-"));
+    roots.push(root);
+    const source = path.join(root, expectedPackage);
+    const zip = path.join(root, "windows.zip"), dest = path.join(root, "unpacked");
     mkdirSync(source); writeFileSync(path.join(source, "VERSION"), "1.0.5");
     const made = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Compress-Archive -LiteralPath $env:SM_TEST_SOURCE -DestinationPath $env:SM_TEST_ZIP"], { env: { ...process.env, SM_TEST_SOURCE: source, SM_TEST_ZIP: zip }, windowsHide: true, encoding: "utf8" });
-    expect(made.status, made.stderr).toBe(0); u.unpackUpdateZip(zip, dest, "ShiftMgmt-1.0.5-win-x64");
-    expect(readFileSync(path.join(dest, "ShiftMgmt-1.0.5-win-x64/VERSION"), "utf8")).toBe("1.0.5");
+    expect(made.status, made.stderr).toBe(0);
+    updater.unpackUpdateZip(zip, dest, expectedPackage);
+    expect(readFileSync(path.join(dest, expectedPackage, "VERSION"), "utf8")).toBe("1.0.5");
   });
 });

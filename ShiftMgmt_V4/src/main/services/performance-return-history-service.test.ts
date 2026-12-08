@@ -132,9 +132,14 @@ describe("approval cancellation archive through actual Excel intake", () => {
   });
 
   it("round-trips complete cancellation bytes in JSON3; rejects corruption and dangling archived references before replacement", async () => {
-    const { fixture, detail } = await prepare(); expect((await performReturn(fixture, detail.id)).ok).toBe(true);
+    const { fixture, detail } = await prepare();
+    const migrationInput = {
+      userDataPath: fixture.userDataPath,
+      env: { ...process.env, DATABASE_PATH: fixture.dbPath }
+    };
+    expect((await performReturn(fixture, detail.id)).ok).toBe(true);
     const before = JSON.parse(JSON.stringify(historyRows()));
-    const backup = await runDatabaseBackupNow({ userDataPath: fixture.userDataPath });
+    const backup = await runDatabaseBackupNow(migrationInput);
     expect(backup.schemaVersion).toBe("3"); expect(backup.tableCount).toBe(43);
     const payload = JSON.parse(readFileSync(backup.jsonBackupPath, "utf8"));
     for (const corrupt of ["hash", "calculation", "approval-entry"]) {
@@ -142,10 +147,19 @@ describe("approval cancellation archive through actual Excel intake", () => {
       if (corrupt === "hash") row.snapshot_sha256 = "0".repeat(64);
       else { const snapshot = JSON.parse(row.snapshot_json); if (corrupt === "calculation") snapshot.tables.allowance_calculations[0].performance_approval_id = "missing"; else snapshot.tables.performance_approvals[0].entry_id = "unrelated-entry"; row.snapshot_json = JSON.stringify(snapshot); row.snapshot_sha256 = createHash("sha256").update(row.snapshot_json).digest("hex"); }
       const file = path.join(fixture.rootDir, "corrupt-" + corrupt + ".json"); writeFileSync(file, JSON.stringify(modified));
-      expect(checkDatabaseMigrationRequirements({ userDataPath: fixture.userDataPath, backupFilePath: file }).isReady).toBe(false); expect(JSON.parse(JSON.stringify(historyRows()))).toEqual(before);
+      expect(checkDatabaseMigrationRequirements({ ...migrationInput, backupFilePath: file }).isReady).toBe(false); expect(JSON.parse(JSON.stringify(historyRows()))).toEqual(before);
     }
-    const preview = previewDatabaseMigrationUpdate({ userDataPath: fixture.userDataPath, backupFilePath: backup.jsonBackupPath });
-    await runDatabaseMigrationUpdate({ userDataPath: fixture.userDataPath, backupFilePath: backup.jsonBackupPath, backupSha256: preview.backupSha256, previewToken: preview.previewToken, confirmationText: "교체" });
+    // Remove the archived event from the isolated target so the round trip must restore it.
+    expect(database().prepare("DELETE FROM performance_return_history").run().changes).toBe(1);
+    expect(historyRows()).toHaveLength(0);
+    const restoreInput = { ...migrationInput, backupFilePath: backup.jsonBackupPath };
+    const preview = previewDatabaseMigrationUpdate(restoreInput);
+    await runDatabaseMigrationUpdate({
+      ...restoreInput,
+      backupSha256: preview.backupSha256,
+      previewToken: preview.previewToken,
+      confirmationText: "교체"
+    });
     expect(JSON.parse(JSON.stringify(historyRows()))).toEqual(before); expect(listPerformanceReturnHistoryForFile(detail.id)).toHaveLength(1);
   });
 });
