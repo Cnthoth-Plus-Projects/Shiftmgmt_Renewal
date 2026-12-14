@@ -4,6 +4,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { verifyUpgradeContract } from "./lib/upgrade-compatibility.mjs";
 import { listPackageFiles, sha256, verifyPackage } from "./verify-windows-package.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -84,7 +86,8 @@ try {
     return { path: member, bytes: bytes.length, sha256: sha256(bytes) };
   });
   const sourceCommit = git(["rev-parse", "HEAD"]);
-  const autoUpdate = { protocolVersion: 1, dataCompatibility: sha256(Buffer.from(readFileSync(path.join(root, "src/main/services/sqlite-storage-service.ts"), "utf8").replace(/\r\n/g, "\n"))) };
+  const { migrateDatabase } = createRequire(import.meta.url)(path.join(stage, "dist/server/main/services/sqlite-storage-service.js"));
+  const { autoUpdate, fullSchema } = verifyUpgradeContract(migrateDatabase);
   const manifest = { schemaVersion: 1, version, platform: "win32", arch: "x64", nodeVersion: process.version, sourceCommit, autoUpdate, files };
   writeFileSync(path.join(stage, "PACKAGE_MANIFEST.json"), JSON.stringify(manifest, null, 2) + "\n");
   verifyPackage(stage);
@@ -98,7 +101,7 @@ try {
   writeFileSync(path.join(output, "RELEASE_MANIFEST.json"), JSON.stringify(releaseManifest, null, 2) + "\n");
   writeFileSync(path.join(output, "RELEASE_NOTES.md"), releaseMarkdown);
   writeFileSync(path.join(output, "SHA256SUMS.txt"), `${sha256(zipBytes)}  ${path.basename(zipPath)}\n`);
-  writeFileSync(path.join(output, "BUILD_RECEIPT.json"), JSON.stringify({ version, sourceCommit, productTree: git(["rev-parse", "HEAD:ShiftMgmt_V4"]), nodeVersion: process.version, nodeSha256: official, lockSha256: sha256(readFileSync(path.join(root, "package-lock.json"))), files: files.length, zip: path.basename(zipPath), zipBytes: zipBytes.length, zipSha256: sha256(zipBytes), builtAt: new Date().toISOString() }, null, 2) + "\n");
+  writeFileSync(path.join(output, "BUILD_RECEIPT.json"), JSON.stringify({ version, sourceCommit, fullSchema, dataCompatibility: autoUpdate.dataCompatibility, productTree: git(["rev-parse", "HEAD:ShiftMgmt_V4"]), nodeVersion: process.version, nodeSha256: official, lockSha256: sha256(readFileSync(path.join(root, "package-lock.json"))), files: files.length, zip: path.basename(zipPath), zipBytes: zipBytes.length, zipSha256: sha256(zipBytes), builtAt: new Date().toISOString() }, null, 2) + "\n");
   console.log(`5/5 PACKAGE_BUILT ${zipPath}\nSHA256 ${sha256(zipBytes)}`);
 } finally {
   const temporaryRoot = path.resolve(os.tmpdir()) + path.sep;

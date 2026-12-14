@@ -9,6 +9,58 @@ import {
   resetSqliteStorageForTest
 } from "./sqlite-storage-service";
 
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import { migrateDatabase } from "./sqlite-storage-service";
+
+describe("1.0.25 → 1.0.26 자료 호환", () => {
+  it("accepts just the reviewed nullable extension, rejecting unrelated schema edits", async () => {
+    const {verifyUpgradeContract}=await import(pathToFileURL(path.resolve("scripts/lib/upgrade-compatibility.mjs")).href);
+    expect(verifyUpgradeContract(migrateDatabase).autoUpdate.dataCompatibility)
+      .toBe("bdfa71284c4ffca66bb90048718025d3da19785b0bcfd9deecbb0d0950cca760");
+    expect(()=>verifyUpgradeContract((db:DatabaseSync)=>{
+      migrateDatabase(db);db.exec("ALTER TABLE sites ADD COLUMN unrelated TEXT");
+    })).toThrow("호환");
+  });
+  it.each([true,false])("preserves the old database and verifies a single snapshot, blocked=%s",blocked=>{
+    const root=mkdtempSync(path.join(tmpdir(),"shiftmgmt-roster-migration-"));
+    const dbPath=path.join(root,"data.sqlite");
+    const noExtension=(db:DatabaseSync)=>!db.prepare("PRAGMA table_info(monthly_schedules)").all().some(row=>row.name==="simulation_json");
+    try {
+      const source=new DatabaseSync(dbPath);
+      migrateDatabase(source);
+      source.exec("ALTER TABLE monthly_schedules DROP COLUMN simulation_json");
+      source.exec("INSERT INTO monthly_schedules VALUES ('old','site','2026-03','cycle','date','planner',NULL)");
+      source.close();
+      if (blocked) {
+        writeFileSync(path.join(root,"backups"),"busy");
+        expect(()=>initializeSqliteStorage({dbPath})).toThrow("백업");
+        const old=new DatabaseSync(dbPath,{readOnly:true});
+        try {expect(noExtension(old)).toBe(true);}finally{old.close();}
+        return;
+      }
+      for(let i=0;i<2;i++){
+        const db=initializeSqliteStorage({dbPath}).database;
+        expect(db.prepare("SELECT id,simulation_json FROM monthly_schedules").all()).toEqual([{id:"old",simulation_json:null}]);
+        closeSqliteStorage();
+      }
+      const dir=path.join(root,"backups","upgrades");
+      const files=readdirSync(dir);
+      expect(files).toHaveLength(1);
+      const copy=new DatabaseSync(path.join(dir,files[0]),{readOnly:true});
+      try{
+        expect(noExtension(copy)).toBe(true);
+        expect(copy.prepare("SELECT id FROM monthly_schedules").all()).toEqual([{id:"old"}]);
+      }finally{copy.close();}
+    } finally {
+      closeSqliteStorage();
+      rmSync(root,{recursive:true,force:true});
+    }
+  });
+});
+
 describe("sqlite-storage-service", () => {
   it("should initialize the sqlite file and apply runtime tables", () => {
     const dbPath = path.resolve(process.cwd(), "artifacts", "tests", "sqlite-storage.test.sqlite");

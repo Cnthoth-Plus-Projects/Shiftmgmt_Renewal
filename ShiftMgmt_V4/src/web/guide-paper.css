@@ -1,0 +1,65 @@
+/* Shared by the editor, the in-app reader, window.print and Chrome PDF export. */
+.gd-print, .gd-panel {
+  --text: #172f4d; --text-sub: #42566f; --text-muted: #42566f; --surface:#fff;
+  --theme-raised: #eef5fd; --line:#d2dfef; --theme-hover:#f4f8ff;
+  --theme-input: #fff; --bg:#f4f7fb; --accent:#204fa1; color-scheme: light;
+}
+.pg-sheet {
+  color: #203853; font: 400 16px/1.65 Pretendard, "Malgun Gothic", sans-serif;
+  word-break: keep-all; overflow-wrap: anywhere; text-align: left; min-width: 0;
+}
+.pg-sheet * { box-sizing:border-box; }
+.pg-sheet header,.pg-sheet footer {display:none}
+.pg-sheet .pg-chapter,.gd-subject {color:#165da9;font-size:15px;font-weight:700;margin:0 0 9px}
+.gd-prose :is(div,h2,h3,h4,p,ol,ul,pre,blockquote,aside,table) {margin:0 0 .78em;padding:0;}
+.gd-prose :is(h2,h3,h4,caption) {color:#112d50;font-weight:700;line-height:1.36;break-after:avoid;}
+.gd-prose h2,.gd-prose h3 {font-size:1.53em; letter-spacing:-.03em;margin-bottom:.44em}
+.gd-prose h4,.gd-prose caption {font-size:1.09em;text-align:left;margin-bottom:.38em}
+.gd-prose .pg-lead {font-size:1.04em;margin-bottom:1.05em}
+.gd-prose b,.gd-prose strong {font-weight:700}
+.gd-prose ol,.gd-prose ul {padding-left:1.52em;list-style:disc outside;display:block;}
+.gd-prose ol {list-style-type:decimal}
+.gd-prose li {display:list-item; margin:0 0 .52em;padding-left:.18em}
+.gd-prose li::marker {font-weight:700;color:#20578c}
+.gd-prose li>div {margin:0}
+.gd-prose pre {white-space:pre-wrap}
+.gd-prose blockquote,.gd-prose .pg-result,.gd-prose aside {
+  font-size:.96em;padding:.84em 1.03em;border-radius:7px;background:#edf6ff; border-left:3px solid #3879bd;
+}
+.gd-prose aside {background:#fff7e8;color:#654212;border-color:#d18a20;margin-top:1.1em}
+.gd-prose aside p,.gd-prose .pg-result p {margin:.23em 0 0}
+.gd-prose mark {background:#d6f1ff;color:#084778;font-weight:700;border-radius:4px;padding:1px 4px}
+.gd-prose a {color:#145eb1;text-underline-offset:3px;text-decoration:underline;cursor:pointer;font-weight:600}
+.gd-prose table {width:100%;max-width:100%;border-collapse:collapse;font-size:.94em;line-height:1.43;margin:1em 0;}
+.gd-prose :is(th,td) {padding:.58em .66em;border:1px solid #d2dfef; text-align:left;word-break:normal;overflow-wrap:anywhere;vertical-align:middle;}
+.gd-prose th {font-weight:700;background:#f5f9fe;color:#123456}
+.gd-prose thead th {background:#edf5ff;color:#16569c}
+.gd-prose tr,.gd-prose img {break-inside:avoid}
+.gd-prose img {display:block;max-width:100%;max-height:205mm;object-fit:contain;margin:.5em auto}
+.gd-prose hr {border:none;border-top:1px solid #c9d8e6;margin:1em 0}
+.gd-prose :last-child {margin-bottom:0}
+@media screen {body > .gd-print {display:none}}
+@media print {
+  @page local-guide {size:A4;margin:13mm 15mm}
+  html:has(.gd-print),body:has(> .gd-print),body.gd-print {
+    display:block!important;width:auto!important; height:auto!important;overflow:visible!important;
+    background:white!important;margin:0!important;padding:0!important;
+  }
+  body:has(> .gd-print)>:not(.gd-print),body:has(> .gd-print) dialog::backdrop {display:none!important}
+  .gd-print {page:local-guide;print-color-adjust:exact;font-family:Pretendard,sans-serif;}
+  .gd-print .pg-sheet {display:block;line-height:1.53;height:auto;overflow:visible}
+  .gd-print .pg-sheet+.pg-sheet {break-before:page}
+  .gd-print .pg-sheet header,.gd-print .pg-sheet footer {
+    display:flex;align-items:center;justify-content:space-between;gap:1em;color:#375d80;
+    font:400 13px/1.4 Pretendard,sans-serif;
+  }
+  .gd-print .pg-sheet header {padding-bottom:9px;border-bottom:3px solid #246eb6;margin-bottom:18px;break-after:avoid}
+  .gd-print .pg-sheet header span:first-child {font-weight:700;white-space:nowrap}
+  .gd-print .pg-sheet footer {padding-top:9px;margin-top:20px;border-top:1px solid #d2dfef;break-before:avoid}
+  .gd-print .pg-sheet footer b {white-space:nowrap}
+  .gd-print .pg-chapter {font-size:15px;break-after:avoid;}
+  .gd-print .gd-prose :is(aside,blockquote,.pg-result) {break-inside:avoid}
+  .gd-print .gd-prose :is(p,li) {orphans:2;widows:2}
+  .gd-print .gd-prose img {max-height:190mm;}
+  .gd-print .gd-prose table {table-layout:fixed;}
+}

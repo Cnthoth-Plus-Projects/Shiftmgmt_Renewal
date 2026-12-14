@@ -1156,6 +1156,9 @@ describe("performance-approval-flow-service", () => {
     }
     worksheet.getCell("BA35").value = "2026-03-04";
     worksheet.getCell("BA34").value = null;
+    // Removing the fill alone no longer cancels the March 1 holiday in the registered calendar.
+    // This return explicitly has no work in that slot. Only March 4 is disjoint from the approved file.
+    worksheet.getCell("AL12").value = "휴무";
     worksheet.eachRow(row => row.eachCell(cell => {
       if (cell.fill?.type === "pattern" && cell.fill.fgColor?.argb === "FFFFD1D1") {
         cell.fill = {type: "pattern", pattern: "solid", fgColor: {argb: "FFFFFFFF"}};
@@ -1165,6 +1168,7 @@ describe("performance-approval-flow-service", () => {
     const secondDetail = await syncPreparedReturnedSchedule(fixture);
 
     expect(secondDetail.id).not.toBe(firstDetail.id);
+    expect(secondDetail.alerts.some(alert => alert.message.includes("2026-03-01") && alert.message.includes("휴일 색"))).toBe(true);
     expect(secondDetail.entries).toHaveLength(1);
     expect(secondDetail.entries[0]?.workDate).toBe("2026-03-04");
     expect(listPerformanceApprovalHistory().filter(record => record.fileId === firstDetail.id)).toHaveLength(firstDetail.entries.length);

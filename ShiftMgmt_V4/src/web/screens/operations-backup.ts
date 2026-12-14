@@ -136,7 +136,7 @@ export class OperationsBackupRunner {
     const restoreBox = el("div", "restore-card");
     restoreBox.appendChild(el("h5", "card-subtitle", "JSON 마이그레이션 파일로 DB 교체"));
     restoreBox.appendChild(
-      el("p", "card-desc", "검증된 JSON 백업 파일을 읽어 현재 데이터베이스 테이블을 안전하게 교체합니다. 교체 전 자동 백업이 수행됩니다.")
+      el("p", "card-desc", "복원 전 현재 자료를 자동으로 백업합니다. 편집한 가이드와 저장한 시뮬레이션 안은 백업에 같은 항목이 있을 때만 교체합니다.")
     );
 
     // 파일 선택/입력

@@ -1529,8 +1529,8 @@ describe("database-migration-service", () => {
     expect(getSqliteDatabase()!.prepare("SELECT * FROM performance_return_history").all()).toEqual([]);
   });
 
-  // --- C02: 43표 495열 전체 계약 정합성 및 타입/NULL 엄격 검증 (§4.2, §4.5) ---
-  it("C02: should verify 43 tables / 495 columns contract against isolated DB PRAGMA table_info", async () => {
+  // --- C02: 43표 496열 전체 계약 정합성 및 타입/NULL 엄격 검증 (§4.2, §4.5) ---
+  it("C02: should verify 43 tables / 496 columns contract against isolated DB PRAGMA table_info", async () => {
     const inspectDbDir = path.resolve(testRoot, "pragma-inspect");
     mkdirSync(inspectDbDir, { recursive: true });
     const inspectDbPath = path.resolve(inspectDbDir, "inspect.sqlite");
@@ -1566,9 +1566,13 @@ describe("database-migration-service", () => {
       }
     }
 
-    // 42표 487열, TEXT 408, INTEGER 73, REAL 6, 명시적 NOT NULL 289 실측 일치 단언
-    expect(totalCols).toBe(495);
-    expect(textCols).toBe(416);
+    // 기존 495열에 시뮬레이션 내역을 저장하는 선택 TEXT 열 하나만 추가한다.
+    expect(schemaInfo.monthly_schedules.map(c=>c.name)).toEqual([
+      "id","site_id","schedule_month","pattern_id","generated_at","generated_by","template_version_id","simulation_json"
+    ]);
+    expect(schemaInfo.monthly_schedules.at(-1)).toMatchObject({name:"simulation_json",type:"TEXT",notnull:0});
+    expect(totalCols).toBe(496);
+    expect(textCols).toBe(417);
     expect(intCols).toBe(73);
     expect(realCols).toBe(6);
     expect(notNullCols).toBe(297);
@@ -1600,17 +1604,20 @@ describe("database-migration-service", () => {
       }
     }
 
-    const tmpFixturePath = path.resolve(testRoot, "contract-check-fixture.json");
-    const writeFixture = (obj: Record<string, unknown[]>) => {
-      writeFileSync(tmpFixturePath, JSON.stringify({
-        schemaVersion: 3,
-        sourceType: "sqlite-json",
-        createdAt: new Date().toISOString(),
-        tables: obj
+    // Windows에서 파일 하나를 매번 덮어쓰고 즉시 다시 열 때 발생하는 지연을 피한다.
+    // 실제 JSON 파일과 공개 복원 검사를 모든 사례에 그대로 사용한다.
+    const cases: Array<() => void> = [];
+    const dir = path.join(testRoot, "contract-check");
+    mkdirSync(dir, { recursive: true });
+    const stage = (obj: Record<string, unknown[]>, verify: (result: ReturnType<typeof checkDatabaseMigrationRequirements>) => void) => {
+      const backupFilePath = path.join(dir, `${cases.length}.json`);
+      writeFileSync(backupFilePath, JSON.stringify({
+        schemaVersion: 3, sourceType: "sqlite-json", createdAt: new Date().toISOString(), tables: obj
       }));
+      cases.push(() => verify(checkDatabaseMigrationRequirements({ backupFilePath })));
     };
 
-    // 42개 표 487개 열 각각에 대해 타입 위반 및 NOT NULL 위반 검사
+    // 각 표와 열의 타입 및 NOT NULL 위반 검사
     for (const t of tables) {
       if (t === "app_setting_entries") continue; // 업무 설정은 전용 테스트로 검증
 
@@ -1634,50 +1641,43 @@ describe("database-migration-service", () => {
       const withRow = (row: Record<string, unknown>) => ({ ...baseTables, [t]: [row, ...baseTables[t].slice(1)] });
 
       // 1. 해당 표에 완전한 합성 1행을 넣었을 때 check 통과
-      writeFixture(withRow(validRow));
-      const validCheck = checkDatabaseMigrationRequirements({ backupFilePath: tmpFixturePath });
-      expect(validCheck.isReady).toBe(true);
+      stage(withRow(validRow), result => expect(result.isReady).toBe(true));
 
-      // 2. 표의 각 열별 타입 위반 및 NOT NULL 위반 검사
+      // 2. 각 열의 타입 위반과 NOT NULL 위반을 모두 거절하고 표·열 이름을 명시한다.
       for (const c of cols) {
         const isNum = c.type.toUpperCase().includes("INT") || c.type.toUpperCase().includes("REAL");
-
-        // 잘못된 타입 거절 단언
-        const badTypeRow = { ...validRow, [c.name]: isNum ? "bad_str" : 99999 };
-        writeFixture(withRow(badTypeRow));
-        const badTypeCheck = checkDatabaseMigrationRequirements({ backupFilePath: tmpFixturePath });
-        expect(badTypeCheck.isReady).toBe(false);
-        expect(badTypeCheck.status).toBe("check-failed");
-        expect(badTypeCheck.details.some((d) => d.includes(t) && d.includes(c.name))).toBe(true);
-
-        // NOT NULL 제약 위반 거절 단언
-        if (c.notnull === 1) {
-          const nullRow = { ...validRow, [c.name]: null };
-          writeFixture(withRow(nullRow));
-          const nullCheck = checkDatabaseMigrationRequirements({ backupFilePath: tmpFixturePath });
-          expect(nullCheck.isReady).toBe(false);
-          expect(nullCheck.status).toBe("check-failed");
-          expect(nullCheck.details.some((d) => d.includes(t) && d.includes(c.name))).toBe(true);
-        }
+        const rejectColumn = (result: ReturnType<typeof checkDatabaseMigrationRequirements>) => {
+          expect(result.isReady).toBe(false);
+          expect(result.status).toBe("check-failed");
+          expect(result.details.some(d => d.includes(t) && d.includes(c.name))).toBe(true);
+        };
+        stage(withRow({ ...validRow, [c.name]: isNum ? "bad_str" : 99999 }), rejectColumn);
+        if (c.notnull === 1) stage(withRow({ ...validRow, [c.name]: null }), rejectColumn);
       }
 
       // 3. 표별 열 누락 시험
       const missingColRow = { ...validRow };
       delete missingColRow[cols[0].name];
-      writeFixture(withRow(missingColRow));
-      const missingCheck = checkDatabaseMigrationRequirements({ backupFilePath: tmpFixturePath });
-      expect(missingCheck.isReady).toBe(false);
-      expect(missingCheck.details.some((d) => d.includes("누락 컬럼"))).toBe(true);
+      stage(withRow(missingColRow), result => {
+        expect(result.isReady).toBe(false);
+        expect(result.details.some(d => d.includes("누락 컬럼"))).toBe(true);
+      });
 
       // 4. 표별 열 추가 시험
-      const unknownColRow = { ...validRow, mystery_extra_column: "extra" };
-      writeFixture(withRow(unknownColRow));
-      const unknownCheck = checkDatabaseMigrationRequirements({ backupFilePath: tmpFixturePath });
-      expect(unknownCheck.isReady).toBe(false);
-      expect(unknownCheck.details.some((d) => d.includes("알 수 없는 컬럼"))).toBe(true);
+      stage(withRow({ ...validRow, mystery_extra_column: "extra" }), result => {
+        expect(result.isReady).toBe(false);
+        expect(result.details.some(d => d.includes("알 수 없는 컬럼"))).toBe(true);
+      });
     }
 
-    if (existsSync(tmpFixturePath)) rmSync(tmpFixturePath, { force: true });
+    const settings = schemaInfo.app_setting_entries;
+    expect(cases).toHaveLength(3 * (tables.length - 1) + totalCols - settings.length +
+      notNullCols - settings.filter(c => c.notnull === 1).length);
+    try {
+      for (const run of cases) run();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("C02: should reject sites.id=42 (number in TEXT column) in check, preview, and keep live DB intact", async () => {

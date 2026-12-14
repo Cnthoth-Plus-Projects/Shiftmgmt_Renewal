@@ -328,7 +328,9 @@ const toDetail = (
     errorMessage: row.error_message ? String(row.error_message) : undefined,
     policyContextFingerprint: row.policy_context_fingerprint ? String(row.policy_context_fingerprint) : undefined
   };
+  const review = metadata.directoryType === "pending" ? readIntakeReview(row.reparse_marker_snapshot_json) : undefined;
   const alerts = [
+    ...(review?.warnings ?? []).map(message => ({ severity: "warning" as const, message })),
     ...(metadata.errorMessage
       ? [{ severity: "error" as const, message: metadata.errorMessage }]
       : []),
@@ -337,6 +339,7 @@ const toDetail = (
 
   return {
     ...metadata,
+    intakeReview: review,
     warningCount:
       alerts.length +
       entries
@@ -351,6 +354,17 @@ const toDetail = (
       null
   };
 };
+
+// 구판은 이 열이 비어 있다. 인식하지 못하는 형식은 다음 대기 조회 때 원본을 다시 읽는다.
+function readIntakeReview(raw: unknown): PerformanceFileDetail["intakeReview"] {
+  if (typeof raw !== "string") return;
+  try {
+    const review = JSON.parse(raw);
+    if (typeof review?.key === "string" && Array.isArray(review.warnings)
+        && review.warnings.every((text: unknown) => typeof text === "string")
+        && typeof review.missingSubstitute === "boolean") return review;
+  } catch { return; }
+}
 
 const buildPerformanceFileWhere = (filter?: PerformanceFileDetailListFilter) => {
   const clauses: string[] = [];
@@ -445,8 +459,9 @@ export const upsertPerformanceFileDetail = (
       status,
       error_message,
       preview_json,
+      reparse_marker_snapshot_json,
       policy_context_fingerprint
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       file_name = excluded.file_name,
       file_path = excluded.file_path,
@@ -472,6 +487,7 @@ export const upsertPerformanceFileDetail = (
       status = excluded.status,
       error_message = excluded.error_message,
       preview_json = excluded.preview_json,
+      reparse_marker_snapshot_json = excluded.reparse_marker_snapshot_json,
       policy_context_fingerprint = excluded.policy_context_fingerprint
   `).run(
     detail.id,
@@ -498,6 +514,7 @@ export const upsertPerformanceFileDetail = (
     detail.status,
     detail.errorMessage ?? null,
     JSON.stringify(detail.previewRows),
+    detail.directoryType === "pending" && detail.intakeReview ? JSON.stringify(detail.intakeReview) : null,
     detail.policyContextFingerprint ?? null
   );
 

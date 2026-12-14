@@ -326,10 +326,11 @@ export const getActivePolicyTimeline = (
   kind: PolicyKind,
   db?: DatabaseSync,
   referenceDate?: string,
+  initializeMissing = true,
 ): ActivePolicyProjection[] => {
   const database = resolveDb(db);
 
-  if (!isPolicyHistoryInitialized(database)) {
+  if (initializeMissing && !isPolicyHistoryInitialized(database)) {
     try {
       initializePolicyHistory(database);
     } catch {

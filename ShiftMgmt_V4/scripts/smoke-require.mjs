@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const EXPECTED_COUNT = 96;
+const EXPECTED_COUNT = 102;
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const servicesDir = path.join(root, "dist", "server", "main", "services");
@@ -72,7 +72,8 @@ if (!sourceNames.includes("allowance-document-folder-service.js") || !fileNames.
 }
 
 for (const name of ["document-output-batch.js", "legacy-employee-number-file-service.js", "pending-proposal-documents.js",
-  "performance-refresh-service.js", "performance-approved-reimport-service.js"]) {
+  "performance-refresh-service.js", "performance-approved-reimport-service.js", "allowance-document-export-data.js",
+  "database-restore-json.js", "guide-service.js", "schedule-simulation-service.js"]) {
   if (!sourceNames.includes(name) || !fileNames.includes(name)) problems.push(`필수 서비스 누락: ${name}`);
 }
 

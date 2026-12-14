@@ -9,7 +9,7 @@ import type {
   SchedulePreviewResult,
   WeekSummary,
 } from "./schedule-model";
-import { ScheduleMonthGrid } from "./schedule-calendar-grid";
+import { matchesRosterSearch, ScheduleMonthGrid } from "./schedule-calendar-grid";
 import { ScheduleDayDialog } from "./schedule-calendar-dialog";
 import { WorkforceDialog } from "./workforce-dialog";
 
@@ -88,7 +88,18 @@ export class ScheduleCalendar {
     this.render();
   }
 
-  private matchingRows() {return (this.data?.rows??[]).filter(r=>`${r.name} ${r.employeeCode} ${r.displayName||r.shiftGroup}`.toLocaleLowerCase().includes(this.keyword.toLocaleLowerCase()));}
+  private matchingRows() {
+    return (this.data?.rows ?? []).filter(row => matchesRosterSearch(row, this.keyword));
+  }
+  private highlightMembers(): void {
+    const matches = this.keyword.trim() ? this.matchingRows() : [];
+    this.monthGrid?.highlight(new Set(matches.map(row => row.rowKey)), !!this.keyword.trim());
+    const guide = this.container.querySelector<HTMLElement>(".schedule-staff-guide");
+    if (guide) {
+      const hidden = matches.some(row => this.hiddenTeams.has(row.shiftGroup));
+      guide.textContent = hidden ? "찾은 조를 체크하면 달력에 표시됩니다." : "체크한 조의 근무를 달력에 표시합니다.";
+    }
+  }
   private filteredRows() {
     const rows=this.matchingRows(),groups=rows.length?rows:(this.data?.rows??[]);if(!groups.some(r=>r.shiftGroup===this.expandedTeam))this.expandedTeam=groups[0]?.shiftGroup||"";
     return rows.filter(r=>r.shiftGroup===this.expandedTeam);
@@ -101,7 +112,7 @@ export class ScheduleCalendar {
       this.resizeObserver?.disconnect();
       const fatal = this.data?.fatalIssues ?? [], message = !this.data ? "근무지와 대상 월을 선택한 뒤 미리보기를 조회해 주세요." : fatal.length ? "아래 설정을 확인한 뒤 다시 조회해 주세요." : "대상 월에 배정된 인력이 없습니다. 근무지의 인력 배정 기간을 확인해 주세요.";
       tablePane.innerHTML = `<div class="schedule-empty-container"><span class="schedule-empty-icon material-symbols-outlined" aria-hidden="true">${fatal.length ? "warning" : "calendar_month"}</span><div class="schedule-empty-title">${fatal.length ? "근무표 생성 불가 안내" : "표시할 근무표가 없습니다"}</div><p class="schedule-empty-desc">${this.escape(message)}</p>${fatal.length ? `<ul class="schedule-empty-issues-list">${fatal.map(m => `<li>${this.escape(m)}</li>`).join("")}</ul>` : ""}</div>`;
-      detailPane.innerHTML = `<div class="detail-header"><div class="detail-title">근무 상세</div></div><div class="detail-content">${this.escape(message)}</div>`; this.appendEmptyPagination(tablePane); return;
+      detailPane.innerHTML = `<div class="detail-header"><div class="detail-title">근무 상세</div></div><div class="detail-content">${this.escape(message)}</div>`; return;
     }
     if (!tablePane.querySelector(".schedule-calendar-layout")) this.mountLayout(tablePane, detailPane);
     this.renderRoster(tablePane, detailPane);
@@ -111,7 +122,8 @@ export class ScheduleCalendar {
     const activeTeams = teams.filter(team => !this.hiddenTeams.has(team));
     const scope=activeTeams.length?`${activeTeams.map(t=>this.data!.rows.find(r=>r.shiftGroup===t)?.displayName||t).join(' · ')} / ${new Set(visible.map(r=>r.employeeId)).size}명`:'표시할 조를 왼쪽에서 체크하세요';
     const mount = tablePane.querySelector<HTMLElement>(".schedule-month-pane")!;
-    this.monthGrid = new ScheduleMonthGrid(mount, { dates: this.data.dates, rows: visible, publicDates: this.publicHolidayDates, scopeLabel: scope, focusedDate: this.focusedDate, readingMode: this.readingMode, onReadingChange: enabled => { this.readingMode = enabled; }, navigationDisabled: this.navigationDisabled || !this.callbacks.onMoveMonth,onDay: date => { this.dayDialog?.destroy(); this.dayDialog = new ScheduleDayDialog(date, visible, this.publicHolidayDates.has(date)); this.dayDialog.open(); }, onMoveMonth: d => this.callbacks.onMoveMonth?.(d), onFocusDate: date => { this.focusedDate = date; } }); this.monthGrid.render();
+    this.monthGrid = new ScheduleMonthGrid(mount, { dates: this.data.dates, rows: visible, publicDates: this.publicHolidayDates, scopeLabel: scope, focusedDate: this.focusedDate, readingMode: this.readingMode, onReadingChange: enabled => { this.readingMode = enabled; }, navigationDisabled: this.navigationDisabled || !this.callbacks.onMoveMonth,onDay: date => { this.dayDialog?.destroy(); this.dayDialog = new ScheduleDayDialog(date, visible, this.publicHolidayDates.has(date), this.keyword); this.dayDialog.open(); }, onMoveMonth: d => this.callbacks.onMoveMonth?.(d), onFocusDate: date => { this.focusedDate = date; } }); this.monthGrid.render();
+    if (this.keyword.trim()) this.highlightMembers();
   }
 
   private clearSearch(): void {
@@ -125,7 +137,7 @@ export class ScheduleCalendar {
       <aside class="schedule-staff-pane" aria-label="근무지의 조와 소속 인원">
         <div class="schedule-staff-heading"><strong>근무조 · 구성원</strong><button type="button" id="btn-schedule-view-all" class="schedule-view-all">전체 조</button></div>
         <p class="schedule-staff-guide">체크한 조의 근무를 달력에 표시합니다.</p>
-        <label class="schedule-staff-search-label"><span>구성원 찾기 · 달력 표시에는 영향 없음</span><input type="search" id="schedule-staff-search" placeholder="구성원 찾기 · 조명 또는 이름"/></label>
+        <label class="schedule-staff-search-label"><span>구성원 찾기 · 달력에 일치하는 이름 강조</span><input type="search" id="schedule-staff-search" placeholder="조 이름, 이름 또는 사번 검색"/></label>
         <div class="schedule-staff-groups"></div>
         <nav class="schedule-pagination pagination-footer" aria-label="선택 조의 소속 인원 페이지"></nav>
       </aside>
@@ -138,6 +150,7 @@ export class ScheduleCalendar {
       this.keyword = search.value;
       this.currentPage = 1;
       this.renderRoster(tablePane, detailPane);
+      this.highlightMembers();
     };
     search.addEventListener("compositionend", applySearch);
     search.addEventListener("input", event => {
@@ -157,18 +170,21 @@ export class ScheduleCalendar {
     this.pages = this.bodyHeight > 0 && window.innerWidth > 1100 ? paginateGroupsForHeight(allRows, this.bodyHeight, this.rowHeight, 0, () => "") : Array.from({ length: Math.ceil(allRows.length / 10) || 1 }, (_, i) => ({ start: i * 10, end: Math.min((i + 1) * 10, allRows.length) }));
     this.currentPage = Math.max(1, Math.min(this.currentPage, this.pages.length)); const range = this.pages[this.currentPage - 1], paged = allRows.slice(range.start, range.end);
     if (!paged.some(r => r.rowKey === this.selectedEmployeeId) && paged.length) { this.selectedEmployeeId = paged[0].rowKey; this.callbacks.onSelectEmployee(this.selectedEmployeeId); }
+    const searching = !!this.keyword.trim();
+    const matchingTeams = new Set(searching ? this.matchingRows().map(row => row.shiftGroup) : []);
     let body = "";
     for (const row of paged) {
-      body += `<tr class="schedule-roster-row ${row.rowKey === this.selectedEmployeeId ? "selected" : ""}" data-row-key="${this.escape(row.rowKey)}" data-empid="${this.escape(row.employeeId)}" tabindex="0" aria-selected="${row.rowKey === this.selectedEmployeeId}"><td class="col-sticky-2" title="${this.escape(`${row.name} · ${row.employeeCode}`)}">${this.escape(row.name)}</td></tr>`;
+      body += `<tr class="schedule-roster-row ${row.rowKey === this.selectedEmployeeId ? "selected" : ""}" data-row-key="${this.escape(row.rowKey)}" data-empid="${this.escape(row.employeeId)}" tabindex="0" aria-selected="${row.rowKey === this.selectedEmployeeId}"><td class="col-sticky-2" title="${this.escape(`${row.name} · ${row.employeeCode}`)}">${searching ? `<mark class="schedule-member-match">${this.escape(row.name)}</mark>` : this.escape(row.name)}</td></tr>`;
     }
     const teams=[...new Set(this.data.rows.map(r=>r.shiftGroup))];
     const memberTable=`<div class="schedule-table-viewport"><table class="schedule-table schedule-staff-table" id="schedule-roster-table"><thead><tr><th class="col-sticky-2"><div class="schedule-staff-table-heading"><span>이름</span><button type="button" id="btn-schedule-person-detail" class="schedule-person-detail-button" aria-label="선택 인원의 월간 근무 상세">선택 인원 상세</button></div></th></tr></thead><tbody>${body||'<tr><td class="schedule-staff-empty">검색 결과가 없습니다.</td></tr>'}</tbody></table></div>`;
     const groups=teams.map(team=>{
       const members=this.data!.rows.filter(r=>r.shiftGroup===team),expanded=team===this.expandedTeam,label=members[0].displayName||team,active=!this.hiddenTeams.has(team);
-      return `<section class="schedule-staff-group ${expanded?'is-expanded':''} ${active?'is-active':''}"><div class="schedule-team-heading"><input type="checkbox" class="schedule-team-visible" data-team="${this.escape(team)}" aria-label="${this.escape(label)} 달력에 표시" ${active?'checked':''}/><button type="button" class="schedule-team-select" data-team="${this.escape(team)}" aria-expanded="${expanded}"><b>${this.escape(label)}</b><span>${new Set(members.map(r=>r.employeeId)).size}명</span><span class="material-symbols-outlined" aria-hidden="true">${expanded?'expand_more':'chevron_right'}</span></button></div>${expanded?memberTable:''}</section>`;
+      return `<section class="schedule-staff-group ${expanded?'is-expanded':''} ${active?'is-active':''} ${searching && !matchingTeams.has(team) ? "is-search-muted" : ""}"><div class="schedule-team-heading"><input type="checkbox" class="schedule-team-visible" data-team="${this.escape(team)}" aria-label="${this.escape(label)} 달력에 표시" ${active?'checked':''}/><button type="button" class="schedule-team-select" data-team="${this.escape(team)}" aria-expanded="${expanded}"><b>${matchingTeams.has(team) ? `<mark class="schedule-member-match">${this.escape(label)}</mark>` : this.escape(label)}</b><span>${new Set(members.map(r=>r.employeeId)).size}명</span><span class="material-symbols-outlined" aria-hidden="true">${expanded?'expand_more':'chevron_right'}</span></button></div>${expanded?memberTable:''}</section>`;
     }).join('');
     tablePane.querySelector(".schedule-staff-groups")!.innerHTML = groups || memberTable;
-    const pagination = tablePane.querySelector(".schedule-pagination")!;
+    const pagination = tablePane.querySelector<HTMLElement>(".schedule-pagination")!;
+    pagination.hidden = this.pages.length <= 1;
     const summary = document.createElement("span");
     summary.className = "schedule-pagination-info";
     summary.setAttribute("role", "status");
@@ -190,12 +206,6 @@ export class ScheduleCalendar {
   private openPersonDetail():void {
     const content = document.createElement("div");content.className="schedule-person-dialog";this.renderDetail(content);this.personDialog.open({id:"schedule-person-modal",title:"인력별 월간 근무 상세",width:"880px",content,buttons:[{id:"btn-schedule-person-close",label:"닫기",onClick:()=>this.personDialog.close()}]});
   }
-  private appendEmptyPagination(pane: HTMLElement): void {
-    const nav = document.createElement("nav"); nav.className = "schedule-pagination pagination-footer"; nav.setAttribute("aria-label", "근무표 인력 목록 페이지");
-    const label = document.createElement("span"); label.className = "schedule-pagination-info"; label.textContent = "조회된 근무 행0개"; nav.append(label);
-    nav.append(renderPagination({ currentPage: 1, totalPages: 0, totalCount: 0, idPrefix: "schedule-roster", label: "근무표 인력 페이지 이동", className: "schedule-page-nav", onPageChange: () => {} })); pane.append(nav);
-  }
-
   private scheduleFit(): void {
     if (this.resizeFrame !== null) cancelAnimationFrame(this.resizeFrame);
     this.resizeFrame = requestAnimationFrame(() => {
@@ -213,14 +223,18 @@ export class ScheduleCalendar {
     if (!roster?.tHead || !viewport?.isConnected) return;
 
     const height = measurePaginationBody(viewport, roster.tHead);
+    const footerHeight = tablePane.querySelector<HTMLElement>(".schedule-pagination")?.getBoundingClientRect().height ?? 0;
     const rowEl = roster.querySelector<HTMLElement>(".schedule-roster-row");
     const groupEl = roster.querySelector<HTMLElement>("tr.schedule-group-row");
     const rowH = rowEl?.getBoundingClientRect().height || this.rowHeight;
     const groupH = groupEl?.getBoundingClientRect().height || 0;
+    // A visible footer takes space itself. Reclaim it when all the rows would fit without it.
+    const rows = this.filteredRows();
+    const available = height > 0 && rows.length * rowH <= height + footerHeight ? height + footerHeight : height;
 
     if (
       this.wideLayout === (window.innerWidth > 1100) &&
-      Math.abs(height - this.bodyHeight) < 0.1 &&
+      Math.abs(available - this.bodyHeight) < 0.1 &&
       Math.abs(rowH - this.rowHeight) < 0.1 &&
       Math.abs(groupH - this.groupHeight) < 0.1
     ) {
@@ -228,12 +242,12 @@ export class ScheduleCalendar {
     }
 
     this.wideLayout = window.innerWidth > 1100;
-    this.bodyHeight = height;
+    this.bodyHeight = available;
     this.rowHeight = rowH;
     this.groupHeight = groupH;
 
     if (this.data && this.data.rows.length > 0) {
-      const next=paginateGroupsForHeight(this.filteredRows(),height,rowH,0,()=>"");
+      const next=paginateGroupsForHeight(rows,available,rowH,0,()=>"");
       const changed=JSON.stringify(next)!==JSON.stringify(this.pages);this.pages=next;if(changed)this.renderRoster(tablePane, detailPane);
     }
   }

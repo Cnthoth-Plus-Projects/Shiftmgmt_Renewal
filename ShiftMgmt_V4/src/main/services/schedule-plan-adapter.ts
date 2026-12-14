@@ -474,6 +474,7 @@ export interface ScheduleLayoutRevisionIdentity {
 }
 
 export const writeSchedulePlanWorkbook = async (input: {
+  simulatedSchedule?: import("../../shared/domain/model").MonthlyScheduleRecord;
   variant?: SchedulePlanTemplateVariant;
   layoutKey?: "schedule-xlsx/template1" | "schedule-xlsx/template2";
   outputPath: string;
@@ -542,6 +543,44 @@ export const writeSchedulePlanWorkbook = async (input: {
     applyDocumentLayoutToWorksheet({
       worksheet,
       definition: input.definition
+    });
+  }
+
+  if(input.simulatedSchedule?.simulation&&input.definition){
+    // The two tables can be moved in the layout editor, so fill them after layout translation.
+    const {covers,extras}=input.simulatedSchedule.simulation;
+    const rows=input.simulatedSchedule.items;
+    const worker=(code:string)=>{
+      const name=rows.find(s=>s.employeeCode===code)?.employeeName;
+      if(!name||rows.some(s=>s.employeeName===name&&s.employeeCode!==code))throw new Error("대체·추가근무 대상의 이름과 사번을 구분할 수 없습니다.");
+      return name;
+    };
+    const sections=resolveScheduleSectionLayoutsFromDefinition(input.definition,1048576);
+    const written=new Set<string>();
+    function put(row:number,column:string,value:string|number){
+      const cell=worksheet.getCell(column+row).master;
+      if(Number(cell.row)!==row||written.has(cell.address))throw new Error(row+"행의 병합된 근무 칸을 확인하세요.");
+      written.add(cell.address);
+      cell.value=value;
+    }
+    const sub=sections.substitute,ot=sections.overtime;
+    if(covers.length>16||extras.length>ot.endRow-ot.startRow+1)throw new Error("대체·추가근무가 양식의 작성 범위를 넘습니다.");
+    covers.forEach((c,i)=>{
+      const row=sub.startRow+i;
+      put(row,sub.dateColumns[0],c.date);
+      put(row,sub.originalWorkerColumns![0],worker(c.original));
+      put(row,sub.substituteWorkerColumns![0],worker(c.worker));
+      put(row,sub.reasonColumns[0],"대체 예정");
+    });
+    extras.forEach((e,i)=>{
+      const row=ot.startRow+i;
+      put(row,ot.dateColumns[0],e.date);
+      put(row,ot.workerColumns![0],worker(e.worker));
+      put(row,ot.startHourColumn!,Number(e.start.slice(0,2)));
+      put(row,ot.startMinuteColumn!,Number(e.start.slice(3)));
+      put(row,ot.endHourColumn!,Number(e.end.slice(0,2)));
+      put(row,ot.endMinuteColumn!,Number(e.end.slice(3)));
+      put(row,ot.reasonColumns[0],"추가 예정");
     });
   }
 

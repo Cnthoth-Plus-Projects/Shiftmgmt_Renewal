@@ -1,3 +1,26 @@
+@media screen {
+  #btn-perf-guide, #btn-entry-guide {
+    background: #e9f4ff; border-color: #9bc5f3; color: #174f8a; font-weight: 700;
+  }
+  #btn-perf-guide:hover, #btn-entry-guide:hover { background: #d5ebff; }
+  #btn-perf-intake-status.perf-needs-review, .perf-entry-notice {
+    border: 1px solid #ebc482; background: #fff7e9; color: #754409;
+  }
+  .perf-entry-notice { padding: 8px 12px; border-radius: 8px; line-height: 1.5; font-size: 14px; word-break: keep-all; overflow-wrap: anywhere; }
+  .perf-notice-title, .perf-issue-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .perf-notice-title { justify-content: space-between; }
+  .perf-entry-notice ul { padding-left: 18px; margin: 6px 0 0; }
+  .perf-detail-card:has(.perf-entry-notice) .perf-detail-actions { padding: 8px 12px; gap: 6px; }
+  .perf-detail-card:has(.perf-entry-notice) .perf-detail-body { padding: 10px 12px; }
+  .perf-intake-issues li { overflow-wrap: anywhere; }
+  .perf-intake-issues:first-child { margin-top: 0; }
+  @media (max-height: 760px) {
+    .perf-detail-card:has(.perf-entry-notice) .perf-detail-actions { display: grid; grid-template-columns: 1fr 1fr; }
+    .perf-detail-card:has(.perf-entry-notice) .perf-action-btn-row:not(:first-child) { grid-column: 1 / -1; }
+    .perf-detail-card:has(.perf-entry-notice) .perf-action-btn-row:first-child:not(:has(+ #btn-perf-read-corrected)) { grid-column: 1 / -1; }
+  }
+  :root[data-theme="dark"] .perf-entry-notice {background:#4e381c;color:#fee6ba}
+}
 /* ==========================================================================
    Performance Intake, Review and Approval Screen Styles
    Scoped under .performance-screen

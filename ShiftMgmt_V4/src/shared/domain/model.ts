@@ -345,6 +345,7 @@ export interface MonthlyScheduleItem {
 }
 
 export interface MonthlyScheduleRecord {
+  simulation?: import("./schedule-simulation").SimChanges;
   id: string;
   siteId: string;
   siteName?: string;

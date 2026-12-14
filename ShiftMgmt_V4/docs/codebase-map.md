@@ -60,7 +60,7 @@ EXE 설치: `build/windows-installer.iss`는 사용자 권한 설치·바로가�
 | `scripts/validate-codebase-map.mjs` | 이 지도가 가리키는 파일이 실제로 있는지 확인한다(원본 0.5.4 복사본, 수정 없음) |
 | `scripts/release-check.mjs` | 내보내기 전 점검: 판 번호 일치·작업 트리 깨끗·같은 판 태그 없음·검사 3종 통과·빌드 산출물 확인 |
 | `scripts/clean-server-build.mjs` | 서버 빌드 전 `dist/server` 생성물만 안전하게 청소한다 |
-| `scripts/smoke-require.mjs` | 빌드 결과의 서비스가 정확히 79개이고 전부 불러와지는지 확인한다(`npm run smoke`) |
+| `scripts/smoke-require.mjs` | 소스와 빌드의 서비스 목록과 개수를 대조하고 모든 서비스를 불러온다(`npm run smoke`) |
 | `scripts/verify-v3-json-migration.mjs` | 실제 운영 v0.5.8 JSON 백업의 스키마 40표·행 무손실 복원 및 정합성을 격리 임시 DB에서 검증한다 |
 | `scripts/windows-dialog.ps1` | Windows Forms 기반 파일·폴더 선택 및 경로 열기 PowerShell 스크립트 (UTF-8 JSON stdin/stdout) |
 | `scripts/issue-account-recovery-key.mjs` | 원본 계정 복구 유지보수 시험이 실행하는 바이트 동일 스크립트(제품 자동 실행 없음) |
@@ -96,11 +96,12 @@ EXE 설치: `build/windows-installer.iss`는 사용자 권한 설치·바로가�
 | `src/main/http/route-registry.ts` | 메타계약 기반 가드 자동 강제 및 채널 라우트 등록/디스패치 |
 | `src/main/http/dialog-bridge.ts` | PowerShell 단일 FIFO 큐 기반 Windows 대화상자 브리지 |
 | `src/main/http/routes/core-routes.ts` | Core 그룹 17개 창구 라우트 핸들러 구현 |
-| `src/main/http/routes/operations-routes.ts` | Operations 그룹 40개 창구 라우트 핸들러 구현 |
-| `src/main/http/routes/workforce-routes.ts` | Workforce 그룹 26개 창구 라우트 핸들러 구현 (monthly-schedules:preparation-context 포함) |
+| `src/main/http/routes/operations-routes.ts` | Operations 그룹 43개 창구 라우트 핸들러 구현 |
+| `src/main/http/routes/workforce-routes.ts` | Workforce 그룹 29개 창구 라우트 핸들러 구현 (monthly-schedules:preparation-context 포함) |
 | `src/main/http/routes/performance-routes.ts` | Performance 그룹 16개 창구와 Windows 원본 파일 열기 구현 |
-| `src/main/http/routes/allowance-routes.ts` | Allowance 그룹 13개 창구 라우트 핸들러 구현 |
-| `src/main/http/routes/index.ts` | 라우트 레지스트리 조립 및 111개 전체 라우트 등록 검증 |
+| `src/main/http/routes/allowance-routes.ts` | Allowance 그룹 14개 창구 라우트 핸들러 구현 |
+| `src/main/http/routes/guide-routes.ts` | 가이드 목록·조회·저장·PDF 생성 및 접근 권한 |
+| `src/main/http/routes/index.ts` | 라우트 레지스트리 조립 및 123개 전체 라우트 등록 검증 |
 | `src/main/server.test.ts` | 검문 규칙 시험 12건 |
 | `src/main/runtime.test.ts` | 런타임 수명주기 시험 |
 | `src/main/http/static-files.test.ts` | 경로 탈출·형식 시험 5건 |
@@ -121,9 +122,16 @@ EXE 설치: `build/windows-installer.iss`는 사용자 권한 설치·바로가�
 | `src/shared/domain` | 계산·판정 규칙 32개(수당 요율·근무표·권한 등). 화면과 서버가 함께 보는 순수 계산 코드다 |
 | `src/shared/lib` | 작은 공용 도구 3개(엑셀 열 글자·금액 표기·날짜 계산) |
 | `src/shared/config` | 고정 설정 4개(제품 이름·비밀번호 규칙·로그인 유지 규칙·주소 목록). 위 규칙 파일들이 불러 쓴다 |
-| `src/shared/bridge` | 창구 111개의 계약표 1개(`src/shared/bridge/contracts.ts`) 및 111 메타 계약(`src/shared/bridge/channel-contracts.ts`) |
+| `src/shared/bridge` | 창구 123개의 계약표(`src/shared/bridge/contracts.ts`)와 권한·활동 기록 정의(`src/shared/bridge/channel-contracts.ts`) |
 | `src/shared/bridge/channel-contracts.test.ts` | 111 메타 계약 불변조건 및 정합성 시험 |
-| `src/main/services` | 실제 업무를 처리하는 서비스 72개(엑셀 회수·승인·수당 계산·품의서 출력). 1-3에서 창구가 여기에 연결된다 |
+| `src/main/services` | 실제 업무를 처리하는 서비스 100개(엑셀 회수·승인·수당 계산·품의서 출력 등) |
+| `src/main/services/guide-service.ts` | 사용자 데이터 폴더에 가이드와 개정 이력을 보관하고 현재 원고를 PDF로 변환 |
+| `src/shared/domain/guide.ts` | 가이드 문서 구조, 서식 검증 및 공통 렌더링 |
+| `src/web/screens/guide-editor.ts` | 운영 관리 설정의 가이드 편집기 |
+| `src/web/screens/guide-books.ts` | 업무별 가이드 구성, 단원 검색, 통합 PDF용 목차와 본문 링크 |
+| `src/shared/domain/simulation-placement.ts` | 근무 변경 대상별 가능 여부 및 중복 시간 확인 |
+| `src/web/screens/schedule-simulation.ts` | 근무 변경 미리보기·적용과 시뮬레이션 창 동작 |
+| `src/web/screens/simulation-view.ts` | 근무표 선택 표시와 날짜별 변경 갱신, 직원별 상세 정보 |
 | `src/main/services/*.test.ts` | 원본 서비스 로직 시험 81파일·447개. 제외 서비스 2개의 시험은 이관하지 않는다 |
 | `src/shared/domain/*.test.ts` | 원본 순수 계산·판정 시험 26파일·177개 |
 | `src/shared/lib/*.test.ts` | 원본 공용 도구 시험 2파일·7개 |
@@ -226,6 +234,8 @@ EXE 설치: `build/windows-installer.iss`는 사용자 권한 설치·바로가�
 | `src/main/services/performance-approval-resolution-service.ts` | 원본 실적 동등성·재승인 판정(후속 시급 변경 제외, 승인 스냅샷 보존) |
 | `src/main/services/performance-return-history-service.ts` | 승인대기 복귀 전 원문·계산·판정·검토 스냅샷의 원자 보관, 무결성 검증과 읽기 전용 이력 조회 |
 | `src/main/services/performance-return-history-service.test.ts` | 실제 엑셀 승인·취소·재승인, 보관 실패 롤백·권한·중복·JSON 보존 회귀 |
+| `src/main/services/allowance-document-export-data.ts` | 문서 미리보기와 출력용 수당 결과, 조기 지급 구분, 근무지 합계와 요율 안내 준비 |
+| `src/main/services/database-restore-json.ts` | JSON 백업 읽기, V1~V3 호환 처리, 테이블·설정·이력 검증 |
 | `src/main/services/performance-approval-flow-service.ts` | 실적 승인·재승인·명시 시급 정정·대기복귀 근무일 시급 적용 및 중복/잠금 차단 |
 | `src/main/services/performance-file-archive-service.ts` | 승인 원본 보관·명시적 대기 복귀·실패 시 원본 위치 배타적 복원 |
 | `src/main/services/performance-management-service.ts` | 실적 목록·재승인 요약·기승인 시급 표시와 현재/승인 비교 조회 |

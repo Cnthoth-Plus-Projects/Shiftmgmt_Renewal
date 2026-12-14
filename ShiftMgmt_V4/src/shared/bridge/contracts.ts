@@ -828,6 +828,7 @@ export interface MonthlyScheduleItemInput {
 }
 
 export interface MonthlyScheduleUpsertInput {
+  simulation?: import("../domain/schedule-simulation").SimChanges;
   id?: string;
   siteId: string;
   scheduleMonth: string;
@@ -1017,7 +1018,13 @@ export interface BridgeFailure {
 
 export type BridgeResult<T> = BridgeSuccess<T> | BridgeFailure;
 
+import type { GuideInfo, GuideDoc, GuideData, GuideSave } from "../domain/guide";
+
 export interface AppBridge {
+  listGuides: () => Promise<BridgeResult<GuideInfo[]>>;
+  readGuide: (id: string, version?: number) => Promise<BridgeResult<GuideData>>;
+  saveGuide: (input: GuideSave) => Promise<BridgeResult<GuideData>>;
+  exportGuidePdf: (doc: GuideDoc) => Promise<BridgeResult<string>>;
   getAppVersion: () => Promise<string>;
   getAppHealth: () => Promise<BridgeResult<AppHealth>>;
   getUpdateState: () => Promise<BridgeResult<UpdateStateSnapshot>>;
@@ -1313,6 +1320,8 @@ export interface OperationsBridge {
   ) => Promise<BridgeResult<SchedulePlanExportRecord | null>>;  getSchedulePreparationContext: (
     year: number
   ) => Promise<BridgeResult<SchedulePreparationContext>>;
+  getSimulationData: (input:import("../domain/schedule-simulation").SimRequest) => Promise<BridgeResult<import("../domain/schedule-simulation").SimulationSnapshot>>;
+  saveSimulationScenario: (input:import("../domain/schedule-simulation").ScenarioWrite) => Promise<BridgeResult<import("../domain/schedule-simulation").ScenarioSet>>;
   listPolicyHistory: (
     input: PolicyHistoryListInput
   ) => Promise<BridgeResult<PolicyHistoryListResult>>;

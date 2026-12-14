@@ -23,6 +23,7 @@ import { compareTeamLabels, normalizeTeamLabel } from "../../shared/domain/team-
 import { resolveShiftPatternForMonth } from "../../shared/domain/shift-pattern-version";
 import { buildShiftPatternDutySlotMap } from "../../shared/domain/shift-pattern-compression";
 import { calculateDurationMinutes } from "../../shared/domain/calculation";
+import { materialize,planFor,work,minutes } from "../../shared/domain/schedule-simulation";
 
 export interface DayDutyInfo {
   workDate: string;
@@ -97,6 +98,7 @@ export interface SchedulePreviewResult {
 }
 
 export type ScheduleItemLike = {
+  combinedMinutes?:number;
   employeeId?: string;
   employeeCode?: string;
   employeeName?: string;
@@ -224,7 +226,7 @@ export const buildRosterRowFromItems = (
       const isOff = item.dutyCode === "O" || item.dutyCode === "OFF" || (item.dutyLabel && item.dutyLabel.includes("휴무"));
       if (!isOff && item.startTime && item.endTime) {
         const bMin = item.breakMinutes ?? item.unpaidBreakMinutes ?? 0;
-        const workMin = parseWorkMinutes(item.startTime, item.endTime, bMin);
+        const workMin = item.combinedMinutes??parseWorkMinutes(item.startTime, item.endTime, bMin);
         const isNight = item.dutyCode.includes("N") || (item.dutyLabel && item.dutyLabel.includes("야간"));
         days[date] = {
           workDate: date,
@@ -623,8 +625,27 @@ export const buildRosterFromStoredSchedule = (
   const holidaySet = new Set(publicHolidayDates);
 
   const rawItems = schedule.items as unknown as ScheduleItemLike[];
+  // Reopening retains the original slots for re-export while displaying effective duties.
+  const visible:ScheduleItemLike[]=rawItems.map(s=>({...s}));
+  const effective=schedule.simulation?materialize(planFor(schedule)):undefined;
+  if(schedule.simulation&&effective){
+    const shifts=effective.filter(work);
+    for(const row of visible){
+      const code=row.employeeCode??row.employeeId;
+      const matches=shifts.filter(s=>s.employeeCode===code&&s.workDate===row.workDate);
+      const normal=matches.find(s=>!s.original&&s.extra===undefined);
+      if(!matches.length&&schedule.simulation.covers.some(c=>c.original===code&&c.date===row.workDate)){
+        Object.assign(row,{dutyCode:"O",dutyLabel:"대체 휴무",startTime:undefined,endTime:undefined,breakMinutes:0});
+      }else if((matches.length&&!normal)||matches.length>1){
+        const first=normal??matches[0];
+        const dutyLabel=matches.map(s=>s.original?"대체":s.extra!==undefined?"추가":s.dutyCode).join("+");
+        Object.assign(row,{dutyCode:first.dutyCode,dutyLabel,startTime:first.startTime,endTime:first.endTime,breakMinutes:first.breakMinutes,
+          combinedMinutes:matches.reduce((m,s)=>m+minutes(s),0)});
+      }
+    }
+  }
   const itemsByEmpGroup = new Map<string, ScheduleItemLike[]>();
-  for (const it of rawItems) {
+  for (const it of visible) {
     const code = it.employeeCode || it.employeeId || "unknown";
     const group = (normalizeTeamLabel(it.teamLabel || it.shiftGroup || "A조") || "A조");
     const key = `${code}_${group}`;
@@ -653,7 +674,8 @@ export const buildRosterFromStoredSchedule = (
 
   const rows = sortRosterRows(rawRows);
 
-  const warningSourceItems: ScheduleRuleWarningSourceItem[] = rawItems.map((it) => ({
+  const warningRows:ScheduleItemLike[]=effective??rawItems;
+  const warningSourceItems: ScheduleRuleWarningSourceItem[] = warningRows.map((it) => ({
     employeeCode: it.employeeCode || it.employeeId || "unknown",
     employeeName: it.employeeName || "",
     workDate: it.workDate,

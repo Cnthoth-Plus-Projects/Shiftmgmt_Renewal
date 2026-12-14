@@ -4,6 +4,8 @@ import type { SchedulePlanExportRecord } from "../../shared/domain/schedule-plan
 import { executeCreateSchedule, executeExportExcel, executePublishSchedule, type ActionSnapshot, type ScheduleActionsContext } from "./schedule-actions";
 import { ScheduleCalendar } from "./schedule-calendar";
 import { ScheduleHistory } from "./schedule-history";
+import { ScheduleSimulation } from "./schedule-simulation";
+import { noChanges, prepareSimulation, type SimPlan } from "../../shared/domain/schedule-simulation";
 import { buildRosterFromStoredSchedule, filterScheduleHistory, generateSchedulePreview, isValidYearMonth, joinSchedulePlanExports, labelSchedulePreview, prepareRosterEmployees, type ScheduleHistoryRow, type SchedulePreviewResult } from "./schedule-model";
 import { ScheduleView, type ScheduleToolbarState } from "./schedule-view";
 
@@ -58,6 +60,7 @@ export class ScheduleScreen {
   private view!: ScheduleView;
   private calendar!: ScheduleCalendar;
   private history!: ScheduleHistory;
+  private simulation?:ScheduleSimulation;
   private beforeUnloadHandler = (e: BeforeUnloadEvent) => {
     if (this.busy) { e.preventDefault(); e.returnValue = "처리 중입니다. 완료될 때까지 이 화면을 유지해 주세요."; }
   };
@@ -78,6 +81,7 @@ export class ScheduleScreen {
   public isBusy(): boolean { return this.busy; }
   public isDirty(): boolean { return this.busy; }
   public destroy(): void {
+    this.simulation?.dispose();
     this.isDestroyed = true; this.generationId++; this.activeOperation = null; this.busy = false;
     window.removeEventListener("beforeunload", this.beforeUnloadHandler);
     this.calendar?.destroy(); this.history?.destroy(); this.container.innerHTML = "";
@@ -204,7 +208,7 @@ export class ScheduleScreen {
     const saved = this.storedSchedules.find(s => s.id === this.selectedScheduleId && s.siteId === this.selectedSiteId && s.scheduleMonth === month);
     const state: ScheduleToolbarState = {
       currentTab: this.currentTab, selectedSiteId: this.selectedSiteId, selectedYear: this.selectedYear, selectedMonth: this.selectedMonth, selectedScheduleId: this.selectedScheduleId,
-      isBusy: this.busy, canWrite, hasValidPreview: usable && !!this.calendarPreviewData?.pattern && !!this.calendarPreviewData.items.length && !this.calendarPreviewData.fatalIssues.length,
+      isBusy: this.busy || this.loading, canWrite, hasValidPreview: usable && !!this.calendarPreviewData?.pattern && !!this.calendarPreviewData.items.length && !this.calendarPreviewData.fatalIssues.length,
       hasStoredSchedule: usable && !!saved, hasExportIdForCurrentTarget: usable && !!saved && this.currentExportRecord?.scheduleId === saved.id && this.currentExportRecord.scheduleMonth === month, historyFilter: this.historyFilter,
     };
     this.view.renderKpi(state, this.calendarPreviewData, this.filteredHistoryRows, site?.name || "", month);
@@ -240,6 +244,26 @@ export class ScheduleScreen {
         note.append(create);
       }
       toolbar.append(note);
+    }
+    const simulation=this.container.querySelector<HTMLButtonElement>("#btn-schedule-simulate");
+    if(simulation&&site&&canWrite&&this.currentTab==="calendar"){
+      const preview=this.calendarPreviewData;
+      const pattern=preview?.pattern??this.shiftPatterns.find(p=>p.id===saved?.patternId);
+      simulation.disabled=!pattern||!preview?.items.length||!!preview.fatalIssues.length||!this.prepContext;
+      simulation.onclick=()=>{
+        if(!pattern||!preview||!this.prepContext||simulation.disabled)return;
+        const actions=this.getActionsContext();
+        actions.previewData={...preview,pattern};
+        this.simulation?.dispose();
+        const baseline:SimPlan=prepareSimulation({items:preview.items,changes:saved?.simulation??noChanges()},pattern,new Set(this.prepContext.publicHolidayDates));
+        this.simulation=new ScheduleSimulation({
+          site,month,baseline,pattern,people:this.employees,dates:preview.dates,
+          context:this.prepContext,sourceId:saved?.id??"new",
+          current:()=>actions.isCurrent(actions.snapshot),
+          apply:(plan,onRefused)=>executeCreateSchedule(actions,plan,onRefused)
+        });
+        void this.simulation.open();
+      };
     }
     const message = this.container.querySelector<HTMLElement>("#schedule-message");
     if (message) {
@@ -342,12 +366,13 @@ export class ScheduleScreen {
       },
       site: this.sites.find(s => s.id === this.selectedSiteId) || null, targetMonth: snapshot.targetMonth, session: this.session,
       previewData: this.calendarPreviewData, selectedScheduleId: this.selectedScheduleId, storedSchedules: this.storedSchedules, currentExportRecord: this.currentExportRecord,
-      onScheduleCreated: async record => {
+      onScheduleCreated: async (record,simulation) => {
         if (!bridge || !current()) return null;
         const response = await bridge.listMonthlySchedules();
         if (!current()) return null;
         const all = this.readArray(response, "저장 후 확인. 다시 저장하지 말고 목록을 새로고침해 주세요"), saved = all.find(s => s.id === record.id);
-        const expected = this.calendarPreviewData?.items || [];
+        const expected = simulation?.items??this.calendarPreviewData?.items??[];
+        if(simulation&&JSON.stringify(saved?.simulation)!==JSON.stringify(simulation.changes))throw new Error("저장한 변경 내역이 다릅니다. 다시 저장하지 말고 이력을 확인하세요.");
         const signature = (it: Pick<MonthlyScheduleRecord["items"][number], "employeeCode" | "teamLabel" | "workDate" | "dutyCode" | "startTime" | "endTime" | "breakMinutes" | "sortOrder">) => JSON.stringify([it.employeeCode, it.teamLabel || "", it.workDate, it.dutyCode, it.startTime || "", it.endTime || "", it.breakMinutes, it.sortOrder ?? 0]);
         if (!saved || saved.siteId !== snapshot.siteId || saved.scheduleMonth !== snapshot.targetMonth || saved.patternId !== record.patternId || JSON.stringify(saved.items.map(signature).sort()) !== JSON.stringify(expected.map(signature).sort())) throw new Error("저장 후 조회 내용이 다릅니다. 다시 저장하지 말고 목록을 새로고침해 확인해 주세요.");
         this.storedSchedules = all; this.selectedScheduleId = saved.id; this.currentExportRecord = null; this.generationId++;

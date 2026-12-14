@@ -1,4 +1,6 @@
 // 앱 셸 (Shell, Header, Sidebar, Navigation, Content) 관리
+import { PerformanceGuide } from "./performance-guide";
+import type { PresetId } from "../../shared/domain/guide";
 import type { AuthSession } from "../../shared/domain/model";
 import { createThemeControl } from "../theme-controls";
 import { StatusBar } from "./status-bar";
@@ -82,6 +84,7 @@ export class ShellScreen {
     this.container.querySelector(".btn-sidebar-toggle")?.setAttribute("aria-expanded", String(!this.isSidebarCollapsed));
   };
   private currentTitle = "홈";
+  private guide = new PerformanceGuide();
   private workspaceToggle?: HTMLButtonElement;
   private readonly smallWorkspace = window.matchMedia("(max-width: 1100px)");
   private readonly shortWorkspace = window.matchMedia("(max-height: 900px), (max-width: 1100px)");
@@ -252,6 +255,7 @@ export class ShellScreen {
   }
 
   public destroy(): void {
+    this.guide.close();
     this.exitDialog.close();
     this.narrowViewport.removeEventListener("change", this.syncSidebarSize);
     this.smallWorkspace.removeEventListener("change", this.syncWorkspaceSize);
@@ -642,6 +646,21 @@ export class ShellScreen {
 
     const right = document.createElement("div");
     right.className = "header-user-actions";
+    const help = document.createElement("button");
+    help.type = "button";
+    help.id = "gd-help";
+    help.setAttribute("aria-haspopup", "dialog");
+    help.setAttribute("aria-label", "현재 화면 도움말");
+    help.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">help</span><span>도움말</span>';
+    help.onclick = () => {
+      let id = (MENU_ITEMS.find(item => item.label === this.currentTitle)?.id ?? "home") as PresetId;
+      if (id === "operations") {
+        if (this.container.querySelector("#settings-area-backup:not([hidden])")) id = "backup";
+        if (this.container.querySelector("#settings-area-guides:not([hidden])")) id = "editing";
+      }
+      void this.guide.open("start", id);
+    };
+    right.appendChild(help);
     const theme = createThemeControl("shell");
     this.destroyThemeControl = theme.destroy;
     right.appendChild(theme.element);

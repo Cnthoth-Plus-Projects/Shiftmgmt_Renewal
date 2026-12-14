@@ -3,6 +3,7 @@ import { RouteRegistry } from "../route-registry";
 import type { SessionManager } from "../session";
 import { registerAllowanceRoutes } from "./allowance-routes";
 import { registerCoreRoutes } from "./core-routes";
+import { registerGuideRoutes } from "./guide-routes";
 import { registerOperationsRoutes } from "./operations-routes";
 import { registerPerformanceRoutes } from "./performance-routes";
 import { registerWorkforceRoutes } from "./workforce-routes";
@@ -26,6 +27,7 @@ export const ALLOWANCE_CHANNELS = CHANNEL_CONTRACTS.filter(
 export const assembleRoutes = (sessionManager: SessionManager): RouteRegistry => {
   const registry = new RouteRegistry(sessionManager);
   registerCoreRoutes(registry, sessionManager);
+  registerGuideRoutes(registry);
   registerOperationsRoutes(registry, sessionManager);
   registerWorkforceRoutes(registry, sessionManager);
   registerPerformanceRoutes(registry, sessionManager);

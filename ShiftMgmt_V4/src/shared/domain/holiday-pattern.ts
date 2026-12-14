@@ -34,6 +34,8 @@ export interface HolidayRule {
   teamPatterns?: Record<string, string[]>;
   times?: Record<string, HolidayTiming>;
   teamTimes?: Record<string, Record<string, HolidayTiming>>;
+  // Only deviations from the common setting. Missing keys inherit future changes.
+  teamDutyEnabled?: Record<string, Record<string, boolean>>;
 }
 export interface HolidayPatternPolicy { version: 1; rules: Partial<Record<HolidayCategory, HolidayRule>>; overlapPriority?: "public" | "weekend"; dateExceptions?: DateScheduleException[]; }
 const codes = ["D", "E", "N", "O"];
@@ -80,6 +82,17 @@ export function parseHolidayPatternPolicy(value: unknown): HolidayPatternPolicy 
         rule.teamTimes[team] = timings;
       }
     }
+    if (r.teamDutyEnabled !== undefined) {
+      const entries = Object.entries(object(r.teamDutyEnabled));
+      if (entries.length > 8) throw Error("조별 근무 설정은 최대 8개 조까지 지정할 수 있습니다.");
+      rule.teamDutyEnabled = Object.fromEntries(entries.map(([team, value]) => {
+        const settings = Object.entries(object(value));
+        if (!team.trim() || team.length > 100 || settings.some(([code, enabled]) =>
+          !codes.slice(0, 3).includes(code) || typeof enabled !== "boolean"))
+          throw Error("조별 휴일 근무 유형과 근무 여부를 확인해 주세요.");
+        return [team, Object.fromEntries(settings) as Record<string, boolean>];
+      }));
+    }
     rules[category] = rule;
   }
   return { version: 1, rules, ...(v.overlapPriority === undefined ? {} : { overlapPriority: v.overlapPriority as "public" | "weekend" }), ...(v.dateExceptions === undefined ? {} : { dateExceptions: parseDateScheduleExceptions(v.dateExceptions) }) };
@@ -90,6 +103,10 @@ export function holidayCategory(policy: HolidayPatternPolicy, date: string, publ
   if (policy.rules.public && publicDates.has(date)) return policy.overlapPriority === "weekend" && weekend ? weekend : "public";
   return weekend;
 }
+export function holidayDutyEnabled(rule: HolidayRule, team: string, code: string): boolean {
+  return rule.mode !== "off" && (rule.teamDutyEnabled?.[team]?.[code] ?? !rule.excludedDutyCodes.includes(code));
+}
+
 export function validateHolidayPolicy(value: unknown, teams: string[], available: string[], effectiveFrom?: string): string | undefined {
   try {
     const policy = parseHolidayPatternPolicy(value);
@@ -98,8 +115,15 @@ export function validateHolidayPolicy(value: unknown, teams: string[], available
     if (exceptionError) return exceptionError;
     for (const rule of Object.values(policy.rules)) {
       if (Object.keys(rule.teamTimes ?? {}).some(team => !teams.includes(team))) return "휴일 시간에 지정된 조가 사용 중이 아닙니다. 공통 시간으로 되돌리거나 조를 다시 설정해 주세요.";
-      if (rule.mode !== "off") for (const [code, timing] of [rule.times ?? {}, ...Object.values(rule.teamTimes ?? {})].flatMap(times => Object.entries(times))) {
-        if (available.includes(code) && !rule.excludedDutyCodes.includes(code) && timing.breakMinutes > calculateDurationMinutes({ ...timing, breakMinutes: 0 })) return "휴일 휴게시간은 시작부터 종료까지의 근무 구간보다 길 수 없습니다.";
+      if (Object.keys(rule.teamDutyEnabled ?? {}).some(team => !teams.includes(team)))
+        return "휴일 근무 여부를 지정한 조가 사용 중이 아닙니다. 조별 설정을 확인해 주세요.";
+      for (const team of teams) {
+        for (const code of available) {
+          if (!holidayDutyEnabled(rule, team, code)) continue;
+          const timing = rule.teamTimes?.[team]?.[code] ?? rule.times?.[code];
+          if (timing && timing.breakMinutes > calculateDurationMinutes({ ...timing, breakMinutes: 0 }))
+            return "휴일 휴게시간은 시작부터 종료까지의 근무 구간보다 길 수 없습니다.";
+        }
       }
       if (rule.mode !== "separate") continue;
       if (teams.some(t => !rule.teamPatterns?.[t])) return "사용 중인 모든 조에 휴일 패턴을 입력해 주세요.";
@@ -119,7 +143,7 @@ export function resolveHolidayStep(policy: HolidayPatternPolicy, date: string, p
     if (!row?.length || !rule.startDate) throw Error(`${team}의 휴일 반복 패턴이 없습니다.`);
     code = row[calculateRotationIndex(rule.startDate, date, 0, row.length)]!;
   }
-  if (rule.excludedDutyCodes.includes(code)) code = "O";
+  if (!holidayDutyEnabled(rule, team, code)) code = "O";
   if (code === "O") return { step: { id: base.id, stepIndex: base.stepIndex, dutyCode: "O", breakMinutes: 0 }, holiday: true };
   const source = code === base.dutyCode ? base : catalog.find(s => s.dutyCode === code);
   if (!source) throw Error(`${code} 휴일 근무 유형의 시간을 찾을 수 없습니다.`);

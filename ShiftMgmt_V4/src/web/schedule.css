@@ -689,6 +689,33 @@
 .schedule-team-select { display:block; width:100%; height:29px; min-height:29px; padding:4px 9px; border:0; background:transparent; color:#4c617f; text-align:left; font-size:11px; font-weight:700; cursor:pointer; }
 .schedule-team-select span { margin-left:5px; color:#8a9ab1; font-weight:400; }
 .schedule-staff-pane .schedule-pagination { flex:0 0 auto; flex-direction:column; gap:7px; padding:8px; font-size:11px; align-items:center; }
+.schedule-staff-pane .schedule-pagination[hidden],
+.schedule-day-dialog .pagination-footer[hidden] { display:none; }
+/* Keep the original duty colours on matches, including in the enlarged calendar. */
+mark.schedule-member-match {
+  background:transparent;
+  color:inherit;
+  font-weight:800;
+}
+.schedule-month-pane.is-searching .schedule-day-team:not(.has-member-match),
+.schedule-staff-group.is-search-muted > .schedule-team-heading,
+.schedule-day-table tr.is-search-muted > td {
+  background:#eef0f3;
+  color:#727984;
+}
+.schedule-month-pane.is-searching .schedule-day-team:not(.has-member-match)::before { background:#b9bec6; }
+.schedule-month-pane.is-searching .schedule-day-team:not(.has-member-match) :is(.schedule-day-team-name, .schedule-day-names, .duty-badge),
+.schedule-day-table .is-search-muted .duty-badge,
+.schedule-staff-group.is-search-muted .schedule-team-select b {
+  background:transparent;
+  color:#727984;
+  font-weight:500;
+}
+.schedule-staff-group.is-search-muted .schedule-team-visible { accent-color:#858c98; }
+.schedule-day-names .schedule-member-muted { background:#eef0f3; color:#727984; font-weight:500; }
+.schedule-month-pane.is-searching .schedule-day-team.has-member-match {
+  box-shadow:inset 0 0 0 1px #4969bb;
+}
 .schedule-staff-pane .schedule-page-nav { justify-content:center; flex-wrap:wrap; gap:1px; }
 .schedule-staff-pane .schedule-pagination-info { font-size:10px; }
 .schedule-staff-empty { padding:18px 8px!important; color:#8796ad; text-align:center; font-size:12px; }

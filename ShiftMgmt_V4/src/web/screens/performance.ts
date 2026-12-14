@@ -16,6 +16,7 @@ import type { BrowserAppBridge } from "../bridge/app-bridge";
 import { PerformanceActionManager } from "./performance-actions";
 import { PerformanceComparisonModal } from "./performance-comparison";
 import { PerformanceDetailPanel } from "./performance-detail";
+import { PerformanceGuide } from "./performance-guide";
 import { PerformanceHistoryModal } from "./performance-history";
 import {
   PerformanceIntakeModal,
@@ -65,6 +66,7 @@ export class PerformanceScreen {
   private comparisonModal = new PerformanceComparisonModal();
   private historyModal = new PerformanceHistoryModal();
   private intakeModal = new PerformanceIntakeModal();
+  private writingGuide = new PerformanceGuide();
 
   private table: PerformanceTable | null = null;
   private detailPanel: PerformanceDetailPanel | null = null;
@@ -167,6 +169,7 @@ export class PerformanceScreen {
     });
 
     this.detailPanel = new PerformanceDetailPanel(detailEl, {
+      onOpenGuide: row => this.writingGuide.open(row.entry.section === "legal-holiday" ? "holiday" : row.entry.section),
       onApprove: row => this.handleApprove(row),
       onCompare: row => this.handleCompare(row),
       onHistory: row => this.handleHistory(row),
@@ -380,6 +383,7 @@ export class PerformanceScreen {
     this.comparisonModal.close();
     this.historyModal.close();
     this.intakeModal.close();
+    this.writingGuide.close();
     this.container.innerHTML = "";
   }
 
@@ -408,11 +412,15 @@ export class PerformanceScreen {
         this.updateToolbar();
       },
       onQuery: () => { void this.submitQuery(); },
+      onOpenGuide: () => this.writingGuide.open(),
       onOpenIntakeModal: () => this.openIntake(this.hasIntakeIssue() || this.filesInScope().length > 0),
     });
     const intake = toolbarEl.querySelector<HTMLButtonElement>("#btn-perf-intake-status");
     if (intake) {
       intake.disabled = !this.dataReady;
+      const count = this.dataReady ? this.watchStatus?.issues?.length ?? 0 : 0;
+      intake.classList.toggle("perf-needs-review", count > 0);
+      intake.querySelector("span:last-child")!.textContent = count ? `접수 현황 · 확인 ${count}건` : "접수 현황";
       intake.title = this.dataReady ? "폴더 감시 및 대기 파일 상태 확인" : "조회를 누른 뒤 접수 현황을 확인할 수 있습니다.";
     }
   }
@@ -441,6 +449,7 @@ export class PerformanceScreen {
       },
       onSelectFile: file => { void this.selectFile(file); },
       onReadFiles: () => { void this.readIntakeFiles(); },
+      onOpenGuide: topic => this.writingGuide.open(topic),
     }, showStatus);
   }
 
@@ -554,6 +563,16 @@ export class PerformanceScreen {
     }
     if (!this.dataReady) return;
     this.renderApprovalArchiveGuide(mount);
+    const issues = this.watchStatus?.issues;
+    if (this.filter.approvalScope === "pending" && issues?.length && !this.selectionMessage) {
+      const summary = issues.some(issue => issue.includes("대체근무자 투입 이력"))
+        ? "평일 대체근무가 실적에서 빠졌습니다. 파일과 입력할 칸을 확인하세요."
+        : "승인하기 전에 해당 파일과 사유를 확인하세요.";
+      guidePanel(mount, `접수 확인 ${issues.length}건 · ${summary}`,
+        guideButton("파일과 조치 방법 보기", () => this.openIntake(true)));
+      if (!this.filteredRows.length && !this.filter.searchQuery && !this.filter.workDate &&
+        this.filter.siteName === "all" && this.filter.section === "all" && this.filter.statusFilter === "all") return;
+    }
     if (this.filteredRows.length) {
       if (this.guide?.fromProposal && !this.selectionMessage && !this.approvedMonth) {
         guidePanel(mount, "접수한 실적이 있습니다. 아래 목록에서 직원을 눌러 근무일과 시간을 확인하세요. 승인 담당자가 실적을 승인하면 수당을 검토할 수 있습니다.");

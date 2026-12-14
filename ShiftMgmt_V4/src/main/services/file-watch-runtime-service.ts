@@ -18,8 +18,9 @@ import {
 } from "./performance-file-intake-service";
 
 type RuntimeWatcher = {
-  on: (event: string, listener: (...args: any[]) => void) => RuntimeWatcher;
-  close: () => Promise<unknown>;
+  on(event: "add" | "change" | "unlink", listener: (filePath: string) => void): void;
+  on(event: "error", listener: (error: unknown) => void): void;
+  close(): Promise<void>;
 };
 
 type FileStatLike = {
@@ -39,8 +40,9 @@ let fileWatchRevision = 0;
 
 export const getFileWatchRevision = () => fileWatchRevision;
 
-let createRuntimeWatchers = (settings: ReturnType<typeof getStoredAppSettingsSnapshot>) =>
-  createFileWatchers(settings) as unknown as RuntimeWatcher[];
+let createRuntimeWatchers: (
+  settings: ReturnType<typeof getStoredAppSettingsSnapshot>
+) => RuntimeWatcher[] = createFileWatchers;
 
 let readFileStats = async (filePath: string): Promise<FileStatLike> => {
   const stats = await stat(filePath);
@@ -278,9 +280,7 @@ export const configureFileWatchRuntimeForTest = (input?: {
   createWatchers?: typeof createRuntimeWatchers;
   statFile?: typeof readFileStats;
 }) => {
-  createRuntimeWatchers =
-    input?.createWatchers ??
-    ((settings) => createFileWatchers(settings) as unknown as RuntimeWatcher[]);
+  createRuntimeWatchers = input?.createWatchers ?? createFileWatchers;
   readFileStats =
     input?.statFile ??
     (async (filePath) => {

@@ -1,6 +1,7 @@
 import type { ActionPermissionKey } from "../domain/authorization";
 
 export type ChannelGroup =
+  | "guides"
   | "core"
   | "operations"
   | "workforce"
@@ -32,6 +33,12 @@ export interface ChannelContractMeta {
 }
 
 export const CHANNEL_CONTRACTS = [
+  { method:"getSimulationData", channel:"monthly-schedules:simulation", group:"workforce", guard:"action", actionPermission:"schedule-deploy", recordsActivity:false, usesDataDir:true },
+  { method:"saveSimulationScenario", channel:"monthly-schedules:scenario", group:"workforce", guard:"action", actionPermission:"schedule-deploy", recordsActivity:false, usesDataDir:true },
+  { method: "listGuides", channel: "guides:list", group: "guides", guard: "session", recordsActivity: false, usesDataDir: true },
+  { method: "readGuide", channel: "guides:read", group: "guides", guard: "session", recordsActivity: false, usesDataDir: true },
+  { method: "saveGuide", channel: "guides:save", group: "guides", guard: "admin", recordsActivity: true, usesDataDir: true },
+  { method: "exportGuidePdf", channel: "guides:pdf", group: "guides", guard: "session", recordsActivity: false, usesDataDir: false },
   { method: "openAllowanceDocumentFolder", channel: "allowance:open-document-folder", group: "allowance", guard: "session", recordsActivity: false, dialog: "openPath", usesDataDir: false },
   {
     method: "listAccessLogs",

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { checkAssignments, checkChanges } from "../../shared/domain/schedule-simulation";
 
 import type { MonthlyScheduleUpsertInput } from "../../shared/bridge/contracts";
 import { formatEmployeeDisplayName } from "../../shared/domain/employment-type";
@@ -16,6 +17,7 @@ interface MonthlyScheduleRow {
   generated_at: string;
   generated_by: string;
   template_version_id?: string | null;
+  simulation_json?: string | null;
 }
 
 interface MonthlyScheduleItemRow {
@@ -79,16 +81,24 @@ const toScheduleRecord = (
   generatedAt: row.generated_at,
   generatedBy: row.generated_by,
   templateVersionId: row.template_version_id ?? undefined,
+  simulation: row.simulation_json ? checkChanges(JSON.parse(row.simulation_json),row.schedule_month) : undefined,
   items
 });
 
-export const listStoredMonthlySchedules = (siteId?: string): MonthlyScheduleRecord[] => {
+export const listStoredMonthlySchedules = (siteId?: string, range?: { from:string; to:string }): MonthlyScheduleRecord[] => {
   const database = getSqliteDatabase();
 
   if (!database || !isSqliteStorageReady()) {
     return [];
   }
 
+  const filters:string[]=[];
+  const params:string[]=[];
+  if(siteId){filters.push("monthly_schedules.site_id = ?");params.push(siteId);}
+  if(range){
+    filters.push("monthly_schedules.schedule_month BETWEEN ? AND ?");
+    params.push(range.from,range.to);
+  }
   const scheduleRows = database.prepare(`
     SELECT
       monthly_schedules.*,
@@ -99,9 +109,9 @@ export const listStoredMonthlySchedules = (siteId?: string): MonthlyScheduleReco
       ON sites.id = monthly_schedules.site_id
     INNER JOIN shift_patterns
       ON shift_patterns.id = monthly_schedules.pattern_id
-    ${siteId ? "WHERE monthly_schedules.site_id = ?" : ""}
+    ${filters.length ? "WHERE " + filters.join(" AND ") : ""}
     ORDER BY monthly_schedules.schedule_month DESC, monthly_schedules.generated_at DESC
-  `).all(...(siteId ? [siteId] : [])) as unknown as MonthlyScheduleRow[];
+  `).all(...params) as unknown as MonthlyScheduleRow[];
 
   const itemRows = database.prepare(`
     SELECT
@@ -114,8 +124,9 @@ export const listStoredMonthlySchedules = (siteId?: string): MonthlyScheduleReco
     FROM monthly_schedule_items
     INNER JOIN employees
       ON employees.id = monthly_schedule_items.employee_id
+    ${filters.length ? "INNER JOIN monthly_schedules ON monthly_schedules.id = monthly_schedule_items.schedule_id WHERE " + filters.join(" AND ") : ""}
     ORDER BY monthly_schedule_items.work_date ASC, monthly_schedule_items.sort_order ASC, employees.employee_code ASC
-  `).all() as unknown as MonthlyScheduleItemRow[];
+  `).all(...params) as unknown as MonthlyScheduleItemRow[];
 
   const itemsByScheduleId = new Map<string, MonthlyScheduleItem[]>();
 
@@ -175,6 +186,10 @@ export const saveStoredMonthlySchedule = (
     throw new Error("SQLite storage is not initialized.");
   }
 
+  if(input.simulation) {
+    if(input.id)throw new Error("시뮬레이션 결과는 새 근무표로 저장하세요.");
+    checkAssignments({items:input.items,changes:input.simulation},input.scheduleMonth);
+  }
   const existing = input.id
     ? (database.prepare(`
         SELECT *
@@ -235,14 +250,16 @@ export const saveStoredMonthlySchedule = (
         pattern_id,
         generated_at,
         generated_by,
-        template_version_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        template_version_id,
+        simulation_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         site_id = excluded.site_id,
         schedule_month = excluded.schedule_month,
         pattern_id = excluded.pattern_id,
         generated_by = excluded.generated_by,
-        template_version_id = excluded.template_version_id
+        template_version_id = excluded.template_version_id,
+        simulation_json = excluded.simulation_json
     `).run(
       id,
       input.siteId,
@@ -250,7 +267,8 @@ export const saveStoredMonthlySchedule = (
       input.patternId,
       generatedAt,
       input.generatedBy,
-      defaultTemplateVersionId
+      defaultTemplateVersionId,
+      input.simulation ? JSON.stringify(input.simulation) : null
     );
 
     database.prepare(`

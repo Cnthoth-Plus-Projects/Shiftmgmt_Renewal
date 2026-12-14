@@ -32,7 +32,7 @@ import {
 import { exportMonthlySchedulePlan } from "../../services/schedule-plan-export-service";
 import { listStoredSchedulePlanExports } from "../../services/schedule-plan-export-history-service";
 import { publishSchedulePlanExport, resolveSchedulePlanPublishDirectory } from "../../services/schedule-plan-publish-service";
-import { previewMonthlySchedulePlan } from "../../services/schedule-plan-preview-service";
+import { assertSimulationFits, previewMonthlySchedulePlan } from "../../services/schedule-plan-preview-service";
 import {
   deactivateStoredShiftPattern,
   listStoredShiftPatterns,
@@ -56,6 +56,8 @@ import {
 import type { RequestContext } from "../api-types";
 import type { RouteRegistry } from "../route-registry";
 import type { SessionManager } from "../session";
+import { saveScenario, simulationData } from "../../services/schedule-simulation-service";
+import type { ScenarioWrite, SimRequest } from "../../../shared/domain/schedule-simulation";
 import { refreshPendingPerformanceForWageChanges } from "../../services/workforce-wage-performance-service";
 
 function isValidIsoDateForYear(dateStr: string, expectedYear: number): boolean {
@@ -356,6 +358,12 @@ export const registerWorkforceRoutes = (
     });
   });
 
+  registry.register("monthly-schedules:simulation",(args,ctx)=>runIpcAction({
+    action:()=>simulationData(ctx.dataDir,args[0] as SimRequest),errorCode:"SIMULATION_READ_FAILED",getErrorMessage
+  }));
+  registry.register("monthly-schedules:scenario",(args,ctx)=>runIpcAction({
+    action:()=>saveScenario(ctx.dataDir,args[0] as ScenarioWrite),errorCode:"SCENARIO_SAVE_FAILED",getErrorMessage
+  }));
   // 20. monthly-schedules:list
   registry.register("monthly-schedules:list", (args) =>
     createIpcSuccess(listStoredMonthlySchedules(args[0] as string | undefined)),
@@ -365,7 +373,11 @@ export const registerWorkforceRoutes = (
   registry.register("monthly-schedules:save", async (args, context) => {
     const input = args[0] as MonthlyScheduleUpsertInput;
     return runIpcAction({
-      action: () => saveStoredMonthlySchedule(input),
+      action: async () => {
+        if (!input.simulation) return saveStoredMonthlySchedule(input);
+        const templateVersionId = await assertSimulationFits(input);
+        return saveStoredMonthlySchedule({ ...input, templateVersionId });
+      },
       errorCode: "MONTHLY_SCHEDULE_SAVE_FAILED",
       getErrorMessage,
       activity: trackSuccess(context, sessionManager, {

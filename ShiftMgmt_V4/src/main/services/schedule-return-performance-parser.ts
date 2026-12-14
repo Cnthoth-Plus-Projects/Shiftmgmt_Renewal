@@ -52,6 +52,7 @@ import {
 import { listStoredEmployees } from "./employee-storage-service";
 import {
   assertScheduleLayoutRevisionMetadata,
+  type SchedulePlanSectionTableLayout as SectionTableLayout,
   assertScheduleWorkbookProtectedStructure,
   computeCanonicalDigestSha256,
   inspectSchedulePlanTemplateFromDefinition,
@@ -70,8 +71,11 @@ import { listStoredMonthlySchedules } from "./monthly-schedule-storage-service";
 import { listStoredShiftPatterns } from "./shift-pattern-storage-service";
 import { listStoredSites } from "./site-storage-service";
 import { getStoredAppSettingEntry } from "./app-settings-storage-service";
+import { listStoredHolidayCalendars } from "./operations-storage-service";
+import type { PerformanceFileDetail } from "../../shared/domain/performance-file";
 
 interface SchedulePerformanceParseResult {
+  intakeReview: NonNullable<PerformanceFileDetail["intakeReview"]>;
   sheetName: string;
   rowCount: number;
   columnCount: number;
@@ -161,21 +165,6 @@ interface RowParseContext {
   monthPolicyFingerprint?: string;
 }
 
-interface SectionTableLayout {
-  dateColumns: string[];
-  startRow: number;
-  endRow: number;
-  originalWorkerColumns?: string[];
-  substituteWorkerColumns?: string[];
-  startHourColumn?: string;
-  startMinuteColumn?: string;
-  endHourColumn?: string;
-  endMinuteColumn?: string;
-  workerColumns?: string[];
-  reasonColumns: string[];
-  evidenceColumns: string[];
-}
-
 const HOLIDAY_FILL = "FFFFD1D1";
 const EMPTY_MARKERS = new Set(["", "-", "휴무"]);
 const VIRTUAL_ORIGINAL_WORKER_NAME = "홍길동";
@@ -186,25 +175,12 @@ const SECTION_ORDER: Record<PerformanceEntryRecord["section"], number> = {
   overtime: 2
 };
 
-const substituteLayoutByVariant: Record<SchedulePlanTemplateVariant, SectionTableLayout> = {
-  sample1: {
-    dateColumns: ["BA", "BB"],
-    startRow: 11,
-    endRow: 26,
-    originalWorkerColumns: ["BC", "BD"],
-    substituteWorkerColumns: ["BE", "BF"],
-    reasonColumns: ["BG", "BH", "BI"],
-    evidenceColumns: ["BJ", "BK"]
-  },
-  sample2: {
-    dateColumns: ["BI", "BJ"],
-    startRow: 11,
-    endRow: 26,
-    originalWorkerColumns: ["BK", "BL"],
-    substituteWorkerColumns: ["BM", "BN"],
-    reasonColumns: ["BO", "BP", "BQ"],
-    evidenceColumns: ["BR", "BS"]
-  }
+export const getReturnCalendar = (month: string) => {
+  const dates = new Set(listStoredHolidayCalendars(Number(month.slice(0, 4)))
+    .flatMap(calendar => calendar.items)
+    .map(item => item.holidayDate)
+    .filter(date => date.startsWith(month + "-")));
+  return { dates, key: "return-v2/" + month + "/" + [...dates].sort().join(",") };
 };
 
 const readWorkbook = async (filePath: string) => {
@@ -394,20 +370,25 @@ const getHolidayFill = (worksheet: ExcelJS.Worksheet, address: string) =>
     return typeof fill?.fgColor?.argb === "string" ? fill.fgColor.argb : "";
   })();
 
-// 대체표 행의 날짜를 본표(그리드) 날짜칸으로 되짚어, 그 칸이 휴일색(분홍)인지 판정한다.
-// 휴일 대체근무의 이중계산 차단(원근무자 그리드 슬롯 취소)에 쓰인다.
-const isHolidayGridDate = (
+// 배포 후 달력 수정이나 서식 변경이 있어도 대체 취소와 본표가 같은 날짜 기준을 사용한다.
+const readHolidayDates = (
   worksheet: ExcelJS.Worksheet,
   layout: SchedulePlanTemplateLayout,
-  workDate: string
-): boolean => {
+  registered: Set<string>,
+  warnings: string[]
+) => {
+  const holidays = new Set(registered);
   for (const dateAddress of layout.rescheduleDateCells) {
-    if (normalizeDateText(worksheet.getCell(dateAddress).value) === workDate) {
-      return getHolidayFill(worksheet, dateAddress) === HOLIDAY_FILL;
+    const date = normalizeDateText(worksheet.getCell(dateAddress).value);
+    if (!isValidDateString(date)) continue;
+    const pink = getHolidayFill(worksheet, dateAddress) === HOLIDAY_FILL;
+    if (pink) holidays.add(date);
+    if (pink !== registered.has(date)) {
+      const reason = pink ? "엑셀에만 휴일 표시가 있어 휴일로 읽었습니다." : "엑셀에서 휴일 색이 빠져 등록된 공휴일로 읽었습니다.";
+      warnings.push(`${date} (${dateAddress}) ${reason} 승인 전에 운영 관리 → 공휴일에서 날짜와 배포 원본을 대조하세요.`);
     }
   }
-
-  return false;
+  return holidays;
 };
 
 const resolveEmployeeContexts = () => {
@@ -653,11 +634,12 @@ interface HolidaySlotCancellations {
   slots: Set<string>;
 }
 
-const createNoneActualWorkerCancellationMap = (
+const createHolidayCancellations = (
   worksheet: ExcelJS.Worksheet,
-  layout: SchedulePlanTemplateLayout
+  layout: SchedulePlanTemplateLayout,
+  sectionLayout: SectionTableLayout,
+  holidays: Set<string>
 ) => {
-  const sectionLayout = substituteLayoutByVariant[layout.variant];
   const cancellationsByDate = new Map<string, HolidaySlotCancellations>();
 
   const ensureBucket = (workDate: string) => {
@@ -708,7 +690,7 @@ const createNoneActualWorkerCancellationMap = (
       isValidWorkDate &&
       isRealEmployeeCell(originalWorker) &&
       isRealEmployeeCell(substituteWorker) &&
-      isHolidayGridDate(worksheet, layout, workDate);
+      holidays.has(workDate);
 
     if (cancelledByHolidaySubstitute) {
       const slot = resolveHolidaySubstituteCancellationSlot(
@@ -933,6 +915,7 @@ const resolveScheduleItemFromReturnedDutySlot = (input: {
 } | null => {
   const substituteWorkerKey = normalizeLookupKey(input.substituteWorker);
 
+  let emptyVirtual: ReturnType<typeof resolveScheduleItemFromReturnedDutySlot> = null;
   for (const dateAddress of input.layout.rescheduleDateCells) {
     const rowNumber = Number(dateAddress.match(/\d+$/)?.[0] ?? 0);
     const workDate = normalizeDateText(input.worksheet.getCell(dateAddress).value);
@@ -970,7 +953,7 @@ const resolveScheduleItemFromReturnedDutySlot = (input: {
           continue;
         }
 
-        return {
+        const match = {
           dutyCode,
           rowNumber,
           slotIndex,
@@ -978,11 +961,17 @@ const resolveScheduleItemFromReturnedDutySlot = (input: {
           changedName,
           scheduleItem: resolveScheduleItemByDutyCode(input.schedule, dutyCode, workDate)
         };
+        // 같은 날 홍길동 자리가 여럿이면 변경 계획에 이름이 일치하는 자리를 먼저 찾는다.
+        if (matchesVirtualSlot && !changedWorkerMatches) {
+          emptyVirtual ??= match;
+          continue;
+        }
+        return match;
       }
     }
   }
 
-  return null;
+  return emptyVirtual;
 };
 
 const createWorkTimeFromTimeRange = (
@@ -1270,20 +1259,20 @@ const buildEntry = (input: {
 const buildHolidayEntries = (
   worksheet: ExcelJS.Worksheet,
   layout: SchedulePlanTemplateLayout,
-  context: RowParseContext
+  context: RowParseContext,
+  sectionLayout: SectionTableLayout,
+  holidays: Set<string>,
+  unmatched: Map<string, string>
 ) => {
   const entries: PerformanceEntryRecord[] = [];
-  const noneActualWorkerCancellations = createNoneActualWorkerCancellationMap(
-    worksheet,
-    layout
-  );
+  const cancellations = createHolidayCancellations(worksheet, layout, sectionLayout, holidays);
 
   layout.rescheduleDateCells.forEach((dateAddress, rowIndex) => {
     const rowNumber = Number(dateAddress.match(/\d+$/)?.[0] ?? 0);
     const workDate = normalizeDateText(worksheet.getCell(dateAddress).value);
     const holidayFill = getHolidayFill(worksheet, dateAddress);
 
-    if (holidayFill !== HOLIDAY_FILL || !/^\d{4}-\d{2}-\d{2}$/.test(workDate)) {
+    if (!isValidDateString(workDate)) {
       return;
     }
 
@@ -1303,6 +1292,13 @@ const buildHolidayEntries = (
         const hasManualVirtualActualWorker =
           isVirtualOriginalWorker(regularName) &&
           hasChangedActualWorker;
+        if (!holidays.has(workDate)) {
+          if (hasManualVirtualActualWorker) {
+            unmatched.set(`holiday:${rowNumber}:${dutyCode}:${slotIndex}`,
+              `${workDate} ${changedName} (${changedColumn}${rowNumber})`);
+          }
+          return;
+        }
         const hasManualEmptySlotActualWorker =
           (isEmptyMarker(regularName) || isNoneActualWorker(regularName)) &&
           hasChangedActualWorker;
@@ -1322,14 +1318,15 @@ const buildHolidayEntries = (
               ? (activeChgPolicyForDate.effectiveFrom ?? undefined)
               : context.changedSlotPriorityEffectiveFrom
           });
-        const cancellation = noneActualWorkerCancellations.get(workDate);
+        const cancellation = cancellations.get(workDate);
         const isCancelledByNoneActualWorker =
           (cancellation?.names.has(normalizeLookupKey(regularName)) ?? false) ||
           (cancellation?.slots.has(`${dutyCode}:${slotIndex}`) ?? false);
 
-        // 변경후가 None/BP면 (변경전이 누구든) 그 자리는 근무하지 않은 것으로 보고 건너뛴다.
+        // 변경 계획의 빈칸과 "-"는 변경 없음, None과 휴무는 자리 취소다.
         if (
           isNoneActualWorker(changedName) ||
+          changedName === "휴무" ||
           isBpDisplayName(changedName) ||
           isCancelledByNoneActualWorker
         ) {
@@ -1508,9 +1505,11 @@ const buildSubstituteEntries = (
   worksheet: ExcelJS.Worksheet,
   layout: SchedulePlanTemplateLayout,
   context: RowParseContext,
-  customSectionLayout?: SectionTableLayout
+  sectionLayout: SectionTableLayout,
+  holidayEntries: PerformanceEntryRecord[],
+  unmatched: Map<string, string>,
+  warnings: string[]
 ) => {
-  const sectionLayout = customSectionLayout ?? substituteLayoutByVariant[layout.variant];
   const entries: PerformanceEntryRecord[] = [];
 
   for (let rowNumber = sectionLayout.startRow; rowNumber <= sectionLayout.endRow; rowNumber += 1) {
@@ -1545,9 +1544,10 @@ const buildSubstituteEntries = (
     }
 
     const alerts: PerformanceAlert[] = [];
+    const virtual = isVirtualOriginalWorker(originalWorker);
     const directScheduleItem = resolveScheduleItem(context.schedule, originalWorker, workDate);
     const slotScheduleItem =
-      !directScheduleItem
+      !directScheduleItem || virtual
         ? resolveScheduleItemFromReturnedDutySlot({
             worksheet,
             layout,
@@ -1570,10 +1570,16 @@ const buildSubstituteEntries = (
       continue;
     }
 
-    const scheduleItem =
-      directScheduleItem ??
-      slotScheduleItem?.scheduleItem ??
-      null;
+    if (virtual && slotScheduleItem && slotScheduleItem.changedName) {
+      const key = `holiday:${slotScheduleItem.rowNumber}:${slotScheduleItem.dutyCode}:${slotScheduleItem.slotIndex}`;
+      // 실제 변경자가 일치한 바로 그 자리만 처리한다. 다른 조나 다른 시간대의 대체 실적은 남긴다.
+      unmatched.delete(key);
+      if (holidayEntries.some(entry => entry.id === `${context.fileId}:${key}`)) {
+        warnings.push(`${workDate} ${substituteWorker}의 홍길동 자리를 두 표에 적어 법정휴일 실적 한 건만 반영했습니다. 대체근무표 ${rowNumber}행이 같은 근무인지 확인하세요.`);
+        continue;
+      }
+    }
+    const scheduleItem = slotScheduleItem?.scheduleItem ?? directScheduleItem;
 
     if (slotScheduleItem && !slotScheduleItem.scheduleItem) {
       alerts.push({
@@ -1721,7 +1727,12 @@ const buildOvertimeEntries = (
     const evidence = getRowText(worksheet, rowNumber, sectionLayout.evidenceColumns);
     const alerts: PerformanceAlert[] = [];
 
-    if (!startTime || !endTime) {
+    if (startTime && startTime === endTime) {
+      alerts.push({
+        severity: "error",
+        message: `연장근무 ${rowNumber}행의 시작과 종료가 모두 ${startTime}입니다. 실제 종료 시각을 고치고 저장한 뒤 다시 읽어 주세요. 근무하지 않았다면 해당 입력을 지우세요.`
+      });
+    } else if (!startTime || !endTime) {
       alerts.push({
         severity: "error",
         message: `${employeeName}의 연장근무 시작/종료 시각이 올바르지 않습니다. 원본 엑셀의 시각을 확인한 뒤 다시 가져와 주세요.`
@@ -1732,7 +1743,7 @@ const buildOvertimeEntries = (
     // convention above). The previous "00:00-00:00" placeholder was interpreted by
     // the overnight normalization as a full 24-hour shift — a typo like 25시 became
     // 1440 payable overtime minutes guarded only by a non-blocking warning.
-    const workTime: ParsedWorkTime = startTime && endTime
+    const workTime: ParsedWorkTime = startTime && endTime && startTime !== endTime
       ? createWorkTimeFromTimeRange(
           {
             startTime,
@@ -2049,9 +2060,19 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
     }
   };
   const scheduleAlerts = [...scheduleContext.scheduleAlerts];
+  const calendar = getReturnCalendar(identity.scheduleMonth);
+  const warnings: string[] = [];
+  const holidays = readHolidayDates(worksheet, layout, calendar.dates, warnings);
+  const unmatched = new Map<string, string>();
+  const holidayEntries = buildHolidayEntries(worksheet, layout, context, sectionLayouts.substitute, holidays, unmatched);
+  const substitutes = buildSubstituteEntries(worksheet, layout, context, sectionLayouts.substitute, holidayEntries, unmatched, warnings);
+  for (const label of unmatched.values()) {
+    warnings.push(`${label} 평일의 홍길동 자리에 이름만 있어 대체 실적에 반영하지 못했습니다. 대체근무자 투입 이력에 같은 날짜, 근무 예정자 ‘홍길동’, 대체 근무자 실명을 적고 다시 읽어 주세요.`);
+  }
+  scheduleAlerts.push(...warnings.map(message => ({ severity: "warning" as const, message })));
   const parsedEntries = [
-    ...buildHolidayEntries(worksheet, layout, context),
-    ...buildSubstituteEntries(worksheet, layout, context, sectionLayouts.substitute),
+    ...holidayEntries,
+    ...substitutes,
     ...buildOvertimeEntries(worksheet, context, sectionLayouts.overtime, scheduleAlerts)
   ].sort(
       (left, right) =>
@@ -2093,6 +2114,7 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
   const entries = validateEmployeeTimeConflicts(retainedEntries);
 
   return {
+    intakeReview: { key: calendar.key, warnings, missingSubstitute: unmatched.size > 0 },
     sheetName: worksheet.name,
     rowCount: worksheet.rowCount,
     columnCount: worksheet.columnCount,

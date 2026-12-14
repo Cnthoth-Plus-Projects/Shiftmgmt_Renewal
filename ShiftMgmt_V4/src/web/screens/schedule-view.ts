@@ -189,6 +189,7 @@ export class ScheduleView {
           </button>
         </div>
         <div class="schedule-toolbar-right">
+          ${canWrite?'<button type="button" id="btn-schedule-simulate" class="btn-action-secondary" aria-haspopup="dialog" disabled>근무 시뮬레이션</button>':""}
           <button type="button" class="btn-action-secondary" id="btn-schedule-create"
             ${!canWrite || !state.hasValidPreview || state.isBusy ? "disabled" : ""}
             title="${canWrite ? "근무표를 저장하고 설정 폴더에 엑셀 파일을 만듭니다." : "작성 권한(관리자/플래너)이 필요합니다."}">

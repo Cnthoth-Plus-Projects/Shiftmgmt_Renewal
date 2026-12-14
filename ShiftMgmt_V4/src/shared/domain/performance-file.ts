@@ -444,6 +444,8 @@ export const isHourlyRateUnappliedPerformanceEntry = (
   );
 
 export interface PerformanceFileDetail extends PerformanceFileMetadataRecord {
+  /** Recheck pending workbooks after a parser or holiday-calendar change, even with zero rows. */
+  intakeReview?: { key: string; warnings: string[]; missingSubstitute: boolean };
   cancellationHistory?: PerformanceCancellationHistoryRecord[];
   alerts: PerformanceAlert[];
   previewRows: Array<Record<string, string | number>>;

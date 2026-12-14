@@ -80,6 +80,19 @@ describe("calendar-based holiday policy",()=>{
     const dates=new Set(["2026-12-31","2027-01-01","2027-01-02"]);
     expect([...dates].map(date=>resolveHolidayStep(p,date,dates,"A조",steps[0],steps).step.dutyCode)).toEqual(["N","O","D"]);
   });
+  it("keeps the common holiday choice unless that team explicitly overrides a duty",()=>{
+    const p:HolidayPatternPolicy={version:1,rules:{public:{mode:"normal",excludedDutyCodes:["E"],
+      teamDutyEnabled:{"A조":{E:true,D:false}},teamTimes:{"A조":{E:{startTime:"10:00",endTime:"18:00",breakMinutes:50}}}}}};
+    const date="2026-12-25",run=(team:string,i:number)=>resolveHolidayStep(parseHolidayPatternPolicy(p)!,date,new Set([date]),team,steps[i],steps).step;
+    expect(run("A조",1)).toMatchObject({dutyCode:"E",startTime:"10:00",breakMinutes:50});
+    expect(run("B조",1).dutyCode).toBe("O");
+    expect(run("A조",0).dutyCode).toBe("O");
+    expect(run("B조",0).dutyCode).toBe("D");
+    expect(validateHolidayPolicy(p,["B조"],["D","E","N"])).toContain("조");
+    p.rules.public!.teamTimes!["A조"].E.breakMinutes=481;
+    expect(validateHolidayPolicy(p,["A조"],["D","E","N"])).toContain("근무 구간");
+    expect(()=>parseHolidayPatternPolicy({version:1,rules:{public:{...p.rules.public,teamDutyEnabled:{"A조":{E:1}}}}})).toThrow("근무 여부");
+  });
   it("validates used break lengths for daytime, overnight and 24-hour work without rejecting old read data",()=>{
     const p:HolidayPatternPolicy={version:1,rules:{public:{mode:"normal",excludedDutyCodes:[],times:{D:{startTime:"09:00",endTime:"17:00",breakMinutes:481}}}}};
     expect(parseHolidayPatternPolicy(p)).toEqual(p);expect(validateHolidayPolicy(p,["A조"],["D"])).toContain("근무 구간");

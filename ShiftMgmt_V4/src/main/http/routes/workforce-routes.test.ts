@@ -40,6 +40,9 @@ const mocks = vi.hoisted(() => ({
   listStoredEmployees: vi.fn(() => []),
   saveStoredEmployee: vi.fn((input: unknown) => input),
   listStoredMonthlySchedules: vi.fn(() => []),
+  simulationData: vi.fn((_root: string, request: unknown) => request),
+  saveScenario: vi.fn((_root: string, request: unknown) => request),
+  assertSimulationFits: vi.fn(async (_input: unknown) => "checked-template"),
   saveStoredMonthlySchedule: vi.fn((input: unknown) => input),
   exportMonthlySchedulePlan: vi.fn(async (input: unknown) => input),
   listStoredSchedulePlanExports: vi.fn(() => []),
@@ -96,6 +99,11 @@ vi.mock("../../services/schedule-plan-publish-service", () => ({
 }));
 vi.mock("../../services/schedule-plan-preview-service", () => ({
   previewMonthlySchedulePlan: mocks.previewMonthlySchedulePlan,
+  assertSimulationFits: mocks.assertSimulationFits,
+}));
+vi.mock("../../services/schedule-simulation-service", () => ({
+  simulationData: mocks.simulationData,
+  saveScenario: mocks.saveScenario,
 }));
 vi.mock("../../services/shift-pattern-storage-service", () => ({
   deactivateStoredShiftPattern: mocks.deactivateStoredShiftPattern,
@@ -204,6 +212,8 @@ const descriptors: Record<string, Descriptor> = {
   "shift-patterns:save": { args: [{ patternId: "pattern-1" }], spy: mocks.saveStoredShiftPattern, expectedArgs: (_e, a) => [a[0]] },
   "shift-patterns:deactivate": { args: [{ patternId: "pattern-1" }], spy: mocks.deactivateStoredShiftPattern, expectedArgs: (_e, a) => [(a[0] as { patternId: string }).patternId] },
   "monthly-schedules:list": { args: ["site-1"], spy: mocks.listStoredMonthlySchedules, expectedArgs: (_e, a) => [a[0]] },
+  "monthly-schedules:simulation": { args: [{site:"site-1",month:"2026-03"}], spy: mocks.simulationData, expectedArgs:(e,a)=>[e.dataDir,a[0]] },
+  "monthly-schedules:scenario": { args: [{site:"site-1",slot:0}], spy: mocks.saveScenario, expectedArgs:(e,a)=>[e.dataDir,a[0]] },
   "monthly-schedules:save": { args: [{ scheduleId: "schedule-1" }], spy: mocks.saveStoredMonthlySchedule, expectedArgs: (_e, a) => [a[0]] },
   "monthly-schedules:preview-plan": { args: ["schedule-1"], spy: mocks.previewMonthlySchedulePlan, expectedArgs: (_e, a) => [a[0]] },
   "monthly-schedules:export-plan": { args: ["schedule-1"], spy: mocks.exportMonthlySchedulePlan, expectedArgs: (e, a) => [{ scheduleId: a[0], userDataPath: e.dataDir }] },
@@ -276,10 +286,24 @@ describe("workforce-routes", () => {
     const result=await dispatch(setup(),"employees:save",[{id:"emp-1",status:"retired"}]);expect(result?.body).toMatchObject({ok:false,errorCode:"EMPLOYEE_SAVE_FAILED"});expect(mocks.refreshPendingPerformanceForWageChanges).not.toHaveBeenCalled();
   });
 
-  it("registers exactly the 29 workforce contracts", () => {
+  it("only saves a simulated schedule after validating its Excel layout", async () => {
+    const env=setup();
+    const input={siteId:"site-1",simulation:{covers:[],extras:[],history:[]}};
+    mocks.assertSimulationFits.mockRejectedValueOnce(new Error("양식 초과"));
+    const refused=await dispatch(env,"monthly-schedules:save",[input]);
+    expect(refused?.body).toMatchObject({ok:false,errorCode:"MONTHLY_SCHEDULE_SAVE_FAILED"});
+    expect(mocks.saveStoredMonthlySchedule).not.toHaveBeenCalled();
+    expect(env.accessLogSpy).not.toHaveBeenCalled();
+    const accepted=await dispatch(env,"monthly-schedules:save",[input]);
+    expect(accepted?.body).toMatchObject({ok:true});
+    expect(mocks.assertSimulationFits).toHaveBeenCalledWith(input);
+    expect(mocks.saveStoredMonthlySchedule).toHaveBeenCalledWith({...input,templateVersionId:"checked-template"});
+  });
+
+  it("registers exactly the 31 workforce contracts", () => {
     const env = setup();
     expect(env.registry.getRegisteredChannels().sort()).toEqual([...WORKFORCE_CHANNELS].sort());
-    expect(WORKFORCE_CHANNELS).toHaveLength(29);
+    expect(WORKFORCE_CHANNELS).toHaveLength(31);
     expect(Object.keys(descriptors).sort()).toEqual([...WORKFORCE_CHANNELS].sort());
     const manifestActivities = CHANNEL_CONTRACTS.filter(
       (contract) => contract.group === "workforce" && contract.recordsActivity,
@@ -293,10 +317,12 @@ describe("workforce-routes", () => {
       "monthly-schedules:export-plan",
       "monthly-schedules:preparation-context",
       "monthly-schedules:publish-export",
+      "monthly-schedules:scenario",
+      "monthly-schedules:simulation",
     ]);
   });
 
-  it("dispatches all 29 channels with exact service arguments and 19 exact activities", async () => {
+  it("dispatches all 31 channels with exact service arguments and 19 exact activities", async () => {
     for (const channel of WORKFORCE_CHANNELS) {
       vi.clearAllMocks();
       const env = setup();

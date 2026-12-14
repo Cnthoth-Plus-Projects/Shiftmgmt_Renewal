@@ -27,6 +27,19 @@ export function calendarTeamDays(rows: ScheduleRosterRow[], date: string): Calen
   }
   return [...groups.values()];
 }
+export function matchesRosterSearch(row: ScheduleRosterRow, query: string): boolean {
+  const term = query.trim().normalize().toLocaleLowerCase();
+  return !term || [row.name, row.employeeCode, row.displayName || row.shiftGroup]
+    .some(value => value.normalize().toLocaleLowerCase().includes(term));
+}
+
+// Preserve the schedule's order and totals. Only give matches priority in limited display space.
+export function matchesFirst<T>(items: T[], matches: (item: T) => boolean): T[] {
+  const hits: T[] = [], remaining: T[] = [];
+  for (const item of items) (matches(item) ? hits : remaining).push(item);
+  return hits.concat(remaining);
+}
+
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e; };
 export interface MonthGridOptions {
   dates: string[]; rows: ScheduleRosterRow[]; publicDates: ReadonlySet<string>; scopeLabel: string;
@@ -38,9 +51,40 @@ export class ScheduleMonthGrid {
   private observer: ResizeObserver | null = null; private frame: number | null = null; private disposed = false;
   private readingDialog: HTMLDialogElement | null = null;
   private placeholder: Comment | null = null;
+  private readonly nameLines = new Map<HTMLElement, ScheduleRosterRow[]>();
+  private priorMatches: ReadonlySet<string> = new Set();
   private readingButton: HTMLButtonElement | null = null;
   constructor(private mount: HTMLElement, private options: MonthGridOptions) {}
   destroy(): void { this.disposed = true; this.observer?.disconnect(); if (this.frame !== null) cancelAnimationFrame(this.frame); this.closeReadingView(false); }
+  highlight(matches: ReadonlySet<string>, searching: boolean): void {
+    this.mount.classList.toggle("is-searching", searching);
+    const prior = this.priorMatches;
+    this.priorMatches = matches;
+    if (matches.size === prior.size && Array.from(matches).every(key => prior.has(key))) return;
+    const isMatch = (row: ScheduleRosterRow) => matches.has(row.rowKey);
+    for (const [line, rows] of this.nameLines) {
+      const hit = rows.some(isMatch);
+      if (rows.every(row => isMatch(row) === prior.has(row.rowKey))) continue;
+      line.classList.toggle("has-member-match", hit);
+      const names = line.querySelector<HTMLElement>(".schedule-day-names")!;
+      names.replaceChildren();
+      matchesFirst(rows, isMatch).forEach((row, i) => {
+        if (i) names.append("·");
+        names.append(isMatch(row) ? el("mark", "schedule-member-match", row.name)
+          : hit ? el("span", "schedule-member-muted", row.name) : row.name);
+      });
+    }
+    this.mount.querySelectorAll<HTMLElement>(".schedule-month-day").forEach(day => {
+      const lines = Array.from(day.querySelectorAll<HTMLElement>(".schedule-day-team"));
+      this.showLines(lines, lines.filter(line => !line.hidden).length);
+    });
+  }
+
+  private showLines(lines: HTMLElement[], limit: number): void {
+    const ordered = lines.length > limit ? matchesFirst(lines, line => line.classList.contains("has-member-match")) : lines;
+    ordered.forEach((line, i) => { if (line.hidden !== (i >= limit)) line.hidden = i >= limit; });
+  }
+
   private openReadingView(): void {
     if (this.readingDialog || !this.mount.isConnected) return;
     const dialog = el("dialog", "schedule-reading-dialog"); dialog.id = "schedule-reading-dialog"; dialog.setAttribute("aria-label", "근무 달력 크게 보기");
@@ -63,7 +107,7 @@ export class ScheduleMonthGrid {
   }
   render(): void {
     if (this.disposed) return;
-    const o = this.options; this.mount.replaceChildren();
+    const o = this.options; this.nameLines.clear(); this.priorMatches = new Set(); this.mount.replaceChildren();
     if (!o.dates.length) { this.mount.append(el("p", "schedule-empty-desc", "표시할 날짜가 없습니다. 대상 월을 다시 선택하세요.")); return; }
     const month = o.dates[0].slice(0, 7), [year, number] = month.split("-").map(Number), cells = monthCalendarCells(o.dates), weeks = cells.length / 7;
     const header = el("div", "schedule-month-heading"), title = el("div", "schedule-month-title");
@@ -106,6 +150,7 @@ export class ScheduleMonthGrid {
             line.dataset.team = group.team; line.dataset.duty = duty.code; line.hidden = lineCount++ >= 4;
             line.append(el("b", "schedule-day-team-name", group.label), el("span", `duty-badge ${calendarDutyClass(duty.code)}`, duty.label), el("span", "schedule-day-names", names));
             line.title = `${group.label} · ${duty.label} · ${names} · ${group.duties.filter(d => d.code === duty.code && d.label === duty.label).map(d => d.timeLabel).filter(Boolean).join(" / ")}`;
+            this.nameLines.set(line, duty.rows);
             entries.append(line);
           }
         }
@@ -137,7 +182,7 @@ export class ScheduleMonthGrid {
       this.mount.querySelectorAll<HTMLElement>(".schedule-month-day").forEach(day => {
         const lines = day.querySelectorAll<HTMLElement>(".schedule-day-team"), more = day.querySelector<HTMLElement>(".schedule-day-more")!;
         const moreHeight = parseFloat(getComputedStyle(more).lineHeight) + (parseFloat(getComputedStyle(more).marginTop) || 0), limit = lines.length <= capacity ? capacity : Math.max(1, Math.floor((available - moreHeight + gap) / (row + gap)));
-        lines.forEach((line, i) => { line.hidden = i >= limit; });
+        this.showLines(Array.from(lines), limit);
         more.hidden = lines.length <= limit; more.textContent = `+ ${Math.max(0, lines.length - limit)}개 근무 · 전체 보기`;
       });
     }); });

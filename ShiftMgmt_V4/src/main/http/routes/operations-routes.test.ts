@@ -806,17 +806,39 @@ describe("operations-routes", () => {
   });
 
   describe("C2 & RN1/RN2 contract counts (CN1, CN2)", () => {
-    it("verifies the 119-contract aggregate registration", () => {
+    it("requires login for guide access and admin permission to publish edits", async () => {
+      const guest = setupTestEnv(null);
+      const routes = assembleRoutes(guest.sessionManager);
+      for (const channel of ["guides:list","guides:read","guides:save","guides:pdf"]) {
+        const response = await dispatchAsAdmin(routes, channel, [], guest);
+        expect(response.result.status).toBe(401);
+      }
+      const staff = setupTestEnv(mockUserSession);
+      const response = await dispatchAsAdmin(assembleRoutes(staff.sessionManager), "guides:save", [], staff);
+      expect(response.result.status).toBe(200);
+      expect(response.result.body).toMatchObject({ ok: false, errorCode: "AUTH_FORBIDDEN" });
+      expect(staff.accessLogSpy).not.toHaveBeenCalled();
+    });
+    it("limits simulation wages and scenario changes to schedule planners and administrators", async () => {
+      for (const channel of ["monthly-schedules:simulation","monthly-schedules:scenario"]) {
+        const guest = setupTestEnv(null);
+        expect((await dispatchAsAdmin(assembleRoutes(guest.sessionManager), channel, [], guest)).result.status).toBe(401);
+        const staff = setupTestEnv(mockUserSession);
+        const response = await dispatchAsAdmin(assembleRoutes(staff.sessionManager), channel, [], staff);
+        expect(response.result.body).toMatchObject({ok:false,errorCode:"AUTH_FORBIDDEN"});
+      }
+    });
+    it("verifies the 125-contract aggregate registration", () => {
       const { sessionManager } = setupTestEnv();
       const registry = assembleRoutes(sessionManager);
 
-      expect(CHANNEL_CONTRACTS).toHaveLength(119);
+      expect(CHANNEL_CONTRACTS).toHaveLength(125);
       expect(CORE_CHANNELS).toHaveLength(17);
       expect(OPERATIONS_CHANNELS).toHaveLength(43);
 
       const registered = registry.getRegisteredChannels();
-      expect(registered).toHaveLength(119);
-      expect(new Set(registered).size).toBe(119);
+      expect(registered).toHaveLength(125);
+      expect(new Set(registered).size).toBe(125);
       expect(registry.has("allowance:open-document-folder")).toBe(true);
 
       for (const channel of CORE_CHANNELS) {

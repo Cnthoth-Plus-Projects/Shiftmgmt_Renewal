@@ -8,9 +8,20 @@ import type { ShiftPatternDutyTypeInput } from "../../shared/bridge/contracts";
 import type { PatternDraft } from "./sites-pattern-model";
 import { getDutyCodes, PatternHistoryManager, validatePatternDraft } from "./sites-pattern-model";
 import { SitesWizardPalette } from "./sites-wizard-palette";
-import { SitesHolidayPolicyEditor } from "./sites-holiday-policy";
+import { legacyEveningOff, SitesHolidayPolicyEditor } from "./sites-holiday-policy";
 import { SitesExceptionsEditor } from "./sites-exceptions";
 import { runThreeMonthSimulation } from "./sites-simulation";
+
+function publicEveningSummary(draft: PatternDraft) {
+  const rule=draft.holidayPolicy?.rules.public;
+  if(!rule)return legacyEveningOff(draft,"public")?"공휴일 제외":undefined;
+  if(rule.mode==="off")return "공휴일 휴무";
+  if(Object.values(rule.teamDutyEnabled??{}).some(row=>row.E!==undefined)
+    ||Object.values(rule.teamTimes??{}).some(row=>row.E))return "공휴일 조별 설정";
+  if(rule.excludedDutyCodes.includes("E"))return "공휴일 제외";
+  const t=rule.times?.E;
+  return t?"공휴일 "+t.startTime+" – "+t.endTime:undefined;
+}
 
 export function getDutyCodeFromDutyType(duty: ShiftPatternDutyTypeInput, all: ShiftPatternDutyTypeInput[]): string { return getDutyCodes(all)[duty.id] || ""; }
 export function findDutyTypeByCode(code: string, all: ShiftPatternDutyTypeInput[]): ShiftPatternDutyTypeInput | undefined {
@@ -86,7 +97,7 @@ export class SitesWizardPattern {
     const palette = element("section", "sites-editor-column sites-palette-column"); palette.setAttribute("aria-label", "근무 유형과 시간 설정");
     palette.append(element("h2", "sites-editor-heading", "근무 유형 팔레트"));
     const paletteBody = element("div", "sites-editor-scroll"); const paletteMount = element("div");
-    this.paletteComponent = new SitesWizardPalette({ container: paletteMount, dutyTypes: structuredClone(this.draft.dutyTypes), isHolidaySplit: this.draft.cycles[0]?.holidayTimeMode === "split", onChange: duties => {
+    this.paletteComponent = new SitesWizardPalette({ container: paletteMount, dutyTypes: structuredClone(this.draft.dutyTypes), isHolidaySplit: this.draft.cycles[0]?.holidayTimeMode === "split", publicEvening:publicEveningSummary(this.draft), onChange: duties => {
       const codes = getDutyCodes(this.draft.dutyTypes, this.draft.dutyCodes);
       const deleted = this.draft.dutyTypes.find(d => d.kind === "work" && !duties.some(n => n.id === d.id) && this.draft.cycles.some(c => c.steps.some(s => s.dutyCode === codes[d.id])));
       if (deleted) { this.errorMessage = `${deleted.label}은 패턴에서 사용 중입니다. 해당 칸을 다른 유형으로 바꾼 뒤 삭제해 주세요.`; this.render(); return; }
@@ -125,7 +136,7 @@ export class SitesWizardPattern {
     box.innerHTML = `<label><input id="chk-weekend-split-toggle" type="checkbox" ${split ? "checked" : ""}/>평일 / 휴일 시간 분리</label><label><input id="chk-weekday-holiday" type="checkbox" ${primary?.weekdayPublicHolidayAsHoliday !== false ? "checked" : ""} ${split ? "" : "disabled"}/>평일 공휴일에도 휴일 시간 적용</label>`;
     box.querySelector<HTMLInputElement>("#chk-weekend-split-toggle")!.addEventListener("change", event => { this.draft.cycles.forEach(c => { c.holidayTimeMode = (event.target as HTMLInputElement).checked ? "split" : "unified"; }); this.changed(); });
     box.querySelector<HTMLInputElement>("#chk-weekday-holiday")!.addEventListener("change", event => { this.draft.cycles.forEach(c => { c.weekdayPublicHolidayAsHoliday = (event.target as HTMLInputElement).checked; }); this.changed(); });
-    box.append(element("p","sites-form-help","시간만 다르면 평일/휴일 시간을 분리하세요. 공휴일·요일별 근무 방식은 오른쪽 ‘휴일·공휴일 근무 설정’에서 정합니다."));
+    box.append(element("p","sites-form-help","공휴일에 석간을 빼려면 휴일 설정에서 ‘주간·야간만’을 누르세요. 조별 예외도 정할 수 있습니다."));
     return box;
   }
   private openHoliday(category:HolidayCategory="public"):void {
@@ -139,8 +150,11 @@ export class SitesWizardPattern {
     const categories=element("div","sites-holiday-shortcuts");
     for(const [category,label] of [["public","공휴일"],["saturday","토요일"],["sunday","일요일"]] as const){
       const rule=this.draft.holidayPolicy?.rules[category],button=this.button("",()=>this.openHoliday(category));button.className=`sites-holiday-shortcut ${rule?"is-configured":""}`;button.dataset.holidayCategory=category;
-      button.setAttribute("aria-label",`${label} 근무 설정`);button.title=rule?`${label}: ${rule.mode==="normal"?"기본 차례·별도 시간":rule.mode==="off"?"휴무로 대체":"별도 사이클"}`:`${label}: 기본 패턴과 시간 설정 사용`;
-      button.append(element("span","",label),element("b","",rule?"설정됨":"기본"));categories.append(button);
+      const summary=rule?.mode==="off"?"모두 휴무":rule&&Object.keys(rule.teamDutyEnabled??{}).length?"조별 적용":
+        rule?.mode==="separate"?"별도 순서":rule?rule.excludedDutyCodes.length+"개 제외":legacyEveningOff(this.draft,category)?"석간 제외":"기본";
+      button.classList.toggle("is-configured",summary!=="기본");
+      button.setAttribute("aria-label",`${label} 근무 설정`);button.title=label+" · "+summary;
+      button.append(element("span","",label),element("b","",summary==="0개 제외"?"전체 사용":summary));categories.append(button);
     }
     access.append(launch,categories);
     const help=element("div","sites-pattern-help-row");help.append(element("span","","기본 패턴과 휴일 사이클은 날짜대로 계속 진행합니다."),this.button("설정 사용 가이드",()=>this.openGuide(),"btn-pattern-guide"));root.append(access,help);return root;
@@ -155,12 +169,12 @@ export class SitesWizardPattern {
       <li><b>저장·불러오기와 미리보기</b><p>‘패턴 저장’은 반복 설정을 이 PC 보관함에 저장합니다. ‘패턴 불러오기’ 후 적용일·시작일을 확인하세요. 아래 달력에서 날짜를 누르면 실제 시간·휴게를 확인할 수 있고, 다음 ‘검토’ 단계에서 월별 산출 시간을 확인합니다.</p></li></ol>
       <p class="sites-guide-note">설정 적용일은 기본 설정 단계에서, 반복 패턴 시작일은 패턴 영역에서 정합니다. 근무지 등록은 마지막 ‘최종 저장 및 적용’으로 완료됩니다.</p></section>
       <section><h3>휴일·공휴일은 이렇게 설정하세요</h3><p>‘휴일·공휴일 근무 설정’에서 <b>공휴일·토요일·일요일을 각각 체크</b>하고 아래 방식 중 하나를 고릅니다.</p>
-      <dl><dt>기본 패턴 유지 · 시간만 변경</dt><dd>예: 주말에 1시간 연장. 근무 차례는 유지하고 해당 요일의 시작·종료·휴게만 바꿉니다.</dd>
+      <dl><dt>공휴일은 주간·야간만 근무</dt><dd>공휴일 → ‘주간·야간만’을 누르세요. 석간은 비번이 됩니다. 주간·야간 시간과 휴게를 확인하세요. 특정 조만 다르면 ‘설정 대상’에서 조를 골라 근무 여부와 시간을 바꾸세요. 초안에 적용한 뒤 달력을 확인하고 마지막 단계에서 저장하세요.</dd>
       <dt>휴무로 대체</dt><dd>체크한 날짜만 모든 조를 휴무로 바꿉니다. 다음 날 기본 패턴은 원래 날짜에 해당하는 차례로 진행합니다.</dd>
       <dt>휴일 근무 별도 지정</dt><dd>예: 평일 3교대 → 주말 2교대. 석간 적용을 해제하고, 모든 조의 휴일 칸을 주간·야간으로 구성하세요. 휴일 사이클 시작일과 반복 칸 수를 함께 지정합니다.</dd></dl>
       <p class="sites-guide-note"><b>공휴일 날짜와 근무 규칙은 별도로 관리합니다.</b> 법정·대체공휴일을 포함한 날짜 목록은 ‘운영 관리 → 공휴일’에서 관리합니다. 이 화면에서는 등록된 그 날짜에 어떤 근무를 적용할지 정합니다.</p>
       <p>겹치는 날짜는 기본적으로 공휴일 규칙이 우선합니다. 휴일 설정에서 토·일요일 우선으로 바꿀 수 있습니다. 기본 패턴·별도 휴일 사이클 모두 달력 날짜대로 진행하며 멈추지 않습니다.</p>
-      <p>야간근무는 시작 날짜 기준입니다. 조별 휴일 시간은 휴일 설정의 ‘시간 적용 대상’에서, 행사·단축근무·개인 휴무·대체 투입은 ‘날짜·개인 예외’에서 설정하세요. 예외는 근무지 전체 → 조 → 개인 순서로 반영됩니다. 같은 대상의 겹치는 기간은 먼저 정리해야 합니다. 한 근무지만의 휴무일을 공통 공휴일 목록에 추가하지 마세요.</p>
+      <p>야간근무는 시작 날짜 기준입니다. 조별 휴일 근무는 휴일 설정의 ‘설정 대상’에서, 행사·단축근무·개인 휴무·대체 투입은 ‘날짜·개인 예외’에서 설정하세요. 예외는 근무지 전체 → 조 → 개인 순서로 반영됩니다. 같은 대상의 겹치는 기간은 먼저 정리해야 합니다. 한 근무지만의 휴무일을 공통 공휴일 목록에 추가하지 마세요.</p>
       <p>‘평일/휴일 시간 분리’는 공통 휴일 시간을 지정하는 옵션입니다. 날짜 종류별로 세분화한 규칙이 있으면 해당 규칙을 먼저 적용하고, 없는 날은 기본 시간 설정을 따릅니다.</p></section></div>`;
     this.guideDialog.open({id:"sites-pattern-guide-modal",title:"근무 설정 사용 가이드",width:"1060px",content,buttons:[
       {id:"btn-guide-close",label:"닫기",onClick:()=>this.guideDialog.close()},

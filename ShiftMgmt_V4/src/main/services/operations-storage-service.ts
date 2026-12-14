@@ -1413,13 +1413,20 @@ export const replaceStoredHolidayCalendar = (input: {
 export const listStoredAllowanceRateVersions = (
   year?: number
 ): AllowanceRateVersion[] => {
+  if(!getSqliteDatabase()||!isSqliteStorageReady())return [];
+  ensureOperationsSeed();
+  return readAllowanceRateVersions(year);
+};
+
+/** The simulator must never create default rates or initialize unrelated settings. */
+export const readAllowanceRateVersions = (
+  year?: number
+): AllowanceRateVersion[] => {
   const database = getSqliteDatabase();
 
   if (!database || !isSqliteStorageReady()) {
     return [];
   }
-
-  ensureOperationsSeed();
 
   const versionRows = database.prepare(`
     SELECT *

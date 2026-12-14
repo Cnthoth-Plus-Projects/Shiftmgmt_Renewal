@@ -9,6 +9,7 @@ export interface PerformanceViewCallbacks {
   onFilterChange: (filters: Partial<PerformanceFilterState>) => void;
   onQuery: () => void;
   onOpenIntakeModal: () => void;
+  onOpenGuide: () => void;
 }
 
 export function escapeHtml(str: string | null | undefined): string {
@@ -113,6 +114,10 @@ export function renderPerformanceToolbar(
 
       <div class="perf-sync-status-box">
         <span id="perf-sync-text">${escapeHtml(syncStatusText)}</span>
+        <button type="button" class="perf-btn-secondary" id="btn-perf-guide" aria-haspopup="dialog">
+          <span class="material-symbols-outlined icon-18" aria-hidden="true">help</span>
+          <span>실적표 작성 도움말</span>
+        </button>
         <button type="button" class="perf-btn-secondary" id="btn-perf-intake-status" title="폴더 감시 및 대기 파일 상태 확인">
           <span class="material-symbols-outlined icon-18" aria-hidden="true">folder_open</span>
           <span>접수 현황</span>
@@ -257,6 +262,8 @@ export function renderPerformanceToolbar(
     event.preventDefault();
     callbacks.onQuery();
   });
+
+  container.querySelector("#btn-perf-guide")?.addEventListener("click", callbacks.onOpenGuide);
 
   // 접수 현황 버튼
   const intakeBtn = container.querySelector<HTMLButtonElement>("#btn-perf-intake-status");

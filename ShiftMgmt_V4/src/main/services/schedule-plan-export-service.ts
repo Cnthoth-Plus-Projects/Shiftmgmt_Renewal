@@ -160,6 +160,7 @@ export const exportMonthlySchedulePlan = async (input: {
       variant: layout.variant,
       outputPath: batch.stage(outputPath),
       updates: preview.updates,
+      simulatedSchedule: schedule.simulation ? schedule : undefined,
       cellFillUpdates,
       template,
       definition,

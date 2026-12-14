@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { recoverWorkspace } from "./workspace-backup";
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -308,7 +310,8 @@ export const migrateDatabase = (database: DatabaseSync) => {
       pattern_id TEXT NOT NULL,
       generated_at TEXT NOT NULL,
       generated_by TEXT NOT NULL,
-      template_version_id TEXT
+      template_version_id TEXT,
+      simulation_json TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_monthly_schedules_site_month
@@ -868,6 +871,7 @@ export const migrateDatabase = (database: DatabaseSync) => {
   ensureColumn(database, "employee_site_assignments", "employment_period_id", "TEXT");
   ensureColumn(database, "employee_site_assignments", "sort_order", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(database, "wage_rates", "employment_period_id", "TEXT");
+  ensureColumn(database, "monthly_schedules", "simulation_json", "TEXT");
   ensureColumn(database, "monthly_schedule_items", "team_label", "TEXT");
   ensureColumn(database, "monthly_schedule_items", "sort_order", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(database, "schedule_plan_exports", "template_version_id", "TEXT");
@@ -1043,6 +1047,29 @@ export const migrateDatabase = (database: DatabaseSync) => {
   `);
 };
 
+// The launcher installs code only. On the first application start with the old
+// roster schema, take a consistent SQLite snapshot including committed WAL pages.
+function prepareRosterUpgrade(database: DatabaseSync, dbPath: string): boolean {
+  const columns = database.prepare("PRAGMA table_info(monthly_schedules)").all();
+  if (!columns.length || columns.some(c => c.name === "simulation_json")) return false;
+  const directory = path.join(path.dirname(dbPath), "backups", "upgrades");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const snapshot = path.join(directory, "before-1.0.26-" + stamp + "-" + randomUUID() + ".sqlite");
+  try {
+    mkdirSync(directory, {recursive:true});
+    database.prepare("VACUUM INTO ?").run(snapshot);
+    const copy = new DatabaseSync(snapshot, {readOnly:true});
+    try {
+      if (copy.prepare("PRAGMA quick_check").get()?.quick_check !== "ok" ||
+          copy.prepare("SELECT COUNT(*) AS n FROM monthly_schedules").get()?.n !==
+          database.prepare("SELECT COUNT(*) AS n FROM monthly_schedules").get()?.n) throw new Error("백업 검증 실패");
+    } finally { copy.close(); }
+  } catch (cause) {
+    throw new Error("근무표 변경 전 백업을 만들지 못했습니다. 디스크 여유 공간과 백업 폴더 쓰기 권한을 확인하세요.", {cause});
+  }
+  return true;
+}
+
 export const initializeSqliteStorage = (input: {
   dbPath?: string;
   userDataPath?: string;
@@ -1060,8 +1087,10 @@ export const initializeSqliteStorage = (input: {
   }
 
   sqliteStorageState?.database.close();
+  sqliteStorageState = null;
   mkdirSync(path.dirname(resolvedDbPath), { recursive: true });
   recoverOrphanedMigrationBackup(resolvedDbPath);
+  recoverWorkspace(resolvedDbPath, input.userDataPath);
   // 보관 기간이 지난 복원 직전 백업은 다음 복원을 기다리지 않고 시작 시점에 정리한다.
   cleanupAgedMigrationBackups(resolvedDbPath, {
     retentionMs: MIGRATION_BACKUP_RETENTION_MS,
@@ -1069,7 +1098,16 @@ export const initializeSqliteStorage = (input: {
   });
 
   const database = new DatabaseSync(resolvedDbPath);
-  migrateDatabase(database);
+  try {
+    const upgrade = prepareRosterUpgrade(database, resolvedDbPath);
+    if (upgrade) database.exec("PRAGMA journal_mode = WAL; BEGIN IMMEDIATE");
+    migrateDatabase(database);
+    if (upgrade) database.exec("COMMIT");
+  } catch (error) {
+    if (database.isTransaction) database.exec("ROLLBACK");
+    database.close();
+    throw error;
+  }
 
   sqliteStorageState = {
     dbPath: resolvedDbPath,

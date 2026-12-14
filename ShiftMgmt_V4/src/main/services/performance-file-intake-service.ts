@@ -37,7 +37,7 @@ import {
 } from "./performance-file-storage-service";
 import { buildApprovedPerformanceArchiveDirectory } from "./performance-file-archive-service";
 import { findApprovedPerformanceCopy, pendingPerformanceFileId, repairDisplacedApprovalBindings } from "./performance-approved-reimport-service";
-import { monthlyScheduleFileSiteName, parseReturnedSchedulePerformanceFile } from "./schedule-return-performance-parser";
+import { getReturnCalendar, monthlyScheduleFileSiteName, parseReturnedSchedulePerformanceFile } from "./schedule-return-performance-parser";
 import { computeMonthPolicyFingerprint } from "../../shared/domain/policy-history";
 import { getActivePolicyTimeline, isPolicyHistoryInitialized } from "./policy-history-service";
 import { isSqliteStorageReady } from "./sqlite-storage-service";
@@ -314,10 +314,12 @@ const canReuseStoredDetail = (detail: PerformanceFileDetail, fileStats: Stats) =
     if (detail.templateKind === "schedule-plan" && detail.rowCount > 67 &&
         refreshedLongPending.get(detail.filePath) !== pendingCacheVersion(detail)) return false;
     if (detail.entries.some(entry => entry.workDate.slice(0, 7) !== detail.scheduleMonth ||
-      (entry.section === "overtime" && entry.startTime === entry.endTime))) return false;
+      (entry.section === "overtime" && entry.startTime !== undefined && entry.startTime === entry.endTime))) return false;
     if (!detail.scheduleMonth || !detail.policyContextFingerprint) {
       return false;
     }
+    if (detail.templateKind === "schedule-plan" &&
+      detail.intakeReview?.key !== getReturnCalendar(detail.scheduleMonth).key) return false;
     const currentFingerprint = getMonthPolicyFingerprint(detail.scheduleMonth);
     if (!currentFingerprint || detail.policyContextFingerprint !== currentFingerprint) {
       return false;
@@ -351,6 +353,13 @@ const createSyncIssue = (input: {
   message: input.message,
   scheduleMonth: input.detail?.scheduleMonth || input.scheduleMonth
 });
+
+function collectReturnWarnings(issues: PerformanceFileSyncIssue[], detail: PerformanceFileDetail) {
+  if (detail.status === "error") return;
+  for (const message of detail.intakeReview?.warnings ?? []) {
+    issues.push(createSyncIssue({ detail, filePath: detail.filePath, message, severity: "warning" }));
+  }
+}
 
 const waitForParsingPace = async (enabled?: boolean) => {
   if (!enabled || performanceParsePaceDelayMs <= 0) {
@@ -588,6 +597,7 @@ export const buildPerformanceFileDetailFromPath = async (input: {
           siteName: parsed.siteName,
           scheduleKey: parsed.scheduleKey,
           policyContextFingerprint: parsed.policyContextFingerprint,
+          intakeReview: isApprovedDirectory ? undefined : parsed.intakeReview,
           entryCount: effectiveEntries.length,
           approvedEntryCount:
             isApprovedDirectory ? existingDetail?.approvedEntryCount ?? effectiveEntries.length : 0,
@@ -824,6 +834,7 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
           continue;
         }
         activeFileIds.add(existingPathDetail.id);
+        collectReturnWarnings(issues, existingPathDetail);
 
         if (existingPathDetail.status === "error" && existingPathDetail.errorMessage) {
           issues.push(
@@ -909,6 +920,7 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
           continue;
         }
         storePendingDetail(detail);
+        collectReturnWarnings(issues, detail);
 
         if (detail.status === "error") {
           issues.push(

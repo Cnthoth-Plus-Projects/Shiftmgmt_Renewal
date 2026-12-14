@@ -21,6 +21,10 @@ import {
   resetPreparedReturnedScheduleRoot
 } from "./performance-test-helpers";
 import { parseReturnedSchedulePerformanceFile } from "./schedule-return-performance-parser";
+import { replaceStoredHolidayCalendar } from "./operations-storage-service";
+import { listPerformanceOverview } from "./performance-management-service";
+import { approvePerformanceFile } from "./performance-approval-flow-service";
+import { syncPreparedReturnedSchedule, testAdminSession } from "./performance-test-helpers";
 import { listStoredSites } from "./site-storage-service";
 import { getSqliteDatabase, resetSqliteStorageForTest } from "./sqlite-storage-service";
 import {
@@ -217,6 +221,91 @@ describe("schedule-return-performance-parser", () => {
     resetPerformanceFileStorageForTest();
     resetSqliteStorageForTest();
     resetPreparedReturnedScheduleRoot(testRoot);
+  });
+
+  it.each(["sample1", "sample2"] as const)("FIELD: %s rejects identical clocks, retains midnight crossings and blocks approval", async variant => {
+    const f = await prepareReturnedScheduleFixture({rootDir: testRoot, templateVariant: variant});
+    const columns = variant === "sample1" ? ["BA","BC","BD","BE","BF","BG"] : ["BI","BK","BL","BM","BN","BO"];
+    await updateReturnedWorkbook(f.filePath, sheet => {
+      for (const row of [35, 36]) {
+        const values = ["2026-03-0" + (row - 31), row === 35 ? 9 : 0, null, row === 35 ? "09" : 0, 0, f.workers.overtime.name];
+        columns.forEach((column,i) => { sheet.getCell(column + row).value = values[i]; });
+      }
+    });
+    const detail = await syncPreparedReturnedSchedule(f);
+    const overtime = detail.entries.filter(entry => entry.section === "overtime");
+    expect(overtime.map(e => e.totalWorkMinutes)).toEqual([270, 0, 0]);
+    for (const entry of overtime.slice(1)) {
+      expect(entry.alerts).toContainEqual({severity:"error", message:expect.stringContaining("시작과 종료")});
+      const result = await approvePerformanceFile({fileId:detail.id,entryId:entry.id,manualHourlyRate:15000}, testAdminSession, {userDataPath:f.userDataPath});
+      expect(result.ok).toBe(false);
+    }
+  });
+
+  it.each(["sample1", "sample2"] as const)("FIELD: %s recovers lost holiday fill and counts only the matching virtual shift once", async variant => {
+    const f = await prepareReturnedScheduleFixture({rootDir:testRoot,templateVariant:variant});
+    const [after, date, beforeSub, afterSub] = variant === "sample1" ? ["AL","BA","BC","BE"] : ["AP","BI","BK","BM"];
+    await updateReturnedWorkbook(f.filePath, sheet => {
+      sheet.getCell("Y12").fill = {type:"pattern",pattern:"none"};
+      sheet.getCell("Z12").value = "홍길동";
+      sheet.getCell(after+"12").value = f.workers.holidayReplacement.name;
+      sheet.getCell("AA12").value = f.workers.holiday.name;
+      sheet.getCell(date+"26").value = "2026-03-01";
+      sheet.getCell(beforeSub+"26").value = "홍길동";
+      sheet.getCell(afterSub+"26").value = f.workers.holidayReplacement.name;
+    });
+    const detail = await syncPreparedReturnedSchedule(f);
+    const day = detail.entries.filter(e => e.workDate === "2026-03-01");
+    expect(day).toHaveLength(2);
+    expect(day.map(e => e.employeeName).sort()).toEqual([f.workers.holiday.name,f.workers.holidayReplacement.name].sort());
+    expect(day.every(e => e.section === "legal-holiday" && e.totalWorkMinutes === 660 && !e.alerts.some(a=>a.severity==="error"))).toBe(true);
+    expect(detail.alerts.some(a=>a.message.includes("휴일 색"))).toBe(true);
+    expect(detail.alerts.some(a=>a.message.includes("26행"))).toBe(true);
+  });
+
+  it("FIELD: only explicit rest or None cancels a real assignment, not a dash", async () => {
+    const f = await prepareReturnedScheduleFixture({rootDir:testRoot});
+    await updateReturnedWorkbook(f.filePath, sheet => {
+      sheet.getCell("AL12").value = " 휴무 ";
+      sheet.getCell("AA12").value = f.workers.holidayReplacement.name;
+      sheet.getCell("AM12").value = "-";
+      sheet.getCell("AB12").value = f.workers.substituteReplacement.name;
+      sheet.getCell("AN12").value = "nOnE";
+    });
+    const result = await syncPreparedReturnedSchedule(f);
+    expect(result.entries.filter(e=>e.section==="legal-holiday").map(e=>e.employeeCode)).toEqual([f.workers.holidayReplacement.employeeCode]);
+  });
+
+  it("FIELD: empty intake retains missing weekday notice until the corresponding substitute is entered", async () => {
+    const f = await prepareReturnedScheduleFixture({rootDir:testRoot});
+    const settings = {pendingDir:f.pendingDir, approvedDir:f.approvedDir};
+    const overview = (forceReparse = false) => listPerformanceOverview({scheduleMonth:"2026-03", forceReparse},settings);
+    await updateReturnedWorkbook(f.filePath, sheet => {
+      sheet.getCell("AL12").value = "휴무";
+      sheet.getCell("BA11").value = null;
+      sheet.getCell("BG34").value = "None";
+      sheet.getCell("Z21").value = "홍길동";
+      sheet.getCell("AD21").value = "홍길동";
+      sheet.getCell("AP21").value = f.workers.holidayReplacement.name;
+    });
+    for (let i=0; i<2; i++) {
+      const result = await overview();
+      expect(result.rowCount).toBe(0);
+      expect(result.syncIssues.some(issue=>issue.message.includes("AP21") && issue.message.includes("대체근무자 투입 이력"))).toBe(true);
+    }
+    await updateReturnedWorkbook(f.filePath, sheet => {
+      sheet.getCell("BA26").value = "2026-03-10";
+      sheet.getCell("BC26").value = "홍길동";
+      sheet.getCell("BE26").value = f.workers.holidayReplacement.name;
+    });
+    const corrected = await overview(true);
+    expect(corrected.syncIssues).toEqual([]);
+    expect(corrected.groups[0]?.rows[0]?.entry).toMatchObject({section:"substitute",dutyCode:"E",totalWorkMinutes:420});
+    replaceStoredHolidayCalendar({year:2026,items:[{holidayDate:"2026-03-10",name:"시험 공휴일",isSubstitute:false}]});
+    const calendarChanged = await overview();
+    expect(calendarChanged.rowCount).toBe(1);
+    expect(calendarChanged.groups[0]?.rows[0]?.entry.section).toBe("legal-holiday");
+    expect(calendarChanged.syncIssues.some(issue=>issue.message.includes("엑셀에만 휴일"))).toBe(true);
   });
 
   it("should parse template2 returned workbooks using the shifted row sections", async () => {

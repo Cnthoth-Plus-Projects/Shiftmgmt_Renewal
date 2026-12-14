@@ -1135,6 +1135,25 @@ describe("monthly-schedule-draft", () => {
 describe("holiday generation integration",()=>{
   const employees=[createEmployee({id:"holiday-emp",employeeCode:"H01",name:"휴일 시험",currentShiftGroup:"A조"})];
   const steps=["D","E","N"].map((dutyCode,i)=>({id:dutyCode,dutyCode,stepIndex:i,startTime:["07:00","15:00","23:00"][i],endTime:["15:00","23:00","07:00"][i],breakMinutes:30}));
+  it("omits only the legacy blank public evening and keeps the cycle, ordinary hours and explicit overrides",()=>{
+    const pattern=createPattern(steps.map(s=>({...s})));
+    const cycle=pattern.cycles[0], publicHolidayDates=new Set(["2026-04-02"]);
+    const roster=()=>buildMonthlyScheduleDraft({pattern,employees,scheduleMonth:"2026-04",publicHolidayDates});
+    cycle.holidayTimeMode="split";
+    Object.assign(cycle.steps[1],{holidayStartTime:"00:00",holidayEndTime:"00:00",holidayBreakMinutes:60});
+    expect(roster().slice(0,3).map(r=>r.dutyCode)).toEqual(["D","O","N"]);
+    expect(roster()[1]).toMatchObject({startTime:undefined,endTime:undefined,breakMinutes:0});
+    expect(roster()[7]).toMatchObject({dutyCode:"E",startTime:"15:00"});
+    cycle.weekdayPublicHolidayAsHoliday=false;
+    expect(roster()[1]).toMatchObject({dutyCode:"E",startTime:"15:00"});
+    cycle.weekdayPublicHolidayAsHoliday=true;
+    pattern.holidayPolicy={version:1,rules:{public:{mode:"normal",excludedDutyCodes:["E"],teamDutyEnabled:{"A조":{E:true}},times:{E:{startTime:"08:00",endTime:"17:00",breakMinutes:60}}}}};
+    expect(roster()[1]).toMatchObject({dutyCode:"E",startTime:"08:00",endTime:"17:00"});
+    delete pattern.holidayPolicy.rules.public!.teamDutyEnabled;
+    expect(roster()[1].dutyCode).toBe("O");
+    pattern.holidayPolicy.dateExceptions=[{id:"event",scope:"team",teamLabel:"A조",dutyCode:"D",from:"2026-04-02",to:"2026-04-02",reason:"행사"}];
+    expect(roster()[1].dutyCode).toBe("D");
+  });
   it("generates weekday3 and holiday2 shifts with longer times; Monday base phase never pauses",()=>{
     const pattern=createPattern(steps);pattern.holidayPolicy={version:1,rules:{saturday:{mode:"separate",excludedDutyCodes:[],startDate:"2026-04-01",teamPatterns:{"A조":["D","N"]},times:{N:{startTime:"19:00",endTime:"08:00",breakMinutes:60}}},sunday:{mode:"off",excludedDutyCodes:[]}}};
     const items=buildMonthlyScheduleDraft({pattern,employees,scheduleMonth:"2026-04"});

@@ -12,6 +12,7 @@ import { getStoredAppSettingsSnapshot, RESTORED_PENDING_FILE_IDS_SETTING_KEY } f
 import { getSqliteDatabase } from "./sqlite-storage-service";
 import { initializePolicyHistory, isPolicyHistoryInitialized } from "./policy-history-service";
 
+import { captureWorkspace, type WorkspaceBackup } from "./workspace-backup";
 import { pendingProposalPrefix } from "./pending-proposal-documents";
 
 type BackupPurpose = "before-proposal-approval" | "logout";
@@ -96,6 +97,7 @@ const listBackupTableSnapshots = (): BackupTableSnapshot[] => {
 const buildJsonBackupSnapshot = (input: {
   createdAt: string;
   tables: BackupTableSnapshot[];
+  workspace: WorkspaceBackup;
   purpose?: BackupPurpose;
 }) => {
   const tables = input.tables.reduce<Record<string, Array<Record<string, unknown>>>>(
@@ -109,6 +111,7 @@ const buildJsonBackupSnapshot = (input: {
   return {
     schemaVersion: 3,
     createdAt: input.createdAt,
+    workspace: input.workspace,
     ...(input.purpose ? { purpose: input.purpose } : {}),
     tables
   };
@@ -230,6 +233,7 @@ export const runDatabaseBackupNow = async (input: {
   const timestamp = getTimestampSegment();
   const createdAt = new Date().toISOString();
   const tableSnapshots = listBackupTableSnapshots();
+  const workspace = captureWorkspace(input.userDataPath);
   completeBusinessSettingSnapshot(tableSnapshots, settings, createdAt);
   const jsonDir = path.resolve(settings.databaseBackupDir, "json");
   const tempJsonPath = path.resolve(jsonDir, `.tmp-${Date.now()}-${randomUUID()}.json`);
@@ -243,6 +247,7 @@ export const runDatabaseBackupNow = async (input: {
     buildJsonBackupSnapshot({
       createdAt,
       purpose: input.purpose,
+      workspace,
       tables: tableSnapshots
     }),
     null,

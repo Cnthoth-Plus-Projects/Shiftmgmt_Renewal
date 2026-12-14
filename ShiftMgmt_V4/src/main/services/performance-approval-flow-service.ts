@@ -161,6 +161,9 @@ const buildNonPayablePerformanceMessage = (entry: PerformanceEntryRecord) => {
 };
 
 const validateApprovalEntry = (entry: PerformanceEntryRecord): string | null => {
+  if (entry.section === "overtime" && entry.startTime && entry.startTime === entry.endTime) {
+    return "연장근무 시작과 종료 시각이 같습니다. 엑셀의 실제 근무시간을 확인하고 다시 읽어 주세요.";
+  }
   if (isNonPayablePerformanceEntry(entry)) {
     return buildNonPayablePerformanceMessage(entry);
   }
@@ -551,6 +554,7 @@ export const approvePerformanceFile = async (
     eligibleEntryCount > 0 &&
     userDataPath &&
     !hasApprovedArchiveForSchedule(detail) &&
+    !detail.intakeReview?.missingSubstitute &&
     // Hold the auto-archive when the month has registered public holidays but the file produced no
     // 법정휴일 근무 row at all: that is the signature of a returned schedule whose holiday markings
     // were lost, and silently moving it to 승인완료 is exactly the surprise this change prevents. The

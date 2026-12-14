@@ -6,6 +6,8 @@ import type {
   ShiftPatternRecord
 } from "../../shared/domain/model";
 import { formatEmployeeDisplayName } from "../../shared/domain/employment-type";
+import type { MonthlyScheduleUpsertInput } from "../../shared/bridge/contracts";
+import { work } from "../../shared/domain/schedule-simulation";
 import type {
   SchedulePlanCellUpdate,
   SchedulePlanDutyCode,
@@ -55,6 +57,23 @@ const normalizeDutyCode = (value: string): SchedulePlanDutyCode => {
 
   return "O";
 };
+
+export async function assertSimulationFits(input:MonthlyScheduleUpsertInput) {
+  const template=resolveSchedulePlanTemplateVersion(input.templateVersionId);
+  const layout=await resolveSchedulePlanTemplateLayout(template);
+  const totals=new Map<string,number>();
+  for(const row of input.items){
+    const code=normalizeDutyCode(row.dutyCode);
+    if(code==="O"&&!work(row))continue;
+    if(code==="O"||!layout.supportedWorkingDutyCodes.includes(code))
+      throw new Error(row.workDate+" 근무가 선택한 엑셀 양식에 맞지 않습니다. 근무 구분을 확인하세요.");
+    const key=row.workDate+code,count=(totals.get(key)??0)+1;
+    totals.set(key,count);
+    const limit=layout.regularPlanColumns[code]?.length??0;
+    if(count>limit)throw new Error(`${row.workDate} ${code} 근무 인원이 양식의 ${limit}칸을 넘습니다. 근무 배치를 확인하세요.`);
+  }
+  return template.id;
+}
 
 const normalizeTeamLabel = (value?: string) => value?.trim() ?? "";
 const getEmployeeDisplayName = (employee?: Pick<EmployeeRecord, "name" | "employmentType"> | null) =>
@@ -526,6 +545,7 @@ const createTemplateUpdates = async (input: {
         : [];
       const regularColumns = layout.regularPlanColumns[dutyCode] ?? [];
       const changedColumns = layout.changedPlanColumns[dutyCode] ?? [];
+      if(input.schedule.simulation&&names.length>regularColumns.length)throw new Error(`${workDate} ${dutyCode} 근무 인원이 양식의 ${regularColumns.length}칸을 넘습니다. 근무 배치를 확인하세요.`);
 
       regularColumns.forEach((columnLetter, nameIndex) => {
         updates.push({
@@ -534,17 +554,24 @@ const createTemplateUpdates = async (input: {
         });
       });
 
-      changedColumns.forEach((columnLetter) => {
+      const covers=input.schedule.simulation?.covers.filter(c=>c.date===workDate)??[];
+      const replaced=covers.map(c=>input.schedule.items.find(i=>i.workDate===workDate&&i.employeeCode===c.original&&i.dutyCode===dutyCode)?.employeeName).filter(Boolean);
+      if(replaced.some(name=>!name||names.filter(n=>n===name).length!==1||!changedColumns[names.indexOf(name)]))
+        throw new Error(workDate+" 대체근무자의 원래 자리를 구분할 수 없습니다. 동명이인과 양식을 확인하세요.");
+      changedColumns.forEach((columnLetter,slot) => {
         updates.push({
           address: `${columnLetter}${index + 12}`,
-          value: null
+          // Cancel the original holiday slot. Its replacement belongs only in the substitute table.
+          value: replaced.includes(names[slot]) ? "휴무" : null
         });
       });
     });
 
+    const replacements=input.schedule.simulation?.covers.filter(c=>c.date===workDate)??[];
+    const who=(code:string)=>input.schedule.items.find(s=>s.employeeCode===code)?.employeeName||code;
     updates.push({
       address: `${layout.changeReasonColumn}${index + 12}`,
-      value: null
+      value: replacements.length?replacements.map(c=>who(c.original)+" → "+who(c.worker)+" (대체근무표)").join(", "):null
     });
   });
 

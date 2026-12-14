@@ -210,7 +210,7 @@ export function installCommonControls(): void {
     else openCalendar(control);
   };
   const eligible = (target: EventTarget | null): target is HTMLSelectElement | HTMLInputElement =>
-    target instanceof HTMLSelectElement ? !target.multiple && target.size <= 1 && !target.matches(":disabled") : target instanceof HTMLInputElement && ["date", "month", "time"].includes(target.type) && !target.matches(":disabled") && !target.readOnly;
+    target instanceof HTMLSelectElement ? !target.closest("dialog.gd-panel") && !target.multiple && target.size <= 1 && !target.matches(":disabled") : target instanceof HTMLInputElement && ["date", "month", "time"].includes(target.type) && !target.matches(":disabled") && !target.readOnly;
   document.addEventListener("pointerdown", e => {
     if (e.button !== 0) return;
     if (eligible(e.target)) {

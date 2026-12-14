@@ -178,7 +178,7 @@ function icon(name: string, className = ""): HTMLElement {
   const span = document.createElement("span"); span.className = `material-symbols-outlined ${className}`.trim(); span.textContent = name; span.setAttribute("aria-hidden", "true"); return span;
 }
 
-export type SettingsAreaId = "folders" | "backup" | "policy" | "system";
+export type SettingsAreaId = "folders" | "backup" | "policy" | "system" | "guides";
 
 export interface SettingsAreaMeta {
   id: SettingsAreaId;
@@ -221,6 +221,10 @@ export const SETTINGS_AREAS: readonly SettingsAreaMeta[] = [
     label: "시스템·감시",
     title: "시스템 정보 및 실시간 파일 감시",
     description: "프로그램 정보를 확인하고, 공휴일 연동과 실적 파일 자동 감시를 관리합니다."
+  },
+  {
+    id: "guides", icon: "menu_book", label: "가이드", hint: "내용 편집과 PDF 저장",
+    title: "가이드", description: "업무를 고른 뒤 목차에서 원하는 주제를 여세요. 편집한 내용을 저장하면 이 PC의 도움말과 PDF에 함께 반영됩니다."
   }
 ];
 

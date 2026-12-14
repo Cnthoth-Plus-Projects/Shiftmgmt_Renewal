@@ -1149,8 +1149,8 @@ body:has(#sites-wizard-container) .page-content { overflow: hidden; }
 .sites-holiday-time-table th { text-align:left; color:#637188; font-size:11px; padding:6px 8px; background:#f7f9fc; }
 .sites-holiday-time-table td { padding:6px 8px; border-bottom:1px solid #edf1f6; font-size:12px; }
 .sites-holiday-time-table input:not([type=checkbox]) { width:100%; box-sizing:border-box; min-width:0; }
-.sites-holiday-time-table th:first-child { width:42px; }
-.sites-holiday-time-table th:nth-child(2) { width:84px; }
+.sites-holiday-time-table th:first-child { width:102px; }
+.sites-holiday-time-table th:nth-child(2) { width:70px; }
 .sites-holiday-time-table th:last-child { width:64px; }
 .sites-holiday-time-table input[type=time] { font-size:12px; padding:3px; }
 .sites-holiday-time-table td:nth-child(2) { white-space:nowrap; }
@@ -1166,7 +1166,35 @@ body:has(#sites-wizard-container) .page-content { overflow: hidden; }
 .sites-holiday-pattern-cells .sites-pattern-cell { min-width:40px; width:auto; height:34px; padding:4px 8px; }
 .sites-holiday-empty { color:#64748b; text-align:center; padding:40px 10px; }
 #sites-wizard-step-org { overflow:hidden; }
-.sites-holiday-rule-layout { display:grid; grid-template-columns:minmax(420px,.95fr) minmax(0,1.05fr); gap:20px; min-height:0; }
+.sites-holiday-rule-layout { display:grid; grid-template-columns:minmax(490px,1.2fr) minmax(0,1fr); gap:16px; min-height:0; }
+.sites-holiday-details { font-size:13px; color:var(--text-secondary,#455778); }
+.sites-holiday-details summary { cursor:pointer; width:fit-content; }
+.sites-holiday-details[open] summary { margin-bottom:8px; }
+.sites-duty-presets,.sites-duty-check { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
+.sites-duty-presets strong { margin-right:6px; font-size:14px; }
+.sites-duty-presets button { font-size:13px; padding:6px 12px; min-height:34px; height:auto; }
+.sites-duty-presets button[aria-pressed=true] { color:var(--accent,#2549ad); border-color:var(--accent,#466bd5); background:var(--accent-subtle,#eef4ff); }
+.sites-duty-check { cursor:pointer; font-weight:600; font-size:13px; }
+.sites-duty-check input { width:17px; height:17px; accent-color:var(--accent,#3556c9); }
+.sites-holiday-time-table tr.is-excluded { background:var(--bg-secondary,#f4f6f9); }
+.sites-holiday-time-table tr.is-excluded td:not(:first-child) { filter:grayscale(1); opacity:.55; }
+.sites-holiday-time-table input:disabled { cursor:not-allowed; }
+.sites-holiday-time-table td:first-child :is(select,.ui-select) { min-width:0; max-width:100%; font-size:12px; padding:3px; }
+.sites-duty-summary { border:1px solid var(--border-color,#dce5f3); border-radius:10px; padding:12px; display:grid; gap:10px; font-size:14px; }
+.sites-duty-outcome { display:grid; gap:5px; font-size:13px; }
+.sites-duty-outcome > div { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.sites-duty-outcome b { min-width:54px; flex:1; overflow-wrap:anywhere; }
+.sites-holiday-editor .sites-summary-duty { border-radius:5px; font-size:12px; padding:3px 6px; font-weight:600; }
+.sites-holiday-editor .sites-summary-duty.duty-D { color:#164d80; background:#def1ff; }
+.sites-holiday-editor .sites-summary-duty.duty-E { color:#80470a; background:#ffedcf; }
+.sites-holiday-editor .sites-summary-duty.duty-N { color:#4b388e; background:#e9e4ff; }
+.sites-duty-outcome span.is-local { box-shadow:inset 0 0 0 1px #617dc2; }
+.sites-holiday-editor .sites-holiday-time-table :is(th,td):first-child { width:116px; }
+.sites-holiday-editor .sites-holiday-time-table td:first-child .ui-select { width:100%; }
+.sites-duty-excluded { background:#eef1f5; color:#526073; padding:3px 6px; border-radius:5px; font-size:12px; }
+.sites-holiday-editor .sites-form-help { font-size:12px; line-height:1.5; }
+.sites-holiday-editor .sites-holiday-modes b { margin-left:4px; }
+.sites-holiday-editor input:focus-visible { outline:2px solid var(--accent,#3764da); outline-offset:1px; }
 .sites-holiday-times,.sites-holiday-cycle { min-width:0; display:flex; flex-direction:column; gap:10px; }
 .sites-holiday-cycle .sites-palette-bar { padding:8px; margin:0; display:flex; gap:8px; border-radius:8px; }
 .sites-holiday-cycle .sites-duty-choice { padding:6px 10px; font-size:12px; }

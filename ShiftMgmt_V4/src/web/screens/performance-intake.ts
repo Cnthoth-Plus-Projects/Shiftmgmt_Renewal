@@ -19,6 +19,7 @@ export interface PerformanceWatchStatusInfo {
 export interface PerformanceIntakeCallbacks {
   onRetryRecovery: () => Promise<void>;
   onReadFiles: () => void;
+  onOpenGuide: (topic: string) => void;
   onSelectFile?: (file: PerformanceQueueItem) => void;
 }
 
@@ -59,8 +60,12 @@ export class PerformanceIntakeModal {
         <details class="perf-source-details"><summary tabindex="0">대상 목록 보기 (${issues.missing.length}개)</summary>
         <ul>${issues.missing.map(issue => `<li title="${escapeHtml(issue.message)}">${escapeHtml(issue.label)}</li>`).join("")}</ul></details>
       </section>` : ""}
-      ${issues.other.length ? `<details class="perf-intake-other-issues perf-intake-issues" open><summary tabindex="0">파일 확인이 필요합니다 (${issues.other.length}건)</summary>
-        <p>아래 파일 이름과 사유를 확인하세요. 엑셀을 수정하고 저장한 뒤 다시 읽을 수 있습니다.</p><ul>${issues.other.map(issue => `<li>${escapeHtml(issue)}</li>`).join("")}</ul></details>` : ""}
+      ${issues.other.length ? `<details class="perf-intake-other-issues perf-intake-issues" open><summary id="intake-issue-summary" tabindex="0">파일 확인이 필요합니다 (${issues.other.length}건)</summary>
+        <ul>${issues.other.map(issue => `<li>${escapeHtml(issue)}</li>`).join("")}</ul>
+        <div class="perf-issue-actions">
+          <button type="button" class="perf-btn-secondary" id="btn-intake-example" aria-haspopup="dialog">작성 예시 보기</button>
+          <button type="button" class="perf-btn-secondary" id="btn-intake-read">수정한 실적 다시 읽기</button>
+        </div></details>` : ""}
       <details class="intake-status" ${showStatus ? "open" : ""}>
         <summary tabindex="0" id="intake-status-summary">접수 파일과 읽기 상태 보기 <span>파일 ${pendingFiles.length}개</span></summary>
         <h4>접수 파일</h4>
@@ -116,6 +121,23 @@ export class PerformanceIntakeModal {
     };
 
     renderStep(0);
+    const notice = content.querySelector(".perf-intake-issues");
+    if (showStatus && notice) content.prepend(notice);
+    content.querySelector("#btn-intake-example")?.addEventListener("click", () => {
+      // 여러 종류의 문제가 섞여 있을 때는 전체 목차에서 필요한 예시를 고른다.
+      const topics = new Set(issues.other.map(message => {
+        if (message.includes("대체근무자 투입 이력")) return "substitute";
+        if (/공휴일|법정휴일/.test(message)) return "holiday";
+        if (message.includes("연장근무 ")) return "overtime";
+        return "check";
+      }));
+      this.close();
+      callbacks.onOpenGuide(topics.size === 1 ? [...topics][0]! : "start");
+    });
+    content.querySelector("#btn-intake-read")?.addEventListener("click", () => {
+      this.close();
+      callbacks.onReadFiles();
+    });
     const moveTo = (step: number): void => {
       renderStep(step);
       previous.hidden = step === 0;
@@ -126,7 +148,7 @@ export class PerformanceIntakeModal {
     };
     const overlay = this.dialog.open({
       id: "perf-intake-dialog", title: "실적 엑셀 접수", width: "660px", content,
-      initialFocusSelector: showStatus ? "#intake-status-summary" : "#intake-step-title",
+      initialFocusSelector: showStatus ? (notice ? "#intake-issue-summary" : "#intake-status-summary") : "#intake-step-title",
       buttons: [
         {id: "btn-intake-prev", label: "이전 단계", variant: "secondary", onClick: () => moveTo(current - 1)},
         {id: "btn-intake-next", label: nextLabels[0], variant: "primary", onClick: () => {

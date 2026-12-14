@@ -9,6 +9,7 @@ export interface SitesWizardPaletteOptions {
   container: HTMLElement;
   dutyTypes: ShiftPatternDutyTypeInput[];
   isHolidaySplit: boolean;
+  publicEvening?:string;
   onChange: (updatedDutyTypes: ShiftPatternDutyTypeInput[]) => void;
 }
 
@@ -16,6 +17,7 @@ export class SitesWizardPalette {
   private container: HTMLElement;
   private dutyTypes: ShiftPatternDutyTypeInput[];
   private isHolidaySplit: boolean;
+  private publicEvening?:string;
   private onChange: (updatedDutyTypes: ShiftPatternDutyTypeInput[]) => void;
   private dialog = new WorkforceDialog();
   private editingIdx: number | null = null;
@@ -25,6 +27,7 @@ export class SitesWizardPalette {
     this.container = options.container;
     this.dutyTypes = JSON.parse(JSON.stringify(options.dutyTypes));
     this.isHolidaySplit = options.isHolidaySplit;
+    this.publicEvening = options.publicEvening;
     this.onChange = options.onChange;
   }
 
@@ -47,17 +50,18 @@ export class SitesWizardPalette {
       const start = holiday ? duty.holidayStartTime ?? duty.startTime : duty.startTime;
       const end = holiday ? duty.holidayEndTime ?? duty.endTime : duty.endTime;
       const rest = holiday ? duty.holidayBreakMinutes ?? duty.breakMinutes : duty.breakMinutes;
+      const oldEvening=holiday&&getDutyCodes(this.dutyTypes)[duty.id]==="E"&&this.publicEvening&&start==="00:00"&&end==="00:00";
       const net=start&&end ? calculateDurationMinutes({startTime:start,endTime:end,breakMinutes:rest??0}) : 0;
       return `<section class="sites-time-card ${holiday ? "holiday" : ""}"><h3>${holiday ? "휴일 기본 시간" : "기본 근무 시간"}</h3><div class="sites-time-fields">
         <label>시작 시간<input type="time" class="sites-form-input ${prefix}start ${holiday ? "sites-holiday-time-input" : ""}" data-idx="${idx}" value="${start || "09:00"}" required /></label>
         <label>종료 시간<input type="time" class="sites-form-input ${prefix}end ${holiday ? "sites-holiday-time-input" : ""}" data-idx="${idx}" value="${end || "18:00"}" required /></label>
         <label>휴게 (분)<input type="number" class="sites-form-input ${prefix}break ${holiday ? "sites-holiday-time-input" : ""}" data-idx="${idx}" min="0" max="1440" step="1" value="${rest??60}" /></label></div>
-        <div class="sites-time-summary"><span>실근무 <b>${Math.floor(net/60)}시간 ${net%60}분</b> · 익일 종료 자동 인식</span>${holiday ? "" : `<button type="button" class="btn-secondary btn-auto-break" data-idx="${idx}">휴게 자동 계산</button>`}</div></section>`;
+        <div class="sites-time-summary"><span>${oldEvening?"공휴일은 ‘휴일 설정’에서 근무 여부와 시간을 확인하세요.":`실근무 <b>${Math.floor(net/60)}시간 ${net%60}분</b> · 익일 종료 자동 인식`}</span>${holiday ? "" : `<button type="button" class="btn-secondary btn-auto-break" data-idx="${idx}">휴게 자동 계산</button>`}</div></section>`;
     };
     wrapper.innerHTML = `<label class="sites-duty-name-label">근무 유형 이름 <span class="sites-required">*</span><input type="text" class="sites-form-input duty-label" data-idx="${idx}" maxlength="100" value="${this.escape(duty.label)}" placeholder="예: 1근, 2근, 주간, 석간" required /></label>
       <p class="sites-form-help">이름을 자유롭게 지정하세요. 이름을 바꿔도 기존 패턴의 연결은 유지됩니다.</p>
       ${duty.kind === "work" ? times(false) + (this.isHolidaySplit ? times(true) : "") : '<p class="sites-form-help">휴무 유형에는 근무·휴게 시간을 적용하지 않습니다.</p>'}
-      <p class="sites-form-help">공휴일·토요일·일요일별 적용 여부와 다른 시간은 ‘휴일 규칙 설정’에서 지정할 수 있습니다.</p>`;
+      <p class="sites-form-help">공휴일·토요일·일요일별 적용 여부와 다른 시간은 ‘휴일 설정’에서 지정할 수 있습니다.</p>`;
     target.appendChild(wrapper);
 
     wrapper.querySelectorAll<HTMLInputElement>("input[data-idx]").forEach(input => {
@@ -183,8 +187,9 @@ export class SitesWizardPalette {
         times.textContent = `${duty.startTime || "—"} – ${duty.endTime || "—"}`; breaks.textContent = `${duty.breakMinutes ?? 0}분`;
         if (this.isHolidaySplit) {
           times.prepend(document.createTextNode("평일 "));
-          const holiday = document.createElement("span"); holiday.className = "sites-summary-holiday"; holiday.textContent = `휴일 ${duty.holidayStartTime || duty.startTime || "—"} – ${duty.holidayEndTime || duty.endTime || "—"}`; times.append(holiday);
-          const holidayBreak = document.createElement("span"); holidayBreak.className = "sites-summary-holiday"; holidayBreak.textContent = `${duty.holidayBreakMinutes ?? duty.breakMinutes ?? 0}분`; breaks.append(holidayBreak);
+          const special=row.dataset.duty==="E"&&duty.holidayStartTime==="00:00"&&duty.holidayEndTime==="00:00"&&this.publicEvening;
+          const holiday = document.createElement("span"); holiday.className = "sites-summary-holiday"; holiday.textContent = special||`휴일 ${duty.holidayStartTime || duty.startTime || "—"} – ${duty.holidayEndTime || duty.endTime || "—"}`; times.append(holiday);
+          const holidayBreak = document.createElement("span"); holidayBreak.className = "sites-summary-holiday"; holidayBreak.textContent = special?"—":`${duty.holidayBreakMinutes ?? duty.breakMinutes ?? 0}분`; breaks.append(holidayBreak);
         }
       } else { times.textContent = "근무 없음"; breaks.textContent = "—"; }
       const actions = document.createElement("td");

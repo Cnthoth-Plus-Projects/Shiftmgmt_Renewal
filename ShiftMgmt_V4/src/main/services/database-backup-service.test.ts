@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { blankStep } from "../../shared/domain/schedule-simulation";
+import { readGuide, saveGuide } from "./guide-service";
+import { saveScenario, scenarios } from "./schedule-simulation-service";
+import { captureWorkspace, parseWorkspace, replaceWithWorkspace } from "./workspace-backup";
+import { writeFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -76,6 +80,64 @@ describe("database-backup-service", () => {
     await runDatabaseMigrationUpdate({ ...context, backupFilePath: automatic, backupSha256: recovery.backupSha256, previewToken: recovery.previewToken, confirmationText: "교체" });
     expect(readFileSync(first.jsonBackupPath).equals(bytes)).toBe(true);
     expect(getSqliteDatabase()!.prepare("PRAGMA integrity_check").get()).toMatchObject({ integrity_check: "ok" });
+  });
+
+  it("recovers edited guides with history and sim slots; stale preview and legacy backups preserve newer work",async()=>{
+    const ctx={userDataPath,env};
+    initializeSqliteStorage(ctx);
+    const edit=(version:number, title:string)=>saveGuide(userDataPath,{note:"수정",version,doc:{
+      id:"home",font:"Pretendard",size:16,title,chapters:[{key:"a",label:"안내",body:[title]}]
+    }},"관리자");
+    edit(0,"첫 안내");edit(1,"개정 안내");
+    const request={site:"site",month:"2026-03",source:"1".repeat(64),workers:["a"]};
+    const entry={name:"첫 안",steps:[blankStep("2026-03-03","a")],minimum:{D:1},savedAt:""};
+    saveScenario(userDataPath,{...request,slot:2,revision:0,entry});
+    const original=await runDatabaseBackupNow({...ctx,purpose:"logout"});
+    const raw=JSON.parse(readFileSync(original.jsonBackupPath,"utf8"));
+    expect(raw.workspace.documents).toHaveLength(2);
+    const preview=(backupFilePath:string)=>previewDatabaseMigrationUpdate({...ctx,backupFilePath});
+    const apply=(p:ReturnType<typeof preview>)=>runDatabaseMigrationUpdate({...ctx,backupFilePath:p.backupFilePath,
+      previewToken:p.previewToken,backupSha256:p.backupSha256,confirmationText:"교체"});
+    const stale=preview(original.jsonBackupPath);
+    expect(stale.warningMessages.join(" ")).toContain("가이드 1권");
+    edit(2,"수정 중");
+    await expect(apply(stale)).rejects.toThrow("미리보기 이후 가이드");
+    saveScenario(userDataPath,{...request,slot:2,revision:1,entry:{...entry,name:"새 안"}});
+    const result=await apply(preview(original.jsonBackupPath));
+    expect(readGuide(userDataPath,"home",undefined,true).history.map(r=>r.title)).toEqual(["개정 안내","첫 안내"]);
+    expect(scenarios(userDataPath,request).entries[2].name).toBe("첫 안");
+    await apply(preview(result.backupBeforeRestore.jsonBackupPath));
+    expect(readGuide(userDataPath,"home").current?.title).toBe("수정 중");
+    expect(scenarios(userDataPath,request).entries[2].name).toBe("새 안");
+    const legacy=path.join(testRoot,"legacy.json");
+    delete raw.workspace;
+    writeFileSync(legacy,JSON.stringify(raw));
+    await apply(preview(legacy));
+    expect(readGuide(userDataPath,"home").current?.title).toBe("수정 중");
+    expect(scenarios(userDataPath,request).entries[2].name).toBe("새 안");
+  });
+
+  it("rejects tampered documents and unsafe names, and restores the old files on DB rename failure",async()=>{
+    initializeSqliteStorage({userDataPath,env,dbPath});
+    const input={site:"s",month:"2026-03",source:"a".repeat(64),workers:["A"]};
+    const entry={name:"비교안",steps:[blankStep("2026-03-03","A")],minimum:{D:1},savedAt:""};
+    saveScenario(userDataPath,{...input,revision:0,slot:0,entry});
+    const original=captureWorkspace(userDataPath);
+    const file=original.documents[0];
+    const bad=(patch:object)=>parseWorkspace({version:1,documents:[{...file,...patch}]});
+    expect(()=>bad({id:"../other"})).toThrow();
+    expect(()=>bad({kind:"backups"})).toThrow();
+    expect(()=>bad({text:"{}"})).toThrow();
+    expect(()=>bad({text:"{}",sha256:crypto.createHash("sha256").update("{}").digest("hex")})).toThrow();
+    expect(()=>parseWorkspace({version:1,documents:[file,file]})).toThrow();
+    saveScenario(userDataPath,{...input,revision:1,slot:0,entry:{...entry,name:"기존 안"}});
+    const tmp=path.join(testRoot,"candidate");
+    writeFileSync(tmp,readFileSync(dbPath));
+    expect(()=>replaceWithWorkspace(userDataPath,dbPath,tmp,original,()=>{
+      expect(scenarios(userDataPath,input).entries[0].name).toBe("비교안");
+      throw Error("실패 시험");
+    })).toThrow("실패 시험");
+    expect(scenarios(userDataPath,input).entries[0].name).toBe("기존 안");
   });
 
   it("MIG-03: snapshot fills only missing business defaults without persisting or overwriting stored rules", async () => {

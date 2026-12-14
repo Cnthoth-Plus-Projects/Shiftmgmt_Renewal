@@ -1,5 +1,6 @@
 // 설정 탭 (R03) 및 파일 감시 제어 (UI-ADMIN-01-SETTINGS: ADM01-R01~R10)
 import type { WorkflowFolderSetting } from "./workflow-guide";
+import { GuideShelf } from "./guide-shelf";
 import type {
   AppSettingsSnapshot,
   FileWatchStatusSnapshot
@@ -47,6 +48,7 @@ export class OperationsSettingsTab {
   private isDestroyed = false;
   private loadRequestId = 0;
   private backupRunner?: OperationsBackupRunner;
+  private guideShelf?: GuideShelf;
   private policyHistoryModal?: OperationsPolicyHistoryModal;
 
   constructor(
@@ -136,6 +138,7 @@ export class OperationsSettingsTab {
   }
 
   public destroy(): void {
+    this.guideShelf?.destroy();
     this.isDestroyed = true;
     this.policyHistoryModal?.close();
     this.loadRequestId++;
@@ -184,11 +187,12 @@ export class OperationsSettingsTab {
     this.initialValues = {};
 
     this.view = new OperationsSettingsView({
-      onBeforeAreaChange: () => {
+      onBeforeAreaChange: area => {
         if (this.backupRunner?.isBusy() || this.policyHistoryModal?.getBusy()) {
           showNotice("작업 진행 중", "DB 백업 또는 복원 작업이 진행 중입니다. 완료 후 이동해 주세요.", "warning");
           return false;
         }
+        if (area === "guides") void this.guideShelf?.refresh();
         return true;
       },
       onSave: () => { void this.handleSave(); },
@@ -196,6 +200,8 @@ export class OperationsSettingsTab {
     });
 
     this.view.mount(this.container);
+    this.guideShelf?.destroy();
+    this.guideShelf = new GuideShelf(this.view.getPanelSlot("guides"));
 
     // 1. 업무 폴더 (folders)
     const foldersSlot = this.view.getPanelSlot("folders");

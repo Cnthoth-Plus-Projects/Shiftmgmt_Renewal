@@ -1,5 +1,5 @@
 import { isManagedEmployeeEmployedOnDate } from "./employee-employment";
-import { resolveHolidayStep, getPatternDutyCodes } from "./holiday-pattern";
+import { holidayCategory, resolveHolidayStep, getPatternDutyCodes } from "./holiday-pattern";
 import { resolveDateScheduleExceptions } from "./schedule-exceptions";
 import { buildShiftPatternDutySlotMap } from "./shift-pattern-compression";
 import { formatEmployeeDisplayName } from "./employment-type";
@@ -210,7 +210,7 @@ const getWorkingDutyCodes = (pattern: ShiftPatternRecord) => {
   );
 };
 
-const buildExportDutyCodeMap = (pattern: ShiftPatternRecord) => {
+export const buildExportDutyCodeMap = (pattern: ShiftPatternRecord) => {
   const workingCodes = getWorkingDutyCodes(pattern);
   const shiftCount = Math.max(Math.min(workingCodes.length, 3), 1);
   const slotByCode = buildShiftPatternDutySlotMap(workingCodes, shiftCount);
@@ -224,6 +224,30 @@ const buildExportDutyCodeMap = (pattern: ShiftPatternRecord) => {
     ])
   );
 };
+
+// Older three-shift sheets used a midnight pair for the unused public-holiday
+// evening column. Never treat other shifts, explicit rules or 24-hour duties this way.
+export function legacyPublicEvening(step: Pick<ShiftPatternStep,"startTime"|"endTime"|"holidayStartTime"|"holidayEndTime">) {
+  return step.holidayStartTime === "00:00" && step.holidayEndTime === "00:00"
+    && !!step.startTime && !!step.endTime && step.startTime !== step.endTime;
+}
+
+export function legacyEveningTeams(pattern: ShiftPatternRecord): Set<string> {
+  const codes = buildExportDutyCodeMap(pattern);
+  const teams = new Set<string>();
+  for (const cycle of getPatternCycles(pattern)) {
+    if (cycle.holidayTimeMode !== "split" || cycle.weekdayPublicHolidayAsHoliday === false) continue;
+    const evenings = cycle.steps.filter(s => codes.get(normalizeDutyCode(s.dutyCode)) === "E");
+    if (!evenings.length || !evenings.every(legacyPublicEvening)) continue;
+    for (const {teamLabel,cycleKey} of pattern.teamCycleAssignments) {
+      if (cycleKey === cycle.cycleKey) teams.add(teamLabel);
+    }
+    for (const {teamLabel} of cycle.teamIndexes) {
+      if (!pattern.teamCycleAssignments.some(a => a.teamLabel === teamLabel)) teams.add(teamLabel);
+    }
+  }
+  return teams;
+}
 
 const normalizeStepDutyCode = (
   rawDutyCode: string,
@@ -509,7 +533,10 @@ export const buildMonthlyScheduleDraft = (
         publicHolidayDates
       );
       const timing = resolveStepTimesForDate(step, useHolidayTimes);
-      const resolved = resolveDateScheduleExceptions(input.pattern.holidayPolicy?.dateExceptions, workDate, shiftGroup, employee.id, { dutyCode, ...timing }, catalog);
+      const skipEvening = dutyCode === "E" && useHolidayTimes && publicHolidayDates.has(workDate)
+        && legacyPublicEvening(step) && !(input.pattern.holidayPolicy && holidayCategory(input.pattern.holidayPolicy,workDate,publicHolidayDates));
+      const base = skipEvening ? { dutyCode: "O", breakMinutes: 0 } : { dutyCode, ...timing };
+      const resolved = resolveDateScheduleExceptions(input.pattern.holidayPolicy?.dateExceptions, workDate, shiftGroup, employee.id, base, catalog);
 
       return [
         {

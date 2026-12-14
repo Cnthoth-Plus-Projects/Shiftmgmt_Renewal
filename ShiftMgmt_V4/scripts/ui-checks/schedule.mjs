@@ -203,10 +203,24 @@ async function main() {
     await page.evaluate(moduleBundle); proof.controlled = await page.evaluate(controlledCases);
     const take = (r, label) => { assert(r?.ok, `${label}: ${r?.message || 'failed'}`); return r.data; };
     const api = (method, ...args) => page.evaluate(async ({ method, args }) => window.appBridge[method](...args), { method, args });
+    // The roster can lose or gain a footer after the first resize measurement.
+    const waitForRosterLayout = () => page.evaluate(async () => {
+      await document.fonts.ready;
+      let last = "", stableFrames = 0;
+      for (let frame = 0; frame < 30; frame++) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const nodes = document.querySelectorAll('#schedule-table-pane .schedule-table-viewport, #schedule-table-pane table, #schedule-table-pane .schedule-pagination');
+        const signature = Array.from(nodes, node => [node.getBoundingClientRect().height, node.scrollHeight, node.childElementCount].join(':')).join('|');
+        stableFrames = signature && signature === last ? stableFrames + 1 : 0;
+        if (stableFrames >= 3) return;
+        last = signature;
+      }
+      throw new Error("근무표 목록 높이가 안정되지 않았습니다.");
+    });
     const waitReady = async () => {
       await page.waitForFunction(() => { const e = document.querySelector('#schedule-message'); return !e || e.hidden; });
       await page.locator('#schedule-roster-table').waitFor();
-      await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(100);
+      await waitForRosterLayout();
     };
     const closeNotice = async () => { await page.locator('#btn-notice-close').waitFor(); await page.click('#btn-notice-close'); await waitReady(); };
     const calendarTarget = async (id = 'new') => {
@@ -229,10 +243,10 @@ async function main() {
       const teams=kind==='roster'?await page.locator('.schedule-team-select').evaluateAll(rows=>rows.map(r=>r.dataset.team)):[null];
       for(const team of teams){
         if(team!==null)await page.locator('.schedule-team-select').filter({has:page.locator('b')}).evaluateAll((nodes,value)=>nodes.find(n=>n.dataset.team===value).click(),team);
-        await page.waitForTimeout(100);const first = page.locator(`#btn-schedule-${kind}-first`); if (await first.isEnabled()) await first.click();
+        await waitForRosterLayout();const first = page.locator(`#btn-schedule-${kind}-first`); if (await first.isEnabled()) await first.click();
         for (let guard = 0; guard < 100; guard++) {
           out.push(...await page.locator(selector).evaluateAll((rows, key) => rows.map(r => r.dataset[key]), key));
-          const next = page.locator(`#btn-schedule-${kind}-next`); if (await next.isDisabled()) break; await next.click(); await page.waitForTimeout(60);
+          const next = page.locator(`#btn-schedule-${kind}-next`); if (await next.isDisabled()) break; await next.click(); await waitForRosterLayout();
         }
       }
       assert.equal(new Set(out).size, out.length, `${kind} duplicate page items`); return out;
@@ -247,14 +261,24 @@ async function main() {
       const key = kind === 'roster' ? 'shiftGroup' : 'scheduleMonth';
       const groupHeight = table.querySelector('.schedule-group-row')?.getBoundingClientRect().height || 0;
       const nextCost = last.getBoundingClientRect().height + (list[end]?.[key] !== list[end - 1]?.[key] ? groupHeight : 0);
-      return { kind,window: { width: innerWidth, height: innerHeight }, table: box('#schedule-table-pane'), detail: box('#schedule-detail-pane'),calendar:kind==='roster'?box('.schedule-month-pane'):null,staff:kind==='roster'?box('.schedule-staff-pane'):null, footer, kpi: box('#schedule-kpi-container'), toolbar: box('#schedule-toolbar-container'), rows: rows.length, nextCost, remaining: bodyBottom - last.getBoundingClientRect().bottom, rowHeight: last.getBoundingClientRect().height, scroll: view.scrollHeight - view.clientHeight, hasNext: !nextButton.disabled, controls: [...document.querySelectorAll('.pagination-button')].map(b => ({ text: b.textContent, height: b.getBoundingClientRect().height })) };
+      const pages = kind === 'roster' ? Number(text.match(/\d+\/(\d+)페이지/)?.[1]) : null;
+      return { kind, pages, window: { width: innerWidth, height: innerHeight }, table: box('#schedule-table-pane'), detail: box('#schedule-detail-pane'),calendar:kind==='roster'?box('.schedule-month-pane'):null,staff:kind==='roster'?box('.schedule-staff-pane'):null, footer, kpi: box('#schedule-kpi-container'), toolbar: box('#schedule-toolbar-container'), rows: rows.length, nextCost, remaining: bodyBottom - last.getBoundingClientRect().bottom, rowHeight: last.getBoundingClientRect().height, scroll: view.scrollHeight - view.clientHeight, hasNext: !nextButton.disabled, controls: [...document.querySelectorAll('.pagination-button')].map(b => ({ text: b.textContent, height: b.getBoundingClientRect().height })) };
     }, kind);
     const checkLayout = data => {
       if(data.kind==='history'){assert(Math.abs(data.detail.width - 380) < 1, '380px history detail');assert(Math.abs(data.table.y - data.detail.y) < 1 && Math.abs(data.table.bottom - data.detail.bottom) < 1, 'aligned history table/detail');}
       else{assert.equal(data.detail.width,0,'calendar has no persistent right detail');assert(data.staff.width<=225&&data.calendar.width>data.staff.width*2,'left compact people / full month calendar');assert(Math.abs(data.calendar.y-data.staff.y)<1&&Math.abs(data.calendar.bottom-data.staff.bottom)<1,'aligned staff/calendar');assert(data.calendar.bottom<=data.window.height-20,'full month above status bar');}
       assert(data.footer.bottom <= data.window.height - 20, 'footer above statusbar'); assert(data.scroll <= 1, 'no vertical list scroll');
       if (data.hasNext) assert(data.remaining >= -1 && data.remaining < data.nextCost + 1, `whole row should fill remaining ${data.remaining}/${data.rowHeight}`);
-      assert(data.controls.every(b => Math.abs(b.height - 28) < 1), 'common 28px page buttons'); assert.deepEqual(data.controls.filter(b => ['«','‹','›','»'].includes(b.text)).map(b => b.text), ['«','‹','›','»']);
+      if (data.kind === 'roster') assert(Number.isInteger(data.pages) && data.pages >= 1);
+      if (data.kind === 'roster' && data.pages === 1) {
+        assert.equal(data.footer.height, 0, 'single-page roster reserves no space for navigation');
+        assert(data.controls.every(b => b.height === 0), 'single-page buttons are hidden');
+        assert(!data.hasNext, 'all members fit on this page');
+      } else {
+        assert(data.footer.height > 0, 'multiple-page roster and history retain navigation');
+        assert(data.controls.every(b => Math.abs(b.height - 28) < 1), 'common 28px page buttons');
+        assert.deepEqual(data.controls.filter(b => ['«','‹','›','»'].includes(b.text)).map(b => b.text), ['«','‹','›','»']);
+      }
       proof.layouts.push(data);
     };
     await calendarTarget();
@@ -272,14 +296,14 @@ async function main() {
     });
     await run('S02', async () => {
       for (const size of [{ width: 1600, height: 900 }, { width: 1920, height: 1080 }, { width: 1366, height: 768 }, { width: 1707, height: 825 }]) {
-        await page.setViewportSize(size); await page.waitForTimeout(180); checkLayout(await measure('roster'));
+        await page.setViewportSize(size); await waitForRosterLayout(); checkLayout(await measure('roster'));
         if(size.width===1707)assert.equal(await page.locator('.schedule-month-day').first().locator('.schedule-day-team:not([hidden])').count(),4,'all four active teams fit the actual review window');
-        await page.click('#tab-btn-history'); await page.locator('#schedule-history-table').waitFor(); await page.waitForTimeout(180); checkLayout(await measure('history'));
+        await page.click('#tab-btn-history'); await page.locator('#schedule-history-table').waitFor(); await waitForRosterLayout(); checkLayout(await measure('history'));
         await page.click('#tab-btn-calendar'); await waitReady();
       }
       const toggle = page.locator('.btn-sidebar-toggle');
-      if (await toggle.count()) { await toggle.click(); await page.waitForTimeout(180); checkLayout(await measure('roster')); await toggle.click(); }
-      await page.setViewportSize({ width: 1600, height: 900 }); await page.waitForTimeout(180); await page.screenshot({ path: path.join(capturesDir, 'S02-layout.png') });
+      if (await toggle.count()) { await toggle.click(); await waitForRosterLayout(); checkLayout(await measure('roster')); await toggle.click(); }
+      await page.setViewportSize({ width: 1600, height: 900 }); await waitForRosterLayout(); await page.screenshot({ path: path.join(capturesDir, 'S02-layout.png') });
     });
     await run('S03', async () => {
       const ids = await collectPages('roster', 'rowKey'); assert.equal(ids.length, 56); proof.pages.roster = ids;
@@ -464,7 +488,22 @@ async function main() {
         assert(await hasOriginalFocus(), `${searchId} keeps focus when Hangul is committed`);
         assert.equal(await search.inputValue(), name);
         assert.deepEqual(await names.allTextContents(), [name], 'the committed name finds the selected employee');
+        if (searchId === '#schedule-staff-search') {
+          assert.equal(await page.locator('.schedule-roster-row mark').innerText(), name);
+          const hits = page.locator('.schedule-day-team:not([hidden]) .schedule-day-names mark');
+          assert(await hits.count() > 0, 'committed name is visible in the month calendar');
+          assert((await hits.allTextContents()).every(text => text === name));
+          assert(await hits.evaluateAll(nodes => nodes.every(n => getComputedStyle(n).backgroundColor === 'rgba(0, 0, 0, 0)')));
+          const muted = page.locator('.schedule-day-team:not(.has-member-match), .schedule-member-muted');
+          assert(await muted.evaluateAll(nodes => nodes.length > 0 && nodes.every(n =>
+            getComputedStyle(n).backgroundColor === 'rgb(238, 240, 243)')), 'other teams and people in the same shift are gray');
+          assert(await page.locator('.schedule-staff-pane .schedule-pagination').isHidden());
+        } else {
+          assert.equal(await page.locator('.schedule-day-table mark').innerText(), name);
+          assert(await page.locator('#schedule-day-modal .pagination-footer').isHidden());
+        }
         await search.fill('');
+        assert.equal(await page.locator('.schedule-member-match, .schedule-member-muted, .schedule-month-pane.is-searching, .is-search-muted').count(), 0);
         const clearedRows = await names.allTextContents();
         await setComposition('ㄱ');
         await setComposition('');
@@ -513,6 +552,28 @@ async function main() {
       await page.locator('.schedule-team-visible[data-team="A조"]').uncheck();assert.equal(await page.locator('.schedule-day-team').count(),0);assert((await page.locator('.schedule-month-scope').innerText()).includes('체크'));assert.equal(await page.locator('.schedule-month-day').count(),31);
       await page.click('#btn-schedule-view-all');
       assert.deepEqual(await page.locator('.schedule-month-day[data-date="2026-05-05"] .schedule-day-team').evaluateAll(nodes=>nodes.map(n=>n.dataset.team)),['A조','B조','C조','D조'],'stable team order on every date');
+      const waitForCalendarLayout = () => page.evaluate(async () => {
+        await document.fonts.ready;
+        // Team visibility is measured in a frame scheduled by ResizeObserver.
+        for (let i = 0; i < 3; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+      });
+      const tools = page.locator('.header-workspace-tools');
+      await waitForCalendarLayout();
+      if (await tools.getAttribute('aria-expanded') === 'false') await tools.click();
+      await waitForCalendarLayout();
+      const targetDay = page.locator('.schedule-month-day[data-date="2026-05-05"]');
+      const personInLastTeam = (await page.locator('.schedule-roster-row td').first().innerText()).trim();
+      const activeTeam = await page.locator('.schedule-team-select[aria-expanded="true"]').getAttribute('data-team');
+      assert.equal(activeTeam, 'D조');
+      await page.fill('#schedule-staff-search', personInLastTeam);
+      await waitForCalendarLayout();
+      assert.equal(await targetDay.locator('.schedule-day-team:not([hidden]) mark').innerText(), personInLastTeam, 'a match stays visible even with the toolbar taking room');
+      await page.fill('#schedule-staff-search', '');
+      assert.equal(await page.locator('.schedule-member-match').count(), 0);
+      if (await tools.getAttribute('aria-expanded') === 'true') await tools.click();
+      await waitForCalendarLayout();
+      assert.equal(await tools.getAttribute('aria-expanded'), 'false', 'standard narrow calendar has its toolbar folded');
+      assert.equal(await targetDay.locator('.schedule-day-count').innerText(), before, 'search and resizing preserve the original totals');
       assert.equal(await page.locator('.schedule-month-day[data-date="2026-05-05"] .schedule-day-team[hidden]').count(),0,'four teams fit the standard calendar');
       const fixturePeople=take(await api('listEmployees'),'distinct sample people').filter(e=>seedResult.mainEmployeeIds.includes(e.id));assert.equal(new Set(fixturePeople.map(e=>e.name)).size,56,'56 distinct sample names');assert(!fixturePeople.some(e=>e.name.includes('관제_')),'sample names must be readily distinguishable');
       // Responsive labels are hidden in the standard grid and shown in reading mode.

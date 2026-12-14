@@ -6,6 +6,22 @@ const draft=()=>{const d=create4Team3ShiftTemplate("site-a");d.effectiveFrom="20
 const items=(d:ReturnType<typeof draft>)=>runThreeMonthSimulation({draft:d,startMonth:"2026-01",publicHolidayDates:new Set(["2026-01-01"])}).months.map(m=>m.items);
 const fill=(d:ReturnType<typeof draft>,n=8)=>resizeTeamPatterns(projectTeamPatterns(d),n).map((r,j)=>({...r,steps:Array.from({length:n},(_,i)=>({...d.cycles[0].steps[(i+j)%4],stepIndex:i}))}));
 describe("GUI team patterns",()=>{
+  it("uses the same cycle slots as export when a restored B/A/C roster starts with an evening",()=>{
+    const p=draftToPatternRecord(draft());
+    const steps=[["B","08:00","17:00"],["X",undefined,undefined],["A","09:00","18:00"],["C","18:00","08:00"]].map(([dutyCode,startTime,endTime],stepIndex)=>({
+      id:"tmp"+stepIndex,dutyCode:dutyCode!,startTime,endTime,stepIndex,breakMinutes:dutyCode==="X"?0:60,holidayStartTime:dutyCode==="B"?"00:00":startTime,holidayEndTime:dutyCode==="B"?"00:00":endTime
+    }));
+    p.cycles[0].steps=steps;p.cycles[0].holidayTimeMode="split";
+    const d=draftFromPattern(p);
+    expect(d.cycles[0].steps.map(s=>s.dutyCode)).toEqual(["E","O","D","N"]);
+    expect(d.dutyTypes.filter(t=>t.kind==="work").map(t=>[t.label,t.startTime])).toEqual([["주간","09:00"],["석간","08:00"],["야간","18:00"]]);
+    expect(p.cycles[0].steps[0].dutyCode).toEqual("B");
+    d.holidayPolicy={version:1,rules:{public:{mode:"normal",excludedDutyCodes:["E"],teamDutyEnabled:{"A조":{E:true}}}}};
+    const preset=makePatternPreset(d);
+    const loaded=draft();
+    loadPatternPreset(loaded,preset);
+    expect(serializePatternDraft(loaded).holidayPolicy?.rules.public?.teamDutyEnabled).toEqual({"A조":{E:true}});
+  });
   it("excludes site-specific exceptions from portable presets and remaps team holiday times while retaining destination exceptions",()=>{
     const source=draft();source.holidayPolicy={version:1,rules:{saturday:{mode:"normal",excludedDutyCodes:[],teamTimes:{"A조":{D:{startTime:"09:00",endTime:"19:00",breakMinutes:60}}}}},dateExceptions:[{id:"source-date",from:"2026-01-02",to:"2026-01-02",scope:"employee",employeeId:"source-person",reason:"연차",dutyCode:"O"}]};
     const p=makePatternPreset(source);expect(p.holidayPolicy?.dateExceptions).toBeUndefined();expect(source.holidayPolicy.dateExceptions).toHaveLength(1);

@@ -58,6 +58,8 @@ beforeAll(async () => {
   writeFileSync(path.join(staticRoot, "web", "app.js.map"), "", "utf8");
   writeFileSync(path.join(staticRoot, "web", "assets", "x.css"), "", "utf8");
   writeFileSync(path.join(staticRoot, "web", "assets", "woff2", "a.woff2"), "", "utf8");
+  writeFileSync(path.join(staticRoot, "web", "assets", "performance-guide.pdf"), "%PDF-1.7");
+  writeFileSync(path.join(staticRoot, "web", "assets", "unlisted.pdf"), "%PDF-1.7");
 
   server = createServer({
     version: "0.0.0-test",
@@ -138,6 +140,12 @@ describe("정적 파일", () => {
 
     expect(response.status).toBe(404);
     expect(response.body).not.toContain("styles.css");
+  });
+
+  it("does not expose stale or private guides through static PDF paths", async () => {
+    const guide = await request("/web/assets/performance-guide.pdf");
+    expect(guide.status).toBe(404);
+    expect((await request("/web/assets/unlisted.pdf")).status).toBe(404);
   });
 
   it("13. 확장자별 형식이 표대로 나간다", async () => {

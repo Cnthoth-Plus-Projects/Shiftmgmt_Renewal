@@ -8,17 +8,17 @@ import {
 } from "./channel-contracts";
 
 describe("channel-contracts", () => {
-  it("defines exactly 119 channel contracts with unique channels and methods", () => {
-    expect(CHANNEL_CONTRACTS).toHaveLength(119);
+  it("defines exactly 125 channel contracts with unique channels and methods", () => {
+    expect(CHANNEL_CONTRACTS).toHaveLength(125);
 
     const channels = CHANNEL_CONTRACTS.map((contract) => contract.channel);
     const methods = CHANNEL_CONTRACTS.map((contract) => contract.method);
 
-    expect(new Set(channels).size).toBe(119);
-    expect(new Set(methods).size).toBe(119);
+    expect(new Set(channels).size).toBe(125);
+    expect(new Set(methods).size).toBe(125);
   });
 
-  it("matches expected group distributions (17 core, 43 operations, 29 workforce, 16 performance, 14 allowance)", () => {
+  it("matches expected group distributions (17 core, 43 operations, 31 workforce, 16 performance, 14 allowance, 4 guides)", () => {
     const counts = CHANNEL_CONTRACTS.reduce(
       (accumulator, contract) => {
         accumulator[contract.group] = (accumulator[contract.group] || 0) + 1;
@@ -30,13 +30,14 @@ describe("channel-contracts", () => {
     expect(counts).toEqual({
       core: 17,
       operations: 43,
-      workforce: 29,
+      workforce: 31,
       performance: 16,
       allowance: 14,
+      guides: 4,
     });
   });
 
-  it("matches expected guard distributions (43 admin, 38 session, 24 action, 1 accessHistory, 13 none)", () => {
+  it("matches expected guard distributions (44 admin, 41 session, 26 action, 1 accessHistory, 13 none)", () => {
     const counts = CHANNEL_CONTRACTS.reduce(
       (accumulator, contract) => {
         accumulator[contract.guard] = (accumulator[contract.guard] || 0) + 1;
@@ -46,9 +47,9 @@ describe("channel-contracts", () => {
     );
 
     expect(counts).toEqual({
-      admin: 43,
-      session: 38,
-      action: 24,
+      admin: 44,
+      session: 41,
+      action: 26,
       accessHistory: 1,
       none: 13,
     });
@@ -75,7 +76,7 @@ describe("channel-contracts", () => {
       (contract) => contract.usesDataDir,
     ).length;
 
-    expect(activityCount).toBe(63);
+    expect(activityCount).toBe(64);
     expect(dialogCount).toBe(8);
     expect(getChannelContract("auth:sign-out")?.usesDataDir).toBe(true);
     expect(getChannelContract("performance:get-sync-state")?.usesDataDir).toBe(true);
@@ -84,7 +85,7 @@ describe("channel-contracts", () => {
       dialog: "openPath",
       usesDataDir: false
     });
-    expect(dataDirCount).toBe(29);
+    expect(dataDirCount).toBe(34);
   });
 
   it("guards preset writes with existing planner permission", () => {

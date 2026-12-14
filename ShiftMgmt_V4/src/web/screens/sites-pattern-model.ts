@@ -11,6 +11,7 @@ import type {
 } from "../../shared/bridge/contracts";
 import { validateHolidayPolicy, getPatternDutyCodes } from "../../shared/domain/holiday-pattern";
 import type { PatternStatus, ShiftPatternRecord } from "../../shared/domain/model";
+import { buildExportDutyCodeMap } from "../../shared/domain/monthly-schedule-draft";
 import { validateDutyCatalog, isOffDutyCode } from "../../shared/domain/duty-type-catalog";
 import { getShiftPatternEffectiveFromError } from "../../shared/domain/shift-pattern-version";
 import { buildShiftPatternStepsFromPatternString, parseCompressedShiftPatternString, getShiftPatternDisplayLabels } from "../../shared/domain/shift-pattern-compression";
@@ -561,7 +562,25 @@ export function getDutyCodes(types: ShiftPatternDutyTypeInput[], previous: Recor
 export function draftFromPattern(p: ShiftPatternRecord): PatternDraft {
   const d: PatternDraft = { holidayPolicy:structuredClone(p.holidayPolicy),siteId:p.siteId,patternId:p.id,name:p.name,teamCount:p.teamCount,patternCode:p.patternCode,startIndexRule:p.startIndexRule,patternStartDate:p.patternStartDate,effectiveFrom:p.effectiveFrom,status:p.status,dutyTypes:structuredClone(p.dutyTypes || []),cycles:structuredClone(p.cycles),teamCycleAssignments:structuredClone(p.teamCycleAssignments),teamCapacities:structuredClone(p.teamCapacities),teamSettings:structuredClone(p.teamSettings),isPerTeamPattern:p.teamCycleAssignments.some(a=>(a.cycleKey.startsWith("team:")||a.cycleKey.startsWith("gui:"))),poolEnabled:p.poolEnabled,poolStartTime:p.poolStartTime,poolEndTime:p.poolEndTime,poolBreakMinutes:p.poolBreakMinutes,baselineRevision:p.updatedAt };
   if(!d.cycles.length&&p.steps?.length){d.cycles=[{cycleKey:"legacy-main",name:p.name,order:0,shiftCount:Math.min(3,Math.max(1,new Set(p.steps.filter(s=>!isOffDutyCode(s.dutyCode)).map(s=>s.dutyCode)).size)),patternCode:p.patternCode,patternStartDate:p.patternStartDate,steps:structuredClone(p.steps),teamIndexes:structuredClone(p.teamIndexes)}];d.teamCycleAssignments=p.teamIndexes.map(t=>({teamLabel:t.teamLabel,cycleKey:"legacy-main"}));}
-  if(!d.dutyTypes.length){const rows=d.cycles.flatMap(c=>c.steps),codes=[...new Set(rows.filter(s=>!isOffDutyCode(s.dutyCode)).map(s=>s.dutyCode))];d.dutyTypes=codes.map((code,sortOrder)=>{const row=rows.find(s=>s.dutyCode===code)!;return {id:code,kind:"work" as const,label:code,sortOrder,startTime:row.startTime,endTime:row.endTime,breakMinutes:row.breakMinutes,holidayStartTime:row.holidayStartTime,holidayEndTime:row.holidayEndTime,holidayBreakMinutes:row.holidayBreakMinutes};});d.dutyTypes.push({id:"off",kind:"off",label:"휴무",sortOrder:10});}
+  const imported=d.cycles.some(c=>c.steps.some(s=>["A","B","C"].includes(s.dutyCode)));
+  if (!d.dutyTypes.length || imported) {
+    // Old cycles use A/B/C/X. Edit a copy in the same slots used by the calendar and Excel.
+    const exported = buildExportDutyCodeMap(p);
+    const rows = d.cycles.flatMap(c => c.steps);
+    for (const s of rows) s.dutyCode = isOffDutyCode(s.dutyCode) ? "O" : exported.get(s.dutyCode.trim().toUpperCase()) ?? s.dutyCode;
+    const labels:Record<string,string> = {D:"주간", E:"석간", N:"야간"};
+    const codes = ["D","E","N"].filter(code => rows.some(s => s.dutyCode === code));
+    const previous=getDutyCodes(d.dutyTypes);
+    const off=d.dutyTypes.filter(t=>t.kind==="off");
+    d.dutyTypes = codes.map((code,sortOrder) => {
+      const row = rows.find(s => s.dutyCode === code)!;
+      const saved=d.dutyTypes.find(t=>previous[t.id]===code);
+      return {id:saved?.id??code,kind:"work" as const,label:saved?.label??labels[code],sortOrder,startTime:row.startTime,endTime:row.endTime,
+        breakMinutes:row.breakMinutes,holidayStartTime:row.holidayStartTime,holidayEndTime:row.holidayEndTime,holidayBreakMinutes:row.holidayBreakMinutes};
+    });
+    if(off.length)d.dutyTypes.push(...off);
+    else d.dutyTypes.push({id:"off",kind:"off",label:"휴무",sortOrder:10});
+  }
   d.dutyCodes=getDutyCodes(d.dutyTypes);
   for (const type of d.dutyTypes.filter(t=>t.kind==="work")) if (d.cycles.some(c=>c.steps.some(s=>s.dutyCode===type.id))) d.dutyCodes[type.id]=type.id;
   return d;

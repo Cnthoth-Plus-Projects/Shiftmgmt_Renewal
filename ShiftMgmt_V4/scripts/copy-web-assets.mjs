@@ -51,7 +51,11 @@ copyInto(path.join(root, "src", "web", "data-table.css"), webOut, "공통 테이
 copyInto(path.join(root, "src", "web", "operations.css"), webOut, "운영 화면 CSS");
 copyInto(path.join(root, "src", "web", "sites.css"), webOut, "근무지 화면 CSS");
 copyInto(path.join(root, "src", "web", "schedule.css"), webOut, "근무표 화면 CSS");
+copyInto(path.join(root, "src", "web", "schedule-simulation.css"), webOut, "근무 시뮬레이션 CSS");
 copyInto(path.join(root, "src", "web", "performance.css"), webOut, "실적 화면 CSS");
+copyInto(path.join(root, "src", "web", "guide-paper.css"), webOut, "공통 가이드 인쇄 CSS");
+copyInto(path.join(root, "src", "web", "guide-editor.css"), webOut, "가이드 편집기 CSS");
+copyInto(path.join(root, "src", "web", "assets", "schedule-simulation.guide.json"), assetsOut, "근무 시뮬레이션 기본 가이드");
 copyInto(path.join(root, "src", "web", "allowance.css"), webOut, "수당 화면 CSS");
 copyInto(path.join(root, "src", "web", "dashboard.css"), webOut, "대시보드 CSS");
 copyInto(path.join(root, "src", "web", "common-controls.css"), webOut, "공통 입력 CSS");

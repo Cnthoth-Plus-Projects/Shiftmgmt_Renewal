@@ -11,6 +11,7 @@ import {
 import { escapeHtml } from "./performance-view";
 
 export interface PerformanceDetailCallbacks {
+  onOpenGuide: (row: PerformanceOverviewRow) => void;
   onApprove: (row: PerformanceOverviewRow) => void;
   onCompare: (row: PerformanceOverviewRow) => void;
   onHistory: (row: PerformanceOverviewRow) => void;
@@ -128,6 +129,13 @@ export class PerformanceDetailPanel {
       </div>
 
       <div class="perf-detail-body">
+        ${entry.alerts.length ? `<section class="perf-entry-notice">
+          <div class="perf-notice-title">
+            <strong>${entry.alerts.some(alert => alert.severity === "error") ? "승인 전 수정이 필요합니다" : "확인할 내용"}</strong>
+            <button type="button" class="perf-btn-secondary" id="btn-entry-guide" aria-haspopup="dialog">작성 예시 보기</button>
+          </div>
+          <ul>${entry.alerts.map(alert=>`<li>${escapeHtml(alert.message)}</li>`).join("")}</ul>
+        </section>` : ""}
         <!-- 기본 정보 -->
         <div class="perf-detail-section">
           <div class="perf-detail-section-title">인력 및 근무 정보</div>
@@ -271,7 +279,7 @@ export class PerformanceDetailPanel {
         </div>
 
         ${(row.canApprove || row.approvalStatus === "pending" || row.reapprovalStatus === "pending") && !row.isChangeLocked ? `
-          <p class="perf-correction-help" id="perf-correction-help">아래 ‘원본 열기’를 누르세요. 원본 엑셀에서 해당 직원의 날짜와 근무시간을 고쳐 저장한 뒤 여기로 돌아오세요. ‘수정한 실적 다시 읽기’를 누르고 시간과 금액을 확인한 후 승인하세요.</p>
+          ${entry.alerts.length ? "" : `<p class="perf-correction-help" id="perf-correction-help">아래 ‘원본 열기’를 누르세요. 원본 엑셀에서 해당 직원의 날짜와 근무시간을 고쳐 저장한 뒤 여기로 돌아오세요. ‘수정한 실적 다시 읽기’를 누르고 시간과 금액을 확인한 후 승인하세요.</p>`}
           <button type="button" class="perf-btn-secondary" id="btn-perf-read-corrected">수정한 실적 다시 읽기</button>
         ` : ""}
 
@@ -349,6 +357,7 @@ export class PerformanceDetailPanel {
     `;
 
     // 이벤트 리스너 연결
+    this.container.querySelector("#btn-entry-guide")?.addEventListener("click", () => this.callbacks.onOpenGuide(row));
     this.container.querySelector("#btn-perf-approve")?.addEventListener("click", () => {
       this.callbacks.onApprove(row);
     });

@@ -58,6 +58,7 @@ export function loadPatternPreset(d:PatternDraft,definition:PatternPresetDefinit
   if(d.holidayPolicy?.dateExceptions?.length){work.holidayPolicy??={version:1,rules:{}};work.holidayPolicy.dateExceptions=copy(d.holidayPolicy.dateExceptions);}
   if(work.holidayPolicy)for(const rule of Object.values(work.holidayPolicy.rules)){
     if(rule.teamPatterns){const old=rule.teamPatterns;rule.teamPatterns=Object.fromEntries(p.rows.map((r,i)=>[active[i].teamLabel,old[r.teamLabel]]));}
+    if(rule.teamDutyEnabled){const old=rule.teamDutyEnabled;rule.teamDutyEnabled=Object.fromEntries(p.rows.flatMap((r,i)=>old[r.teamLabel]?[[active[i].teamLabel,old[r.teamLabel]]]:[]));}
     if(rule.teamTimes){const old=rule.teamTimes;rule.teamTimes=Object.fromEntries(p.rows.flatMap((r,i)=>old[r.teamLabel]?[[active[i].teamLabel,old[r.teamLabel]]]:[]));}
   }
   const policyError=validateHolidayPolicy(work.holidayPolicy,active.map(t=>t.teamLabel),Object.values(work.dutyCodes??{}),work.effectiveFrom);if(policyError)throw Error(policyError);
