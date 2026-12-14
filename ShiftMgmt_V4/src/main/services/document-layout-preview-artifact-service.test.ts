@@ -209,30 +209,36 @@ describe("document-layout-preview-artifact-service", () => {
       })
     });
 
-    for (const key of pdfKeys) {
-      const definition = getDefaultDocumentLayoutDefinition(key);
-      const preview = await service.createPreview({
-        definition,
-        basedOnRevisionId: null
-      });
+    // Each preview has a separate directory. Keep both real Chrome renders within the same deadline.
+    const previews = await Promise.allSettled(
+      pdfKeys.map(async (key) => {
+        const definition = getDefaultDocumentLayoutDefinition(key);
+        const preview = await service.createPreview({
+          definition,
+          basedOnRevisionId: null
+        });
 
-      expect(preview.previewId).toMatch(
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-      );
-
-      const expectedOutputsCount = key.documentKind === "proposal-pdf" ? 3 : 1;
-      expect(preview.outputs).toHaveLength(expectedOutputsCount);
-
-      for (const output of preview.outputs) {
-        expect(output.previewUrl).toBe(
-          `/api/document-layout-previews/${preview.previewId}/${output.memberId}`
+        expect(preview.previewId).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
         );
-        const resolved = service.resolveArtifact(preview.previewId, output.memberId);
-        expect(resolved).not.toBeNull();
-        expect(resolved!.mediaType).toBe("application/pdf");
-        expect(resolved!.bytes.length).toBeGreaterThan(0);
-        expect(resolved!.bytes.subarray(0, 5).toString("ascii")).toBe("%PDF-");
-      }
+
+        const expectedOutputsCount = key.documentKind === "proposal-pdf" ? 3 : 1;
+        expect(preview.outputs).toHaveLength(expectedOutputsCount);
+
+        for (const output of preview.outputs) {
+          expect(output.previewUrl).toBe(
+            `/api/document-layout-previews/${preview.previewId}/${output.memberId}`
+          );
+          const resolved = service.resolveArtifact(preview.previewId, output.memberId);
+          expect(resolved).not.toBeNull();
+          expect(resolved!.mediaType).toBe("application/pdf");
+          expect(resolved!.bytes.length).toBeGreaterThan(0);
+          expect(resolved!.bytes.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+        }
+      })
+    );
+    for (const preview of previews) {
+      if (preview.status === "rejected") throw preview.reason;
     }
   });
 

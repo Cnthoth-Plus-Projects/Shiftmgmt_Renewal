@@ -59,6 +59,21 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Check first PDF render with installed Chrome
+        run: |
+          @'
+          import assert from "node:assert/strict";
+          import { renderHtmlToPdfBytes } from "./dist/server/main/services/installed-chrome-pdf-service.js";
+          const start = performance.now();
+          const pdf = await renderHtmlToPdfBytes({
+            html: '<!doctype html><html lang="ko"><body>PDF 미리보기</body></html>',
+            timeoutMs: 15000
+          });
+          assert.equal(pdf.toString("ascii", 0, 5), "%PDF-");
+          console.log("First Chrome PDF (ms):", Math.round(performance.now() - start));
+          '@ | node --input-type=module
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Run regression tests
         env:
           VERIFICATION_SHARD: ${{ matrix.shard }}/3
