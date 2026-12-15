@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { payday, payoutDates, payoutLabel, payoutSummary, validPayoutDate, workMonthLabel, workMonthsOf } from "../../shared/domain/allowance-payout";
+import { payday, payoutDates, payoutLabel, payoutSummary, regularPayoutHeading, validPayoutDate, workMonthLabel, workMonthsOf } from "../../shared/domain/allowance-payout";
 import { DocumentOutputBatch } from "./document-output-batch";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -1482,7 +1482,6 @@ export const writeUpdatedProposalWorkbook = async (input: {
   const siteSummaries = buildSiteSummaries(sections.regularRows);
   const earlyPayoutSiteSummaries = buildSiteSummaries(sections.earlyPayoutRows);
   const employeeCount = new Set(input.rows.map((row) => `${row.employeeCode}:${row.employeeName}`)).size;
-  const monthText = input.workMonth.slice(5);
   const monthLabel = workMonthLabel(input.rows, input.workMonth);
   const printedDate = formatDate(new Date().toISOString().slice(0, 10));
   const documentNumber = buildAllowanceProposalDocumentNumber({
@@ -1503,9 +1502,7 @@ export const writeUpdatedProposalWorkbook = async (input: {
   worksheet.getCell(`B${anchorRow(15)}`).value =
     " ① 대상 기준 : 월 근무계획 외 연장근무, 대체근무 또는 휴일근무를 수행한 직원";
   worksheet.getCell(`B${anchorRow(16)}`).value = ` ② 당월 지급 대상자 :  ${employeeCount}명`;
-  worksheet.getCell(`B${anchorRow(18)}`).value = workMonthsOf(input.rows).length > 1
-    ? `2. ${Number(monthText)}월 근무분 정규 지급 · ${payoutSummary(sections.regularRows)}`
-    : `2. ${Number(monthText)}월 지급 요청 내역${sections.regularRows.some(r => r.supplemental) ? " · 추가 정산 포함" : ""}`;
+  worksheet.getCell(`B${anchorRow(18)}`).value = regularPayoutHeading(input.workMonth, input.rows);
 
   const regularTemplateDetailCapacity = isCompactTemplate ? 1 : 11;
   const regularDetailStartRowNumber = anchorRow(21);

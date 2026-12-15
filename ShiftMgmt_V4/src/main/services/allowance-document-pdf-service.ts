@@ -1,4 +1,4 @@
-import { payoutLabel, payoutSummary, workMonthLabel, workMonthsOf } from "../../shared/domain/allowance-payout";
+import { payday, payoutKind, payoutLabel, payoutSummary, regularPayoutHeading, workMonthLabel, workMonthsOf } from "../../shared/domain/allowance-payout";
 import type { AllowanceRateAxis } from "../../shared/domain/allowance-rate-matrix";
 import {
   ALLOWANCE_DOCUMENT_OWNER_DEPARTMENT,
@@ -193,7 +193,7 @@ const renderAttachmentOneTableHtml = (input: {
     totalAllowanceAmount: input.rows.reduce((sum, row) => sum + getPdfRowTotalAllowanceAmount(row), 0)
   };
   let runningIndex = 0;
-  const rowsHtml = input.rows
+  const rowsHtml = [...input.rows]
     .sort(
       (left, right) =>
         input.summaryCategoryOrder[left.summaryCategory] -
@@ -255,7 +255,7 @@ const renderAttachmentOneTableHtml = (input: {
               <td class="center">${escapeHtml(formatEmployeeRank(row.employeeRank))}</td>
               <td class="center">${escapeHtml(row.department)}</td>
               <td class="center attachment-type-cell">${escapeHtml(workTypeLabel)}</td>
-              <td class="${workDateClassName}">${escapeHtml(input.formatDate(row.workDate))}<br><small>${escapeHtml(payoutLabel(row))}</small></td>
+              <td class="${workDateClassName}">${escapeHtml(input.formatDate(row.workDate))}<br><small>${escapeHtml(payoutKind(row))} <span style="white-space:nowrap">${escapeHtml(payday(row))}</span></small></td>
               <td class="center attachment-type-division-cell">${renderAttachmentTypeDivisionHtml(workTypeDivisionLabel)}</td>
               <td class="center">${escapeHtml(input.formatHoursLabel(row.calculation.snapshot.breakdown.totalWorkMinutes))}</td>
               <td class="center">${escapeHtml(input.formatHoursLabel(row.primaryMinutes))}</td>
@@ -1652,7 +1652,7 @@ export const buildAllowanceProposalHtml = (input: BuildAllowanceProposalHtmlInpu
               "allowance-pdf.proposal.regular-table",
               regularTableDelta
             )}>
-              <h2 class="proposal-section-title">2. ${Number(input.workMonth.slice(5))}월 ${workMonthsOf(input.rows).length > 1 ? `근무분 정규 지급 · ${escapeHtml(payoutSummary(regularRows))}` : "지급 요청 내역"}</h2>
+              <h2 class="proposal-section-title">${escapeHtml(regularPayoutHeading(input.workMonth, input.rows))}</h2>
               <table>
                 ${proposalRegularColgroup}
                 <thead>

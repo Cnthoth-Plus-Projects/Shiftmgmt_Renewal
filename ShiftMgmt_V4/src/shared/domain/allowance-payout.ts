@@ -27,6 +27,14 @@ export const payoutDates = (rows: PayoutLine[]) => [...new Set(rows.map(payday))
 export const workMonthsOf = (rows: Pick<PayoutLine, "workDate">[]) =>
   [...new Set(rows.map(row => row.workDate.slice(0, 7)))].sort();
 export const payoutLabel = (row: PayoutLine) => `${payoutKind(row)} ${payday(row)}`;
+
+export function regularPayoutHeading(workMonth: string, rows: PayoutLine[]): string {
+  const regular = rows.filter(row => !row.earlyPayoutDate);
+  const heading = workMonthsOf(rows).length > 1
+    ? `근무분 정규 지급 · ${payoutSummary(regular)}`
+    : "지급 요청 내역";
+  return `2. ${Number(workMonth.slice(5))}월 ${heading}${regular.some(row => row.supplemental) ? " · 추가 정산 포함" : ""}`;
+}
 export const workMonthLabel = (rows: PayoutLine[], fallback: string) => {
   const months = workMonthsOf(rows);
   return (months.length ? months : [fallback]).map(m => `${m.slice(0, 4)}년 ${Number(m.slice(5))}월`).join(" · ");

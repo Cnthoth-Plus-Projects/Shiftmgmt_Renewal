@@ -662,12 +662,27 @@ describe("allowance-document-export-service", () => {
       formatProposalDateRange:(s:string)=>s,formatNextPayrollMonthLabel:()=>"12월",
       summaryCategoryOrder:{overtime:1,substitute:2,legalHoliday:3}, holidayNamesByDate:new Map<string,string>(),
       allowanceAxisLabels:{base:"기본",overtime:"연장",night:"야간"}};
+    const originalOrder = pdf.rows.map(row => row.employeeCode);
     for (const html of [buildAllowanceProposalHtml(pdf),buildAllowanceAttachmentOneHtml(pdf),buildAllowanceAttachmentTwoHtml(pdf)]) {
       expect(html).toContain(date);
       expect(html).not.toContain("12월 퇴사자");
       expect(html).not.toContain("12월 급여일");
       expect(html).toContain("22500");
     }
+    expect(pdf.rows.map(row => row.employeeCode)).toEqual(originalOrder);
+    const later = { ...data, workMonth: "2026-11", rows: [{
+      ...createProposalExportRowForTest({ department: "가상B", amount: 45000 }),
+      workDate: "2026-11-26", employeeName: "퇴사대상", employeeCode: "E-002", supplemental: true
+    }],
+      totalAllowanceAmount: 45000, regularTotalAllowanceAmount: 45000, earlyPayoutTotalAllowanceAmount: 0 };
+    const followUp = new ExcelJS.Workbook();
+    const outputPath = path.join(testRoot, "supplemental.xlsx");
+    await writeUpdatedProposalWorkbookForTest({ ...later, outputPath });
+    await followUp.xlsx.readFile(outputPath);
+    const heading = followUp.worksheets[0].getCell("B18").text;
+    expect(heading).toBe("2. 11월 지급 요청 내역 · 추가 정산 포함");
+    expect(buildAllowanceProposalHtml({ ...pdf, ...later })).toContain(heading);
+    expect(buildAllowanceAttachmentOneHtml({ ...pdf, ...later })).toContain('white-space:nowrap">2026-12-25</span>');
   });
 
   it("should resolve standard monthly output paths for pdf exports", () => {
