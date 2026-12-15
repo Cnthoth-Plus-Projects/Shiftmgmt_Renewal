@@ -3,6 +3,7 @@ import { listApprovedAllowanceCalculationResults } from "./approved-allowance-ca
 import { reviewAllowanceCalculations } from "./allowance-approval-service";
 import { approvePerformanceFile } from "./performance-approval-flow-service";
 import { getStoredPerformanceFileDetail } from "./performance-file-storage-service";
+import { listPerformanceOverview } from "./performance-management-service";
 import { syncPreparedReturnedSchedule,testAdminSession } from "./performance-test-helpers";
 import { approveAllowanceProposal, previewAllowanceProposalApproval } from "./allowance-proposal-approval-service";
 import {copyFileSync,existsSync,readFileSync,writeFileSync} from "node:fs";
@@ -63,6 +64,12 @@ describe("근무 시뮬레이션 저장 및 배포",()=>{
     copyFileSync(out!.outputPath,f.filePath);
     const detail = await syncPreparedReturnedSchedule(f);
     expect(detail.entries.map(e=>e.section).sort()).toEqual(["overtime","substitute"]);
+    const report = (await listPerformanceOverview({scheduleMonth: "2026-03"})).distributionComparisons?.[0];
+    expect(report?.baseline?.legacy).toBe(false);
+    expect(report?.rows.map(row => [row.date, row.change, row.plan?.minutes, row.actual?.minutes, row.issue])).toEqual([
+      [day, "same", 480, 480, undefined], [next, "same", 480, 480, undefined], [next, "same", 90, 90, undefined]
+    ]);
+    expect(listApprovedAllowanceCalculationResults()).toHaveLength(0);
     for (const entry of detail.entries) {
       const response=await approvePerformanceFile({fileId:detail.id,entryId:entry.id},testAdminSession,{userDataPath:f.userDataPath});
       expect(response.ok,JSON.stringify(response.ok?"":response)).toBe(true);

@@ -3,6 +3,8 @@ import { duty,work,actionNames,pendingTime,type Shift,type SimPlan } from "../..
 import { hh, won,weekOf,payable,dateAfter,type Person,type Report,type SimulationContext,type Totals } from "../../shared/domain/simulation-report";
 import { escapeGuide as esc,type GuideDoc,type Part } from "../../shared/domain/guide";
 import { icon } from "./performance-guide";
+import { comparePlans,distribution } from "../../shared/domain/simulation-comparison";
+import { laborCost } from "../../shared/domain/simulation-report";
 
 export const short=(m:number)=>m%60?Math.floor(m/60)+":"+String(m%60).padStart(2,"0"):m/60+"h";
 export const price=(t:Totals,v:number)=>t.unknown?"확인 필요":won(v);
@@ -175,10 +177,11 @@ export function table(headers:string[],rows:string[][]){
   return "<table><thead><tr>"+headers.map(h=>"<th>"+esc(h)+"</th>").join("")+"</tr></thead><tbody>"+
     rows.map(row=>"<tr>"+row.map(c=>"<td>"+esc(c)+"</td>").join("")+"</tr>").join("")+"</tbody></table>";
 }
-export const metrics=(name:string,r:Report)=>[name,hh(r.total.time),hh(r.total.over),hh(r.total.night),price(r.total,payable(r.total)),price(r.total,r.total.legal),String(r.shortage.size),String(r.problems.length)];
+export const metrics=(name:string,r:Report)=>[name,...[r.total.time,r.total.over,r.total.night].map(m=>r.total.timeUnknown?"확인 필요":hh(m)),
+  price(r.total,payable(r.total)),price(r.total,r.total.legal),String(r.shortage.size),String(r.problems.length)];
 export const metricHeaders=["편성","총시간","연장 참고","야간","업무 수당","법정 가산 참고","부족일","점검"];
 export const notes="근로시간은 근무 시작일 기준입니다. 다른 근무지의 같은 달과 앞뒤 달은 최신 저장본을 사용합니다. 수당은 이 근무지만 계산합니다. 일반 근로 기준으로 일 8시간·주 40시간을 넘는 시간을 중복 없이 집계합니다. 연장·야간·휴일 가산 참고액은 등록 시급을 통상시급으로, 등록 공휴일을 휴일로 가정합니다. 야간 시간에서 휴게를 먼저 뺍니다. 별도 근로시간제, 주휴일 지정, 실제 휴게와 통상임금은 담당자가 확인하세요. 실적 승인 전 예상치입니다.";
-export function reportDoc(site:string,month:string,plan:SimPlan,report:Report,comparison:string[][],missing:string[]):GuideDoc{
+export function reportDoc(site:string,month:string,plan:SimPlan,report:Report,comparison:ReturnType<typeof comparePlans>,missing:string[]):GuideDoc{
   const part=(tag:string,...children:Part[]):Part=>({tag,children});
   const grid=(head:string[],rows:string[][])=>part("table",part("thead",part("tr",...head.map(h=>part("th",h)))),
     part("tbody",...rows.map(row=>part("tr",...row.map(s=>part("td",s))))));
@@ -196,12 +199,30 @@ export function reportDoc(site:string,month:string,plan:SimPlan,report:Report,co
       return part("tr",...fields.map((text,i)=>({tag:"td",fill,ink,children:[i===2?part("b",text):text]})));
     })));
   const t=report.total;
+  const original=laborCost(comparison.plans[0].report.total);
+  const costs=comparison.plans.map(({title,report:r})=>{
+    const value=laborCost(r.total);
+    return [title,r.total.timeUnknown?"확인 필요":hh(r.total.siteTime),price(r.total,r.total.ordinary),price(r.total,payable(r.total)),
+      value===null?"확인 필요":won(value),value===null||original===null?"확인 필요":signed(value-original)];
+  });
+  const load=distribution(report);
   const main=[part("h3",site+" · "+month),part("p","편성 검토용 · 지급 금액 미확정"),
-    grid(["편성","총시간","연장","야간","업무(원)","가산(원)","부족일","점검"],comparison.map(row=>row.map((v,i)=>
-      i===4||i===5?v.replace(/원$/,""):i>0&&i<4?v.replace("시간","h").replace("분","m"):v))),
+    grid(["편성","이곳 시간","일반 근무비","업무 수당","예상 인건비","원본 대비"],costs),
+    part("aside","이 근무지의 일반 근무비와 업무 수당을 더한 예상액입니다. 업무 수당을 적용한 근무의 기본급과 법정 가산 참고액은 중복해서 더하지 않습니다."+
+      (comparison.unavailable.length?" 원본에 맞지 않아 비교에서 제외한 안이 있습니다. ‘안 저장·비교’에서 확인하세요.":"")),
+    grid(["편성","전체 시간","연장","야간","가산 참고(원)","부족일 / 점검"],comparison.plans.map(p=>{
+      const {total,shortage,problems}=p.report;
+      const hours=(minutes:number)=>total.timeUnknown?"확인 필요":hh(minutes);
+      return [p.title,hours(total.time),hours(total.over),hours(total.night),price(total,total.legal).replace(/원$/,""),
+        shortage.size+"일 / "+problems.length+"건"];
+    })),
     part("p","대체 "+price(t,t.sub)+" · 추가 "+price(t,t.extra)+" · 법정휴일 "+price(t,t.holiday)),
     part("aside",notes+" 업무 수당과 법정 가산 참고액은 합산하지 마세요."+(missing.length?" 경계 주차 자료 미확인 "+missing.join(", "):"")),
-    grid(["이름","월간","야간","업무 수당","법정 가산 참고"],report.people.map(p=>[p.name,hh(p.total.time),hh(p.total.night),price(p.total,payable(p.total)),price(p.total,p.total.legal)]))];
+    grid(["이름","월간","야간","업무 수당","법정 가산 참고"],report.people.map(p=>[p.name,hh(p.total.time),hh(p.total.night),price(p.total,payable(p.total)),price(p.total,p.total.legal)])),
+    part("h3","현재 편성 · 이 근무지의 야간과 공휴일"),
+    grid(["이름 · 사번","야간 근무","공휴일 근무"],load.rows.map(({person:p,night,holiday})=>[
+      p.name+" · "+p.code,p.total.timeUnknown?"확인 필요":night.length+"일 · "+hh(p.total.siteNight),
+      p.total.timeUnknown?"확인 필요":holiday.length+"일 · "+hh(p.total.siteHoliday)]))];
   return {id:"schedule-create",title:(month+" "+site+" 근무 시뮬레이션").slice(0,70),font:"Pretendard",size:14,
     chapters:[{key:"summary",label:"편성안 비교와 예상 수당",body:main},
       {key:"detail",label:"날짜별 근무 배치",body:[details]},

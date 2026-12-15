@@ -114,6 +114,14 @@ export const CHANNEL_CONTRACTS = [
     usesDataDir: false,
   },
   {
+    method: "getMonthCloseCheck",
+    channel: "allowance:month-close-check",
+    group: "allowance",
+    guard: "session",
+    recordsActivity: false,
+    usesDataDir: true,
+  },
+  {
     method: "listCalculationResults",
     channel: "allowance:list-results",
     group: "allowance",

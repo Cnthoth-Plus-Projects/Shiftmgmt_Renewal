@@ -56,7 +56,7 @@ const userDataDir = path.join(
 fs.mkdirSync(userDataDir, { recursive: true });
 
 const plannedScenarios = Array.from(
-  { length: 20 },
+  { length: 22 },
   (_, i) => `S${String(i + 1).padStart(2, "0")}`
 ).filter(id => !focusIDs.size || focusIDs.has(id));
 const completedScenarios = [];
@@ -466,6 +466,14 @@ async function run() {
       for (const size of viewports) {
         await page.setViewportSize(size);
         await sleep(180);
+        const toggle = page.locator('button[aria-controls~="allowance-kpi-container"]');
+        const folded = await toggle.getAttribute("aria-expanded") === "false";
+        if (folded) {
+          assert.equal(await page.locator(".allowance-kpi-bar").isVisible(), false);
+          await toggle.click();
+          await page.locator(".allowance-kpi-bar").waitFor({state:"visible"});
+          await sleep(180);
+        }
         assert.equal(await page.locator(".allowance-kpi-card").count(), 4);
         const kpiBox = await page.locator(".allowance-kpi-bar").boundingBox();
         const tbBox = await page.locator(".allowance-toolbar").boundingBox();
@@ -493,6 +501,20 @@ async function run() {
           clientHeight: v.clientHeight,
           scrollHeight: v.scrollHeight,
         }));
+        // A single frame can hide a loop between a one-line and a two-line pager.
+        const frames = await page.locator(".allowance-table-viewport").evaluate(async viewport => {
+          const sizes = [];
+          for (let index = 0; index < 12; index++) {
+            await new Promise(requestAnimationFrame);
+            sizes.push([viewport.clientHeight, viewport.scrollHeight,
+              viewport.querySelectorAll(".allowance-data-row").length,
+              document.getElementById("allowance-table-footer").offsetHeight].join("/"));
+          }
+          return sizes;
+        });
+        assert.equal(new Set(frames).size, 1, `Unstable allowance layout at ${size.width}: ${frames}`);
+        assert.equal(frames[0].split("/")[0], String(tableFits.clientHeight));
+        assert.equal(frames[0].split("/")[1], String(tableFits.scrollHeight));
         assert.ok(
           tableFits.scrollHeight <= tableFits.clientHeight + 1,
           `No clipped rows/vertical table scroll at ${size.width}x${size.height}: ${JSON.stringify(tableFits)}`
@@ -500,11 +522,13 @@ async function run() {
         checks.push({
           size,
           tableFits,
+          stableFrames: frames.length,
           detailWidth: Math.round(detBox.width),
           tableHeight: Math.round(tblBox.height),
           footerBottom: Math.round(ftrBox.y + ftrBox.height),
           statusTop: Math.round(sbBox.y),
         });
+        if (folded) await toggle.click();
       }
       await page.setViewportSize({ width: 1707, height: 825 });
       await sleep(180);
@@ -986,15 +1010,19 @@ async function run() {
       assert.ok(!cleared.earlyPayoutDate);
       assert.equal(cleared.snapshot.totalAllowanceAmount, beforeAmt);
 
-      // 다음 시나리오(S11)를 위해 조기지급일 복원
-      await api("setCalculationEarlyPayout", {
+      // Synchronize the bridge-only fixture change before operating the filter toolbar.
+      const restored = take(await api("setCalculationEarlyPayout", {
         calculationId: target.id,
         earlyPayoutDate: "2026-05-15",
-      });
+      }));
+      assert.equal(restored.earlyPayoutDate,"2026-05-15");
       await page.evaluate(() => {
         if (window.__origEarlyS10)
           window.appBridge.setCalculationEarlyPayout = window.__origEarlyS10;
       });
+      await page.locator("#btn-allowance-refresh").click();
+      await ready();
+      assert.equal(take(await api("listCalculationResults")).find(r=>r.id===target.id).earlyPayoutDate,"2026-05-15");
       neg("N06", {
         emptySaveBlockedCalls: 0,
         impossibleDate20260230BlockedCalls: 0,
@@ -1838,6 +1866,8 @@ async function run() {
       const propErrText = await page.locator("#allowance-prop-error").innerText();
       assert.ok(propErrText.includes("최종 DB 상태 반영 실패 주입"));
       assert.ok(propErrText.includes("생성된 파일이 남아 있을 수 있으므로"));
+      assert.ok(await page.locator("#allowance-prop-error").evaluate(node =>
+        node.getBoundingClientRect().bottom <= node.closest(".workforce-modal-body").getBoundingClientRect().bottom + 1));
       assert.equal(propFailCalls, 1);
       await page.locator("#btn-prop-cancel").click();
       await page.locator("#allowance-proposal-dialog").waitFor({ state: "detached" });
@@ -1861,8 +1891,278 @@ async function run() {
       return { exportFailCalls, propFailCalls, residualGuidanceVerified: true };
     });
 
+    await step("S21", async () => {
+      await openAllowance();
+      await resetFilters("2026-05");
+      const all = take(await api("listCalculationResults"));
+      const saved = all.map(row => [row.id,row.status,row.snapshot.totalAllowanceAmount]);
+      const report = take(await api("getMonthCloseCheck","2026-05"));
+      const sum = field => report.sites.reduce((s,r) => s+r[field],0);
+      const may = all.filter(r => r.workDate.startsWith("2026-05"));
+      assert.ok(may.length && report.sites.length);
+      assert.equal(sum("amount"),may.reduce((n,r)=>n+r.snapshot.totalAllowanceAmount,0));
+      for (const [status,key] of [["pending","reviewPending"],["rejected","reviewRejected"],["approved","awaitingProposal"]]) {
+        assert.equal(sum(key),may.filter(r=>r.status===status).length);
+      }
+      const dialog = page.locator("#month-close");
+      const waitForReport = () => dialog.locator(".close-check-summary").waitFor({timeout:8000});
+      const fromToolbar = async () => {
+        await page.locator("#btn-allowance-close-check").click();
+        await waitForReport();
+      };
+      await fromToolbar();
+      assert.equal(await dialog.locator("#close-month").inputValue(),"2026-05");
+      assert.equal(await dialog.locator(".close-check-site").count(),report.sites.length);
+      await dialog.locator("#close-issues-only").check();
+      assert.equal(await dialog.locator(".close-check-site").count(),report.sites.filter(s=>s.issues.length).length);
+      await page.screenshot({path:path.join(capturesDir,"month-close.png")});
+      await page.setViewportSize({width:1280,height:720});
+      assert.ok(await dialog.evaluate(el=>{
+        const box=el.querySelector(".workforce-modal-box").getBoundingClientRect();
+        return box.top>=0 && box.bottom<=innerHeight && box.left>=0 && box.right<=innerWidth &&
+          Math.abs(box.left+box.width/2-innerWidth/2)<3 &&
+          el.querySelector("#close-dismiss").getBoundingClientRect().bottom<=innerHeight;
+      }));
+      await page.screenshot({path:path.join(capturesDir,"month-close-small.png")});
+      const pick = async month => {
+        await dialog.locator("#close-month").evaluate((el,m)=>{el.value=m;el.dispatchEvent(new Event("change",{bubbles:true}));},month);
+        await waitForReport();
+      };
+      await pick("2026-04");
+      const april = all.filter(r=>r.workDate.startsWith("2026-04")).reduce((n,r)=>n+r.snapshot.totalAllowanceAmount,0);
+      assert.ok((await dialog.locator(".close-check-summary").innerText()).includes(april.toLocaleString("ko-KR")+"원"));
+      await pick("2026-05");
+      const target = report.sites.find(s=>s.awaitingProposal>0);
+      assert.ok(target);
+      const site = dialog.locator(".close-check-site").filter({has:page.getByText(target.name,{exact:true})});
+      if (!(await site.evaluate(el=>el.open))) await site.locator("summary").click();
+      await site.getByRole("button",{name:"품의 대상 보기"}).click();
+      await ready();
+      assert.equal(await page.locator("#sel-allowance-month").inputValue(),"2026-05");
+      assert.equal(await page.locator("#sel-allowance-site").inputValue(),target.name);
+      assert.equal(await page.locator("#sel-allowance-status").inputValue(),"approved");
+      for (const [key,status,title] of [["reviewPending","pending","검토 대기 보기"],["reviewRejected","rejected","반려 내역 보기"]]) {
+        const row = report.sites.find(s=>s[key]>0);
+        assert.ok(row);
+        await fromToolbar();
+        const card = dialog.locator(".close-check-site").filter({has:page.getByText(row.name,{exact:true})});
+        if (!(await card.evaluate(el=>el.open))) await card.locator("summary").click();
+        await card.getByRole("button",{name:title,exact:true}).click();
+        await ready();
+        assert.equal(await page.locator("#sel-allowance-site").inputValue(),row.name);
+        assert.equal(await page.locator("#sel-allowance-status").inputValue(),status);
+      }
+      await openExports();
+      await fromToolbar();
+      await page.evaluate(()=>{
+        window.__monthCheck = window.appBridge.getMonthCloseCheck;
+        window.appBridge.getMonthCloseCheck = async () => ({ok:false,errorCode:"READ_FAILED",message:"test"});
+      });
+      try {
+        await dialog.locator("#close-recheck").click();
+        await dialog.getByText(/점검을 끝내지 못했습니다/).waitFor({timeout:4000});
+        assert.equal(await dialog.locator(".close-check-site").count(),0);
+      } finally {
+        await page.evaluate(()=>{ window.appBridge.getMonthCloseCheck=window.__monthCheck;delete window.__monthCheck; });
+      }
+      await dialog.locator("#close-recheck").click();
+      await waitForReport();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state:"detached"});
+      await page.getByRole("button",{name:"홈",exact:true}).click();
+      await page.locator("#home-month-close").waitFor({timeout:10000});
+      await page.screenshot({path:path.join(capturesDir,"month-close-home.png")});
+      await page.locator("#home-month-close").click({timeout:10000});
+      await waitForReport();
+      await pick("2026-05");
+      await dialog.locator("#close-dismiss").click();
+      const after=take(await api("listCalculationResults")).map(row=>[row.id,row.status,row.snapshot.totalAllowanceAmount]);
+      assert.deepEqual(after,saved);
+      await page.setViewportSize({width:1707,height:825});
+      return {sites:report.sites.length,records:may.length,amount:sum("amount"),pending:sum("reviewPending"),
+        rejected:sum("reviewRejected"),readyForProposal:sum("awaitingProposal"),errorRecovery:true,unchanged:true};
+    });
+
+    await step("S22", async () => {
+      // Use real imported April and May responses. Retire on June 1 (exclusive).
+      const all = () => api("listCalculationResults").then(take);
+      const before = await all();
+      const people = take(await api("listEmployees"));
+      const choices = before.filter(r => r.status === "approved" && r.workDate.startsWith("2026-05") &&
+        !r.earlyPayoutDate && people.some(e => e.employeeCode === r.employeeCode && e.status === "active"));
+      const candidate = choices.find(r => choices.filter(t => t.employeeCode === r.employeeCode).length >= 2 &&
+        before.some(t => t.employeeCode === r.employeeCode && t.status === "pending" && t.workDate.startsWith("2026-05")) &&
+        !before.some(t => t.employeeCode === r.employeeCode && t.status === "proposal-approved" && t.workDate.startsWith("2026-05")));
+      assert.ok(candidate);
+      const employee = people.find(e => e.employeeCode === candidate.employeeCode);
+      const regular = before.find(r => r.status === "approved" && !r.earlyPayoutDate &&
+        r.workDate.startsWith("2026-04") && r.employeeCode !== candidate.employeeCode);
+      assert.ok(regular);
+      const totals = rows => rows.reduce((s, r) => s + r.snapshot.totalAllowanceAmount, 0);
+      const targets = before.filter(r => r.status === "approved" && r.workDate.startsWith("2026-05") &&
+        r.employeeCode === candidate.employeeCode);
+      const context = {id:employee.id,employeeCode:employee.employeeCode,name:employee.name,contact:employee.contact,
+        email:employee.email,rank:employee.rank,employmentType:employee.employmentType,hireDate:employee.hireDate};
+      take(await api("saveEmployee", {...context, status:"retired", retireDate:"2026-06-01"}));
+      const current = (await all()).find(r => r.id === candidate.id);
+      assert.ok(targets.length >= 2, "직원 한 명의 여러 산출 건을 검증한다");
+      const omitted = take(await api("previewAllowanceProposal",{calculationIds:[regular.id]}));
+      assert.ok(omitted.retirementsToCheck.some(line => line.includes(current.employeeCode)));
+      const blocked = await api("approveAllowanceProposal", {calculationIds:[regular.id],outputFormat:"xlsx",
+        payoutFingerprint:omitted.payoutFingerprint});
+      assert.equal(blocked.ok,false);
+      assert.match(blocked.message,/퇴사/);
+      assert.equal(current.retirementDue, "2026-06-01");
+      await openAllowance();
+      await resetFilters("2026-05");
+      await page.locator("#btn-allowance-refresh").click();
+      await ready();
+      await page.locator("#btn-allowance-payout span").waitFor({timeout:8000});
+      assert.ok(await findAndClickRowById(current.id));
+      await page.locator(`.allowance-data-row[data-id="${current.id}"] .chk-allowance-row`).check();
+      await page.locator("#btn-open-proposal").click();
+      await page.locator("#prop-retirement-check").waitFor({timeout:8000});
+      await page.locator("#btn-prop-approve").click();
+      assert.equal(await page.locator("#prop-retirement-check").isChecked(),false);
+      assert.equal((await all()).find(r => r.id===current.id).status,"approved");
+      await page.locator("#btn-prop-adjust").click();
+      const dialog = page.locator("#allowance-payout-dialog");
+      await dialog.waitFor({ timeout:8000 });
+      assert.equal(await page.locator("#payout-day").inputValue(),"2026-05-25");
+      const group = (employeeCode,month) => dialog.locator("#payout-list tr")
+        .filter({hasText:employeeCode}).filter({hasText:month+" 근무분"});
+      const may = group(current.employeeCode,"2026-05");
+      await page.locator("#payout-search").fill(current.employeeCode);
+      assert.equal(await may.count(),1);
+      await may.locator("[data-advance]").click();
+      await page.locator("#payout-back").click();
+      assert.ok(!(await all()).find(r=>r.id===current.id).earlyPayoutDate);
+      const adjust = async selector => {
+        await may.locator(selector).click();
+        await page.locator("#payout-save").click();
+        await page.locator("#payout-save").waitFor({state:"detached",timeout:10000});
+        assert.match(await page.locator("#payout-notice").innerText(),/저장했습니다/);
+      };
+      await adjust("[data-advance]");
+      await adjust("[data-clear]");
+      assert.ok(!(await all()).find(r=>r.id===current.id).earlyPayoutDate);
+      await adjust("[data-advance]");
+      await page.locator("#payout-search").fill("");
+      const amended = await all();
+      for (const target of targets) {
+        const row=amended.find(r=>r.id===target.id);
+        assert.equal(row.earlyPayoutDate,"2026-05-25");
+        assert.equal(row.signature,target.signature);
+        assert.equal(row.snapshot.totalAllowanceAmount,target.snapshot.totalAllowanceAmount);
+      }
+      await may.locator("[data-pick]").check();
+      await group(regular.employeeCode,"2026-04").locator("[data-pick]").check();
+      const aprilTargets = amended.filter(r=>r.employeeCode===regular.employeeCode && r.status==="approved" &&
+        r.workDate.startsWith("2026-04") && !r.earlyPayoutDate);
+      await page.setViewportSize({width:1366,height:768});
+      await page.screenshot({path:path.join(capturesDir,"payout-adjust.png")});
+      await page.locator("#payout-preview").click();
+      const preview = page.locator("#allowance-proposal-dialog");
+      await preview.waitFor({timeout:8000});
+      assert.match(await preview.innerText(),/2026-05-25/);
+      const ids = [...targets,...aprilTargets].map(r=>r.id).sort();
+      const calc = take(await api("previewAllowanceProposal",{calculationIds:ids,payoutDate:"2026-05-25"}));
+      assert.deepEqual(calc.workMonths,["2026-04","2026-05"]);
+      assert.equal(calc.earlyPayoutTotalAllowanceAmount,totals(targets));
+      assert.equal(calc.regularTotalAllowanceAmount,totals(aprilTargets));
+      assert.ok(await preview.locator("#btn-prop-adjust").evaluate(b =>
+        b.getBoundingClientRect().top >= b.closest(".workforce-modal-body").getBoundingClientRect().top - 1));
+      await page.screenshot({path:path.join(capturesDir,"payout-preview.png")});
+      await page.locator('input[name="allowance-output-format"][value="xlsx"]').check();
+      await page.locator("#btn-prop-approve").click();
+      await preview.waitFor({state:"detached",timeout:25000});
+      await ready();
+      const record=take(await api("listAllowanceProposalApprovals"))[0];
+      assert.deepEqual(record.calculationIds.slice().sort(),ids);
+      assert.equal(record.previewSnapshot.payoutDate,"2026-05-25");
+      const output=take(await api("listAllowanceDocumentExports")).find(e=>e.id===record.exportRecordId);
+      assert.equal(output.totalAllowanceAmount,totals(targets)+totals(aprilTargets));
+      for (const file of [output.proposalPath,output.attachment1Path,output.attachment2Path]) assert.ok(fs.statSync(file).size>0);
+      assert.equal((await api("previewAllowanceProposal",{calculationIds:ids})).ok,false);
+      assert.equal((await api("setCalculationEarlyPayout",{calculationId:current.id,earlyPayoutDate:null})).ok,false);
+      for (const month of calc.workMonths) {
+        const report=take(await api("getMonthCloseCheck",month));
+        const settled=(await all()).filter(r=>r.workDate.startsWith(month) && r.status==="proposal-approved");
+        assert.equal(report.sites.reduce((n,s)=>n+s.finalizedAmount,0),totals(settled));
+        assert.equal(report.sites.reduce((n,s)=>n+s.documented,0),settled.length);
+      }
+      await openExports();
+      await page.locator(`[data-proposal-id="${record.id}"] button`).first().click();
+      await page.getByText("지급 예정 내역",{exact:true}).waitFor({timeout:8000});
+      await page.screenshot({path:path.join(capturesDir,"payout-history.png")});
+      const countBefore = take(await api("listAllowanceProposalApprovals")).length;
+      await page.locator("#btn-pay-reprint").click();
+      await page.locator("#sel-export-format").selectOption("pdf");
+      await page.locator("#btn-export-confirm").click();
+      await page.locator("#allowance-export-dialog").waitFor({state:"detached",timeout:25000});
+      await ready();
+      const pdf = take(await api("listAllowanceDocumentExports")).find(e => e.outputFormat === "pdf" &&
+        JSON.stringify(e.calculationIds.slice().sort()) === JSON.stringify(ids));
+      assert.ok(pdf && fs.statSync(pdf.proposalPath).size>0);
+      const rankNotice = page.locator("#allowance-notice-dialog");
+      const printedNames = new Set([...targets,...aprilTargets].map(r => r.employeeName));
+      if (printedNames.has(fixtureResult.rankMissingEmployeeName) || await rankNotice.isVisible()) {
+        await rankNotice.waitFor({state:"visible"});
+        assert.match(await rankNotice.innerText(),/직급 미확인 인원 경고/);
+        const message = await page.locator("#allowance-notice-message").innerText();
+        assert.match(message,/문서 3종 출력은 완료/);
+        const names = message.split(": ").at(-1).split(", ");
+        assert.ok(names.length && names.every(name => printedNames.has(name)));
+        if (printedNames.has(fixtureResult.rankMissingEmployeeName)) assert.ok(names.includes(fixtureResult.rankMissingEmployeeName));
+        await page.locator("#btn-notice-confirm").click();
+        await rankNotice.waitFor({state:"detached"});
+      }
+      assert.equal(take(await api("listAllowanceProposalApprovals")).length,countBefore);
+      const later = (await all()).find(r => r.employeeCode === current.employeeCode &&
+        r.status === "pending" && r.workDate.startsWith("2026-05"));
+      assert.ok(later);
+      take(await api("reviewAllowanceCalculations",{calculationIds:[later.id],decision:"approved",comment:"추가 확인분"}));
+      const added = (await all()).find(r=>r.id===later.id);
+      assert.ok(added.supplemental && !added.earlyPayoutDate && added.status === "approved");
+      await openAllowance();
+      await resetFilters("2026-05");
+      await page.locator("#btn-allowance-payout").click();
+      await dialog.waitFor({timeout:8000});
+      await dialog.locator("#payout-day").evaluate(input => {
+        input.value="2026-06-25";
+        input.dispatchEvent(new Event("change",{bubbles:true}));
+      });
+      await dialog.locator("#payout-search").fill(current.employeeCode);
+      assert.match(await may.innerText(),/추가 정산/);
+      assert.match(await may.innerText(),/품의 완료/);
+      await may.locator("[data-pick]").check();
+      assert.equal(await dialog.locator("#payout-select").innerText(),"검색 결과 선택 해제");
+      assert.ok(await may.evaluate(row => Array.from(row.querySelectorAll("td, .app-table-cell-content"))
+        .every(cell => cell.scrollWidth <= cell.clientWidth + 1)), "추가 정산 내역과 퇴사일이 잘리지 않아야 합니다");
+      await page.screenshot({path:path.join(capturesDir,"payout-supplement.png")});
+      await page.locator("#payout-preview").click();
+      await preview.waitFor({timeout:8000});
+      assert.match(await preview.innerText(),/추가 정산 2026-06-25/);
+      assert.ok((await preview.locator("#prop-total-amount").innerText()).replace(/[^0-9]/g,"") === String(later.snapshot.totalAllowanceAmount));
+      await page.locator('input[name="allowance-output-format"][value="xlsx"]').check();
+      await page.locator("#btn-prop-approve").click();
+      await preview.waitFor({state:"detached",timeout:25000});
+      await ready();
+      const last=take(await api("listAllowanceProposalApprovals"))[0];
+      assert.deepEqual(last.calculationIds,[later.id]);
+      assert.equal(last.totalAllowanceAmount,later.snapshot.totalAllowanceAmount);
+      assert.equal(last.earlyPayoutTotalAllowanceAmount,0);
+      assert.equal(last.previewSnapshot.rows[0].supplemental,true);
+      const settled = (await all()).find(r => r.id === later.id);
+      assert.equal(settled.status,"proposal-approved");
+      assert.equal(settled.supplemental,true);
+      await page.setViewportSize({width:1707,height:825});
+      return {supplement:last.totalAllowanceAmount,reprintedPdf:pdf.proposalPath,regular:totals(aprilTargets),early:totals(targets),count:ids.length,record:record.id,
+        closedMonths:calc.workMonths,day:record.previewSnapshot.payoutDate,files:[output.proposalPath,output.attachment1Path,output.attachment2Path]};
+    });
+
     if (!focusIDs.size) {
-      assert.equal(completedScenarios.length + blockedScenarios.length, 20);
+      assert.equal(completedScenarios.length + blockedScenarios.length, 22);
       assert.ok(
         Object.values(expectedRejections).every(Boolean),
         `Missing negative checks: ${JSON.stringify(expectedRejections)}`

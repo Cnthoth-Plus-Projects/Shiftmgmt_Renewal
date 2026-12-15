@@ -1,10 +1,16 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import ExcelJS from "exceljs";
 import { afterEach, describe, expect, it } from "vitest";
+import { listPerformanceOverview } from "./performance-management-service";
+import { checkCloseDocuments, getMonthCloseCheck, inspectMonth } from "./month-close-service";
+import { listPerformanceApprovalHistory } from "./performance-approval-service";
+import { listStoredPerformanceFileDetails } from "./performance-file-storage-service";
 
 import {
   listApprovedAllowanceCalculationResults,
+  setAllowanceCalculationEarlyPayout,
   runApprovedAllowanceCalculation
 } from "./approved-allowance-calculation-service";
 import {
@@ -25,7 +31,7 @@ import {
 import { checkDatabaseMigrationRequirements } from "./database-migration-service";
 import { exportAllowanceDocuments } from "./allowance-document-export-service";
 import { getStoredAppSettingsSnapshot } from "./app-settings-storage-service";
-import { approvePerformanceFile } from "./performance-approval-flow-service";
+import { approvePerformanceFile, finalizeReapprovedPerformanceFile } from "./performance-approval-flow-service";
 import { resetPerformanceApprovalStateForTest } from "./performance-approval-service";
 import {
   saveStoredDocumentTemplateVersion
@@ -171,6 +177,142 @@ describe("allowance-proposal-approval-service", () => {
     resetPreparedReturnedScheduleRoot(testRoot);
   });
 
+  it("지급일 일괄 조정 실패는 전부 보존하고, 변경 전 미리보기 및 마감 후 재결재를 거부한다", async () => {
+    const { fixture, calculatedIds, preview } = await prepareApprovedAllowanceProposalFixture();
+    const context = { userDataPath: fixture.userDataPath };
+    const [one, other] = listApprovedAllowanceCalculationResults().filter(r => calculatedIds.includes(r.id));
+    const first = { calculationId:one.id, earlyPayoutDate:"2026-03-25" };
+    const read = () => listApprovedAllowanceCalculationResults().find(r => r.id === one.id)!;
+    expect(setAllowanceCalculationEarlyPayout({...first, targets:[one,{...other,signature:"stale"}]}).ok).toBe(false);
+    expect(read().earlyPayoutDate).toBeUndefined();
+    expect(setAllowanceCalculationEarlyPayout({...first, earlyPayoutDate:"2026-03-32"}).ok).toBe(false);
+    expect(setAllowanceCalculationEarlyPayout({...first, earlyPayoutDate:"2026-04-25"}).ok).toBe(false);
+    expect(setAllowanceCalculationEarlyPayout({...first, targets:[one]}).ok).toBe(true);
+    expect(read()).toMatchObject({earlyPayoutDate:first.earlyPayoutDate,signature:one.signature,snapshot:one.snapshot});
+    expect(previewAllowanceProposalApproval({calculationIds:calculatedIds,payoutDate:first.earlyPayoutDate}).ok).toBe(false);
+    expect(previewAllowanceProposalApproval({calculationIds:[one.id,one.id]}).ok).toBe(false);
+    const stale = await approveAllowanceProposal({calculationIds:calculatedIds, outputFormat:"xlsx",
+      payoutFingerprint:preview.payoutFingerprint}, testAdminSession, context);
+    expect(stale.ok).toBe(false);
+    expect(listStoredAllowanceDocumentExports()).toHaveLength(0);
+    const request = {calculationIds:[one.id], payoutDate:first.earlyPayoutDate};
+    const next = previewAllowanceProposalApproval(request);
+    if (!next.ok) throw new Error(next.message);
+    const payload = {...request, payoutFingerprint:next.data.payoutFingerprint, outputFormat:"xlsx" as const};
+    const approval = approveAllowanceProposal(payload,testAdminSession,context);
+    expect(setAllowanceCalculationEarlyPayout({...first,earlyPayoutDate:null}).ok).toBe(false);
+    expect((await approval).ok).toBe(true);
+    expect((await approveAllowanceProposal(payload,testAdminSession,context)).ok).toBe(false);
+    expect(setAllowanceCalculationEarlyPayout({...first,earlyPayoutDate:null}).ok).toBe(false);
+    expect(read().earlyPayoutDate).toBe("2026-03-25");
+    expect(listStoredAllowanceDocumentExports()).toHaveLength(1);
+    expect(listAllowanceProposalApprovalHistory()[0].previewSnapshot.rows[0].earlyPayoutDate).toBe("2026-03-25");
+  });
+
+  it("품의한 연장근무를 덮어쓴 회신은 확정할 수 없고, 다음 빈 행에 추가한 근무만 새로 승인한다", async () => {
+    const { fixture, calculatedIds } = await prepareApprovedAllowanceProposalFixture();
+    const ctx = { userDataPath: fixture.userDataPath };
+    expect((await approveAllowanceProposal({ calculationIds: calculatedIds, outputFormat: "xlsx" },
+      testAdminSession, ctx)).ok).toBe(true);
+    const paid = listAllowanceProposalApprovalHistory();
+    const file = listStoredPerformanceFileDetails().find(item => item.directoryType === "approved")!;
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.readFile(file.filePath);
+    const sheet = book.getWorksheet("교대 근무 계획표") ?? book.worksheets[0];
+    sheet.getCell("BA34").value = "2026-03-26";
+    await book.xlsx.writeFile(fixture.filePath);
+    const replaced = await syncPreparedReturnedSchedule(fixture);
+    const entry = replaced.entries.find(item => item.section === "overtime")!;
+    const overview = () => listPerformanceOverview({ scheduleMonth: "2026-03", section: "overtime" });
+    const conflict = await overview();
+    expect(conflict.reapprovalFiles[0]).toMatchObject({ canFinalize: false, remainingEntryCount: 1 });
+    expect(conflict.groups.flatMap(group => group.rows).find(row => row.entryId === entry.id))
+      .toMatchObject({ canApprove: false, changeLockedReason: expect.stringMatching(/34행.*빈 행/) });
+    const denied = { ok: false, message: expect.stringMatching(/34행.*빈 행/) };
+    expect(await approvePerformanceFile({fileId: replaced.id, entryId: entry.id}, testAdminSession, ctx)).toMatchObject(denied);
+    expect(await finalizeReapprovedPerformanceFile({fileId: replaced.id}, testAdminSession, ctx)).toMatchObject(denied);
+    expect(existsSync(fixture.filePath)).toBe(true);
+    for (const col of ["BA","BC","BD","BE","BF","BG","BH","BJ"]) {
+      sheet.getCell(col + "35").value = sheet.getCell(col + "34").value;
+    }
+    sheet.getCell("BA34").value = "2026-03-03";
+    await book.xlsx.writeFile(fixture.filePath);
+    const fixed = await syncPreparedReturnedSchedule(fixture);
+    const added = fixed.entries.find(item => item.workDate === "2026-03-26")!;
+    expect(added.sourceRowNumber).toBe(35);
+    expect((await approvePerformanceFile({fileId: fixed.id, entryId: added.id}, testAdminSession, ctx)).ok).toBe(true);
+    expect((await overview()).reapprovalFiles[0]?.canFinalize).toBe(true);
+    expect((await finalizeReapprovedPerformanceFile({fileId: fixed.id}, testAdminSession, ctx)).ok).toBe(true);
+    expect(listAllowanceProposalApprovalHistory()).toEqual(paid);
+    expect(listApprovedAllowanceCalculationResults().filter(row => row.status === "proposal-approved")
+      .map(row => row.id).sort()).toEqual([...calculatedIds].sort());
+  }, 60_000);
+
+  it("월 마감 점검은 새 파일을 읽기만 하고 직접 조회한 실적과 미승인을 구분한다", async () => {
+    const fixture = await prepareReturnedScheduleFixture({rootDir:testRoot});
+    await expect(getMonthCloseCheck("2026-13",fixture.userDataPath)).rejects.toThrow("근무월");
+    const before = await inspectMonth("2026-03",fixture);
+    const unavailable = await inspectMonth("2026-03",{...fixture,pendingDir:path.join(testRoot,"missing")});
+    expect(unavailable.notices).toContainEqual(expect.objectContaining({label:"대기 폴더 확인 필요"}));
+    expect(existsSync(path.join(testRoot,"missing"))).toBe(false);
+    expect(before.sites.find(site => site.name === fixture.siteName)).toMatchObject({returned:false,exported:true});
+    expect(before.notices).toContainEqual(expect.objectContaining({label:"회신 파일 확인"}));
+    expect(listStoredPerformanceFileDetails()).toEqual([]);
+    const detail = await syncPreparedReturnedSchedule(fixture);
+    const saved = listStoredPerformanceFileDetails();
+    const received = await inspectMonth("2026-03",fixture);
+    expect(received.notices).toEqual([]);
+    expect(received.sites.find(site => site.name === fixture.siteName)).toMatchObject({
+      returned:true,pending:detail.entries.length,approved:0,amount:0
+    });
+    expect((await inspectMonth("2026-04",fixture)).sites.every(site=>!site.returned)).toBe(true);
+    expect(listStoredPerformanceFileDetails()).toEqual(saved);
+    expect(listPerformanceApprovalHistory()).toHaveLength(0);
+    expect(listApprovedAllowanceCalculationResults()).toHaveLength(0);
+    // An output for an older schedule must not mark the current schedule as exported.
+    const db = getSqliteDatabase()!;
+    expect(db.prepare("UPDATE schedule_plan_exports SET schedule_id = 'older-version' WHERE site_name = ?")
+      .run(fixture.siteName).changes).toBeGreaterThan(0);
+    const newer = (await inspectMonth("2026-03",fixture)).sites.find(site=>site.name===fixture.siteName)!;
+    expect(newer.exported).toBe(false);
+    expect(newer.issues).toContainEqual(expect.objectContaining({label:"근무표 미출력"}));
+  });
+
+  it("월 마감 점검은 미품의·부분 결재·출력 파일 누락을 구분하고 같은 대상 재출력을 확인한다", async () => {
+    const {fixture,calculatedIds} = await prepareApprovedAllowanceProposalFixture();
+    const context = {userDataPath:fixture.userDataPath};
+    const read = async () => (await inspectMonth("2026-03",fixture)).sites.find(site=>site.name===fixture.siteName)!;
+    expect(calculatedIds.length).toBeGreaterThan(1);
+    expect((await read()).awaitingProposal).toBe(calculatedIds.length);
+    const approve = async (ids:string[]) => {
+      const result = await approveAllowanceProposal({calculationIds:ids,outputFormat:"xlsx"},testAdminSession,context);
+      if (!result.ok) throw new Error(result.message);
+      return result.data;
+    };
+    const first = await approve(calculatedIds.slice(0,1));
+    expect(await read()).toMatchObject({finalized:1,documented:1,awaitingProposal:calculatedIds.length-1});
+    await approve(calculatedIds.slice(1));
+    const complete = await read();
+    expect(complete).toMatchObject({finalized:calculatedIds.length,documented:calculatedIds.length,issues:[]});
+    expect(complete.finalizedAmount).toBe(complete.amount);
+    const doc = listStoredAllowanceDocumentExports().find(item=>item.id===first.exportRecordId)!;
+    const file = doc.attachment2Path;
+    expect(path.resolve(file).startsWith(testRoot + path.sep)).toBe(true);
+    unlinkSync(file);
+    const history = listAllowanceProposalApprovalHistory();
+    expect((await read()).issues).toContainEqual(expect.objectContaining({label:"별첨 2 확인"}));
+    expect(listAllowanceProposalApprovalHistory()).toEqual(history);
+    const reprinted = await exportAllowanceDocuments({calculationIds:first.calculationIds,outputFormat:"xlsx"},context);
+    expect(reprinted.ok).toBe(true);
+    expect((await read()).issues).toEqual([]);
+    const row = {...complete,issues:[],documented:0,finalized:0,finalizedAmount:0,amount:0};
+    const wrong = {...first,totalAllowanceAmount:first.totalAllowanceAmount+1};
+    const report = await inspectMonth("2026-03",fixture);
+    await checkCloseDocuments(report,()=>row,listApprovedAllowanceCalculationResults(),[wrong],listStoredAllowanceDocumentExports());
+    expect(row.issues).toContainEqual(expect.objectContaining({label:"품의 건수·금액 확인"}));
+    expect(row.documented).toBe(0);
+  });
+
   it("should review allowances, preview the proposal, and finalize proposal approval with backup", async () => {
     const { fixture, calculatedIds, preview } = await prepareApprovedAllowanceProposalFixture();
 
@@ -284,6 +426,7 @@ describe("allowance-proposal-approval-service", () => {
     expect(proposalResult.message).toContain(
       "품의 문서 출력과 백업은 완료되었지만 DB 반영에 실패했습니다."
     );
+    expect(proposalResult.message).toContain("품의 이력과 출력 폴더, 백업 파일을 먼저 확인");
     expect(listAllowanceProposalApprovalHistory()).toHaveLength(0);
 
     const latestStatuses = listApprovedAllowanceCalculationResults()

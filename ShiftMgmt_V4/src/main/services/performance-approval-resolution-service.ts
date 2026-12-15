@@ -94,6 +94,13 @@ export const arePerformanceEntriesEquivalent = (
   return JSON.stringify(toComparableEntry(left)) === JSON.stringify(toComparableEntry(right));
 };
 
+// Overtime is keyed by worksheet row. A replacement at a paid position is not a
+// completed approval for the newly returned work, even when the name is identical.
+export function paidOvertimeConflict(entry: PerformanceEntryRecord, state: ResolvedEntryApprovalState) {
+  if (entry.section !== "overtime" || !state.approvedEntry || state.satisfied) return undefined;
+  return `연장근무 ${entry.sourceRowNumber}행은 ${state.approvedEntry.workDate} 근무로 이미 품의했습니다. 기존 행을 원래대로 돌려놓고, 추가 근무는 연장근무 표의 다음 빈 행에 입력하세요. 저장한 뒤 실적 관리에서 다시 읽어 주세요.`;
+}
+
 export const resolvePerformanceEntryApprovalState = (input: {
   entry: PerformanceEntryRecord;
   latestApproval: PerformanceApprovalRecord | null;

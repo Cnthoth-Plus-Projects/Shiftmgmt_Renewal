@@ -23,7 +23,7 @@ export interface AllowanceFilterState {
   statusFilter: AllowanceCalculationStatus | "all";
   status?: AllowanceCalculationStatus | "all"; // alias
   workType?: string; // "all" 또는 특정 근무 유형
-  payoutType: "all" | "regular" | "early";
+  payoutType: "all" | "regular" | "early" | "supplemental";
   searchQuery: string;
   activeTab?: AllowanceTabId;
   density: DensityMode;
@@ -46,7 +46,7 @@ export interface AllowanceKpiSummary {
 
 /** 상태 배지 정보 */
 export interface AllowanceBadgeInfo {
-  type: "pending" | "approved" | "rejected" | "locked" | "early";
+  type: "pending" | "approved" | "rejected" | "locked" | "early" | "supplemental";
   label: string;
   className: string;
   description: string;
@@ -73,6 +73,7 @@ export interface AllowanceSnapshotInspection {
 
 /** 품의 미리보기 바인딩 불변 지문 (UI06-D02, R10, R11, N05) */
 export interface AllowancePreviewBinding {
+  workMonths?: string[];
   workMonth: string;
   outputFormat: "pdf" | "xlsx";
   calculationIds: string[];
@@ -259,6 +260,10 @@ export function deriveAllowanceBadges(row: AllowanceCalculationResultRecord): Al
     });
   }
 
+  if (row.supplemental && !row.earlyPayoutDate) {
+    badges.push({ type: "supplemental", label: "추가 정산", className: "badge-approved",
+      description: "같은 근무월의 조기 품의 후 따로 정산할 금액입니다." });
+  }
   return badges;
 }
 
@@ -370,7 +375,8 @@ export function matchAllowanceRow(
     return false;
   }
 
-  if (filter.payoutType === "regular" && row.earlyPayoutDate) return false;
+  if (filter.payoutType === "regular" && (row.earlyPayoutDate || row.supplemental)) return false;
+  if (filter.payoutType === "supplemental" && !row.supplemental) return false;
   if (filter.payoutType === "early" && !row.earlyPayoutDate) return false;
 
   if (filter.searchQuery && filter.searchQuery.trim().length > 0) {
@@ -468,6 +474,7 @@ export function createPreviewBinding(
 
   return {
     workMonth: preview.workMonth,
+    workMonths: preview.workMonths,
     outputFormat,
     calculationIds,
     signatureHash,
@@ -507,7 +514,7 @@ export function validatePreviewBinding(
       };
     }
     const rowMonth = r.workDate ? r.workDate.slice(0, 7) : "";
-    if (rowMonth !== binding.workMonth) {
+    if (!(binding.workMonths ?? [binding.workMonth]).includes(rowMonth)) {
       return {
         valid: false,
         reason: `계산 항목(${r.id})의 근무월(${rowMonth})이 품의 대상월(${binding.workMonth})과 일치하지 않습니다.`,
@@ -634,7 +641,7 @@ export function computeAllowanceDataFingerprint(params: {
   const rowsSig = params.results
     .map(
       r =>
-        `${r.id}:${r.status}:${r.earlyPayoutDate || ""}:${r.snapshot?.totalAllowanceAmount ?? 0}:${r.signature}`
+        `${r.id}:${r.status}:${r.earlyPayoutDate || ""}:${r.retirementDue || ""}:${r.supplemental || ""}:${r.snapshot?.totalAllowanceAmount ?? 0}:${r.signature}`
     )
     .join("|");
   return `${rowsSig}#${params.historyCount}#${params.reviewCount}#${params.proposalCount}#${params.exportCount}#${params.errorsKey}`;

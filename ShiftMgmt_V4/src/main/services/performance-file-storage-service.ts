@@ -1,4 +1,5 @@
 import { parsePolicyApplicationSnapshot } from "../../shared/domain/policy-history";
+import type { ReturnedRoster } from "../../shared/domain/performance-distribution";
 import path from "node:path";
 
 import type {
@@ -355,6 +356,25 @@ const toDetail = (
   };
 };
 
+// 복원한 캐시의 손상이 수당 실적 조회까지 막지 않도록 비교용 자료만 따로 검사한다.
+function validRoster(value: ReturnedRoster | null | undefined) {
+  const text = (s: unknown) => typeof s === "string";
+  return value && (value.reference === undefined || text(value.reference)) &&
+    (value.parsedScheduleId === undefined || text(value.parsedScheduleId)) &&
+    Array.isArray(value.dates) && value.dates.length >= 28 &&
+    value.dates.every(day => text(day?.address) && text(day.date)) &&
+    Array.isArray(value.columns) && value.columns.length > 0 &&
+    value.columns.every(col => ["D", "E", "N"].includes(col?.duty) && text(col.regular) && text(col.changed)) &&
+    Array.isArray(value.cells) && value.cells.every(cell =>
+      Number.isInteger(cell?.day) && cell.day >= 0 && cell.day < value.dates.length &&
+      Number.isInteger(cell.column) && cell.column >= 0 && cell.column < value.columns.length &&
+      text(cell.regular) && text(cell.changed)) &&
+    (value.unreadOvertime === undefined || (Array.isArray(value.unreadOvertime) && value.unreadOvertime.every(ot =>
+      Number.isInteger(ot?.row) && ot.row > 0 && text(ot.date) && text(ot.worker)))) &&
+    Array.isArray(value.substitutes) && value.substitutes.every(sub =>
+      Number.isInteger(sub?.row) && sub.row > 0 && text(sub.date) && text(sub.original) && text(sub.worker));
+}
+
 // 구판은 이 열이 비어 있다. 인식하지 못하는 형식은 다음 대기 조회 때 원본을 다시 읽는다.
 function readIntakeReview(raw: unknown): PerformanceFileDetail["intakeReview"] {
   if (typeof raw !== "string") return;
@@ -362,7 +382,10 @@ function readIntakeReview(raw: unknown): PerformanceFileDetail["intakeReview"] {
     const review = JSON.parse(raw);
     if (typeof review?.key === "string" && Array.isArray(review.warnings)
         && review.warnings.every((text: unknown) => typeof text === "string")
-        && typeof review.missingSubstitute === "boolean") return review;
+        && typeof review.missingSubstitute === "boolean") {
+      if (!validRoster(review.roster)) delete review.roster;
+      return review;
+    }
   } catch { return; }
 }
 

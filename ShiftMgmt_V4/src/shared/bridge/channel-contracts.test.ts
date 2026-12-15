@@ -8,17 +8,17 @@ import {
 } from "./channel-contracts";
 
 describe("channel-contracts", () => {
-  it("defines exactly 125 channel contracts with unique channels and methods", () => {
-    expect(CHANNEL_CONTRACTS).toHaveLength(125);
+  it("defines exactly 126 channel contracts with unique channels and methods", () => {
+    expect(CHANNEL_CONTRACTS).toHaveLength(126);
 
     const channels = CHANNEL_CONTRACTS.map((contract) => contract.channel);
     const methods = CHANNEL_CONTRACTS.map((contract) => contract.method);
 
-    expect(new Set(channels).size).toBe(125);
-    expect(new Set(methods).size).toBe(125);
+    expect(new Set(channels).size).toBe(126);
+    expect(new Set(methods).size).toBe(126);
   });
 
-  it("matches expected group distributions (17 core, 43 operations, 31 workforce, 16 performance, 14 allowance, 4 guides)", () => {
+  it("matches expected group distributions (17 core, 43 operations, 31 workforce, 16 performance, 15 allowance, 4 guides)", () => {
     const counts = CHANNEL_CONTRACTS.reduce(
       (accumulator, contract) => {
         accumulator[contract.group] = (accumulator[contract.group] || 0) + 1;
@@ -32,12 +32,12 @@ describe("channel-contracts", () => {
       operations: 43,
       workforce: 31,
       performance: 16,
-      allowance: 14,
+      allowance: 15,
       guides: 4,
     });
   });
 
-  it("matches expected guard distributions (44 admin, 41 session, 26 action, 1 accessHistory, 13 none)", () => {
+  it("matches expected guard distributions (44 admin, 42 session, 26 action, 1 accessHistory, 13 none)", () => {
     const counts = CHANNEL_CONTRACTS.reduce(
       (accumulator, contract) => {
         accumulator[contract.guard] = (accumulator[contract.guard] || 0) + 1;
@@ -48,7 +48,7 @@ describe("channel-contracts", () => {
 
     expect(counts).toEqual({
       admin: 44,
-      session: 41,
+      session: 42,
       action: 26,
       accessHistory: 1,
       none: 13,
@@ -85,7 +85,7 @@ describe("channel-contracts", () => {
       dialog: "openPath",
       usesDataDir: false
     });
-    expect(dataDirCount).toBe(34);
+    expect(dataDirCount).toBe(35);
   });
 
   it("guards preset writes with existing planner permission", () => {

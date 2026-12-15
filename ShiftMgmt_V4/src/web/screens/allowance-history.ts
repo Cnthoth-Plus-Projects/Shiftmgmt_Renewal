@@ -1,3 +1,4 @@
+import { payoutLabel } from "../../shared/domain/allowance-payout";
 import { renderPagination } from "../pagination";
 import { WorkforceDialog } from "./workforce-dialog";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
@@ -56,6 +57,7 @@ export interface AllowanceHistoryState {
 }
 
 export class AllowanceHistoryView {
+  public onReprint?: (record: AllowanceProposalApprovalRecord) => void;
   private onNavigateCalculation?: (calculationId: string) => void;
   private pageSizes = { calc: 1, review: 1, proposal: 1, export: 1 };
   private resizeObserver: ResizeObserver | null = null;
@@ -73,6 +75,7 @@ export class AllowanceHistoryView {
   public destroy(): void {
     this.deactivate();
     this.onNavigateCalculation = undefined;
+    this.onReprint = undefined;
   }
 
   private stopMeasuring(): void {
@@ -462,23 +465,30 @@ export class AllowanceHistoryView {
   }
 
   /** 품의 및 출력 이력 탭 (R12, R13, S14, S15: 백업 요약·3문서 경로 복사·실패 인라인 안내·prompt 0) */
-  public renderExportsTab(targetEl: HTMLElement): void {
+  public renderExportsTab(targetEl: HTMLElement, month?: string): void {
     if (!targetEl) return;
     this.stopMeasuring();
 
     const details = new Map<string, { title: string; html: string }>();
-    const propTotal = this.state.proposalHistory.length;
+    const proposalMonths = (p: AllowanceProposalApprovalRecord) =>
+      p.previewSnapshot?.workMonths ?? [p.workMonth];
+    const monthById = new Map(this.state.calculationHistory.map(r => [r.id, r.workDate.slice(0, 7)]));
+    const outputMonths = (e: AllowanceDocumentExportRecord) =>
+      [...new Set([e.workMonth, ...e.calculationIds.map(id => monthById.get(id) ?? e.workMonth)])].sort();
+    const approvals = this.state.proposalHistory.filter(row => !month || proposalMonths(row).includes(month));
+    const outputs = this.state.exportHistory.filter(row => !month || outputMonths(row).includes(month));
+    const propTotal = approvals.length;
     const propPages = Math.max(1, Math.ceil(propTotal / this.pageSizes.proposal));
     if (this.state.proposalPage > propPages) this.state.proposalPage = propPages;
-    const propRows = this.state.proposalHistory.slice(
+    const propRows = approvals.slice(
       (this.state.proposalPage - 1) * this.pageSizes.proposal,
       this.state.proposalPage * this.pageSizes.proposal
     );
 
-    const expTotal = this.state.exportHistory.length;
+    const expTotal = outputs.length;
     const expPages = Math.max(1, Math.ceil(expTotal / this.pageSizes.export));
     if (this.state.exportPage > expPages) this.state.exportPage = expPages;
-    const expRows = this.state.exportHistory.slice(
+    const expRows = outputs.slice(
       (this.state.exportPage - 1) * this.pageSizes.export,
       this.state.exportPage * this.pageSizes.export
     );
@@ -503,8 +513,15 @@ export class AllowanceHistoryView {
               const cmtHtml = p.comment
                 ? `<div class="allowance-subtext">비고: ${esc(p.comment)}</div>`
                 : "";
-              details.set(`proposal:${p.id}`, { title: `${p.workMonth} 품의 백업 및 비고`, html: bkpHtml + cmtHtml });
-              return `<tr class="allowance-data-row" data-proposal-id="${esc(p.id)}"><td title="${esc(p.approvedAt)}">${esc(historyTime(p.approvedAt))}</td><td>${esc(p.workMonth)}</td><td class="text-right">${p.employeeCount}명 · ${p.calculationCount}건</td><td class="text-right">${esc(formatCurrency(regAmt))} / ${esc(formatCurrency(earlyAmt))}</td><td class="text-right font-bold">${esc(formatCurrency(p.totalAllowanceAmount))}</td><td><span class="allowance-badge badge-locked">${esc(p.outputFormat.toUpperCase())}</span></td><td>${esc(p.approvedByName || p.approvedBy)}</td><td><div class="allowance-history-rate"><span>${bkp ? "백업 기록 있음" : "백업 요약 없음"}${p.comment ? " · 비고 있음" : ""}</span><button type="button" class="allowance-btn secondary" data-history-detail="${esc(`proposal:${p.id}`)}">상세</button></div></td></tr>`;
+              const lines = p.previewSnapshot?.rows ?? [];
+              const payHistory = lines.length ? `<h3>지급 예정 내역</h3><p>실제 송금 여부는 급여 담당자에게 확인하세요.</p>
+                ${p.previewSnapshot.retirementReviewed ? "<p>결재자가 퇴사 예정자의 지급일과 제외 대상을 확인했습니다.</p>" : ""}
+                <table class="pay-grid"><thead><tr><th>직원 · 사번</th><th>근무일</th><th>지급 구분 · 예정일</th><th>금액</th></tr></thead>
+                <tbody>${lines.map(r => `<tr><td>${esc(r.employeeName)} · ${esc(r.employeeCode)}</td><td>${esc(r.workDate)}</td>
+                  <td>${esc(r.earlyPayoutDate || p.previewSnapshot.payoutFingerprint ? payoutLabel(r) : "정규 · 이전 기록")}</td>
+                  <td>${esc(formatCurrency(r.totalAllowanceAmount))}</td></tr>`).join("")}</tbody></table>` : "";
+              details.set(`proposal:${p.id}`, { title: `${proposalMonths(p).join(" · ")} 품의 백업 및 비고`, html: payHistory + bkpHtml + cmtHtml });
+              return `<tr class="allowance-data-row" data-proposal-id="${esc(p.id)}"><td title="${esc(p.approvedAt)}">${esc(historyTime(p.approvedAt))}</td><td>${esc(proposalMonths(p).join(" · "))}</td><td class="text-right">${p.employeeCount}명 · ${p.calculationCount}건</td><td class="text-right">${esc(formatCurrency(regAmt))} / ${esc(formatCurrency(earlyAmt))}</td><td class="text-right font-bold">${esc(formatCurrency(p.totalAllowanceAmount))}</td><td><span class="allowance-badge badge-locked">${esc(p.outputFormat.toUpperCase())}</span></td><td>${esc(p.approvedByName || p.approvedBy)}</td><td><div class="allowance-history-rate"><span>${bkp ? "백업 기록 있음" : "백업 요약 없음"}${p.comment ? " · 비고 있음" : ""}</span><button type="button" class="allowance-btn secondary" data-history-detail="${esc(`proposal:${p.id}`)}">상세</button></div></td></tr>`;
             })
             .join("");
 
@@ -546,8 +563,8 @@ export class AllowanceHistoryView {
                     </div>`
                 )
                 .join("");
-              details.set(`export:${e.id}`, { title: `${e.workMonth} 생성 문서 및 출력 안내`, html: warnHtml + jumpHtml + `<div class="allowance-file-list">${filesHtml}</div>` });
-              return `<tr class="allowance-data-row" data-export-id="${esc(e.id)}"><td title="${esc(e.exportedAt)}">${esc(historyTime(e.exportedAt))}</td><td>${esc(e.workMonth)}</td><td><span class="allowance-badge badge-locked">${esc(e.outputFormat.toUpperCase())}</span></td><td class="text-right">${e.employeeCount}명 · ${e.calculationCount}건</td><td class="text-right font-bold">${esc(formatCurrency(e.totalAllowanceAmount))}</td><td><div class="allowance-history-rate"><span>품의서 · 별첨 1 · 별첨 2${warnings.length ? ` · 직급 확인 ${warnings.length}명` : ""}</span><button type="button" class="allowance-btn secondary" data-history-detail="${esc(`export:${e.id}`)}" aria-label="생성 문서 3종 및 출력 안내 상세">문서 상세</button></div></td></tr>`;
+              details.set(`export:${e.id}`, { title: `${outputMonths(e).join(" · ")} 생성 문서 및 출력 안내`, html: warnHtml + jumpHtml + `<div class="allowance-file-list">${filesHtml}</div>` });
+              return `<tr class="allowance-data-row" data-export-id="${esc(e.id)}"><td title="${esc(e.exportedAt)}">${esc(historyTime(e.exportedAt))}</td><td>${esc(outputMonths(e).join(" · "))}</td><td><span class="allowance-badge badge-locked">${esc(e.outputFormat.toUpperCase())}</span></td><td class="text-right">${e.employeeCount}명 · ${e.calculationCount}건</td><td class="text-right font-bold">${esc(formatCurrency(e.totalAllowanceAmount))}</td><td><div class="allowance-history-rate"><span>품의서 · 별첨 1 · 별첨 2${warnings.length ? ` · 직급 확인 ${warnings.length}명` : ""}</span><button type="button" class="allowance-btn secondary" data-history-detail="${esc(`export:${e.id}`)}" aria-label="생성 문서 3종 및 출력 안내 상세">문서 상세</button></div></td></tr>`;
             })
             .join("");
 
@@ -585,7 +602,7 @@ export class AllowanceHistoryView {
         propTotal,
         page => {
           this.state.proposalPage = page;
-          this.renderExportsTab(targetEl);
+          this.renderExportsTab(targetEl, month);
         }
       );
     }
@@ -600,7 +617,7 @@ export class AllowanceHistoryView {
         expTotal,
         page => {
           this.state.exportPage = page;
-          this.renderExportsTab(targetEl);
+          this.renderExportsTab(targetEl, month);
         }
       );
     }
@@ -615,15 +632,22 @@ export class AllowanceHistoryView {
         this.bindCopyButtons(content);
         this.bindFolderButtons(content);
         this.bindJumpButtons(content);
+        const record = propRows.find(row => "proposal:" + row.id === button.dataset.historyDetail);
         const overlay = this.detailDialog.open({
           id: "allowance-history-detail-modal", title: detail.title, content,
           triggerElement: button,
-          buttons: [{ id: "btn-history-detail-close", label: "닫기", onClick: () => this.detailDialog.close() }],
+          buttons: [
+            ...(record && this.onReprint ? [{id:"btn-pay-reprint",label:"이 품의서와 별첨 다시 출력",onClick:() => {
+              this.detailDialog.close();
+              this.onReprint?.(record);
+            }}] : []),
+            { id: "btn-history-detail-close", label: "닫기", onClick: () => this.detailDialog.close() }
+          ],
         });
         overlay.classList.add("allowance-history-detail-overlay");
       });
     });
-    this.fitPages(targetEl, () => this.renderExportsTab(targetEl));
+    this.fitPages(targetEl, () => this.renderExportsTab(targetEl, month));
   }
 
   private bindFolderButtons(targetEl: HTMLElement): void {

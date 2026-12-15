@@ -14,6 +14,7 @@ import {
 } from "./schedule-plan-template-service";
 import { resolveMonthlyDocumentOutputPath } from "./document-layout-excel-render-service";
 import { getDocumentLayout } from "./document-layout-storage-service";
+import { distributionReference } from "./performance-distribution-service";
 
 const getRowNumber = (address: string) => Number(address.match(/\d+$/)?.[0] ?? 0);
 const CALENDAR_DEFAULT_FILL = "FFFFFFFF";
@@ -157,6 +158,7 @@ export const exportMonthlySchedulePlan = async (input: {
   const batch = new DocumentOutputBatch();
   try {
     await writeSchedulePlanWorkbook({
+      distributionReference: distributionReference(schedule),
       variant: layout.variant,
       outputPath: batch.stage(outputPath),
       updates: preview.updates,

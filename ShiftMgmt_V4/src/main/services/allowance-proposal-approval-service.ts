@@ -9,6 +9,7 @@ import type {
 } from "../../shared/domain/allowance-workflow";
 import { isLegacyUnknownCode } from "../../shared/domain/legacy-identity";
 import {
+  approvalsInProgress,
   listAllowanceCalculationsByIds,
   updateAllowanceCalculationStatus
 } from "./approved-allowance-calculation-service";
@@ -21,7 +22,7 @@ import { getSqliteDatabase, isSqliteStorageReady } from "./sqlite-storage-servic
 
 import { pendingProposalKey } from "./pending-proposal-documents";
 
-const approvalsInProgress = new Set<string>();
+
 
 interface AllowanceProposalApprovalRow {
   id: string;
@@ -87,6 +88,7 @@ export const listAllowanceProposalApprovalHistory = (): AllowanceProposalApprova
 };
 
 export const previewAllowanceProposalApproval = (input: {
+  payoutDate?: string;
   calculationIds: string[];
 }): BridgeResult<AllowanceProposalPreview> => {
   try {
@@ -230,7 +232,8 @@ const persistProposalApprovalResult = (input: {
   input.calculationIds.forEach((calculationId) => {
     updateAllowanceCalculationStatus({
       calculationId,
-      status: "proposal-approved"
+      status: "proposal-approved",
+      supplemental: input.record.previewSnapshot.rows.find(r => r.calculationId === calculationId)?.supplemental
     });
   });
 };
@@ -245,11 +248,11 @@ const buildProposalApprovalFailureMessage = (input: {
       : "";
 
   if (input.stage === "backup") {
-    return `품의 문서는 출력했지만 자동 백업을 완료하지 못했습니다. 운영 관리에서 백업 폴더를 확인한 뒤 같은 대상을 다시 승인해 주세요. 출력한 문서와 내용이 그대로면 기존 문서를 사용합니다.${detail}`;
+    return `품의 문서는 출력했지만 자동 백업을 완료하지 못했습니다. 생성된 파일이 남아 있을 수 있으므로 품의 이력과 출력 폴더를 먼저 확인하세요. 운영 관리에서 백업 폴더를 확인한 뒤 미결재 건만 다시 승인하세요. 출력한 문서와 내용이 그대로면 기존 문서를 사용합니다.${detail}`;
   }
 
   if (input.stage === "database-finalization") {
-    return `품의 문서 출력과 백업은 완료되었지만 DB 반영에 실패했습니다. 출력 문서와 백업 파일을 확인한 뒤 다시 시도해 주세요.${detail}`;
+    return `품의 문서 출력과 백업은 완료되었지만 DB 반영에 실패했습니다. 생성된 파일이 남아 있을 수 있으므로 품의 이력과 출력 폴더, 백업 파일을 먼저 확인하세요. 결재되지 않은 건만 다시 시도하세요.${detail}`;
   }
 
   if (input.error instanceof Error) {
@@ -295,9 +298,14 @@ export const approveAllowanceProposal = async (
       };
     }
 
-    const previewSnapshot = buildAllowanceProposalPreview({
-      calculationIds
-    });
+    const previewSnapshot = buildAllowanceProposalPreview({ calculationIds, payoutDate: input.payoutDate });
+    if ((input.payoutDate || input.payoutFingerprint) && input.payoutFingerprint !== previewSnapshot.payoutFingerprint) {
+      throw new Error("지급일 또는 품의 대상이 변경되었습니다. 다시 미리보기 하세요.");
+    }
+    if (previewSnapshot.retirementsToCheck?.length || previewSnapshot.rows.some(row => row.retirementDue && !row.earlyPayoutDate && !row.supplemental)) {
+      if (!input.retirementReviewed) throw new Error("퇴사 예정자의 지급일과 조기 지급 대상 누락 여부를 확인하세요.");
+      previewSnapshot.retirementReviewed = true;
+    }
     failureStage = "export";
     const exportResult = await exportAllowanceDocuments(
       {
@@ -324,6 +332,9 @@ export const approveAllowanceProposal = async (
     });
     failureStage = "database-finalization";
 
+    if (buildAllowanceProposalPreview({ calculationIds, payoutDate: input.payoutDate }).payoutFingerprint !== previewSnapshot.payoutFingerprint) {
+      throw new Error("출력 중 수당 또는 지급일이 변경되어 결재가 취소되었습니다.");
+    }
     persistProposalApprovalResult({
       record,
       calculationIds

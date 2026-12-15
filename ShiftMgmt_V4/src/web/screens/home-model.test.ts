@@ -587,6 +587,13 @@ describe("home-model", () => {
     expect(res.completedSteps).toBe(3);
     expect(res.ratioPercent).toBe(100);
     expect(res.label).toBe("월 정산 3/3 단계");
+    const extra = {...calcApproved,id:"calc-2",siteName:"다른 근무지"};
+    const split = {calculationResults:[calcApproved,extra],proposalApprovals:[app],documentExports:[doc],scheduleMonth:"2026-09"};
+    expect(calculateSettlementProgress(split).completedSteps).toBe(1);
+    split.proposalApprovals.push({...app,id:"app-2",calculationIds:[extra.id],exportRecordId:"doc-2"});
+    expect(calculateSettlementProgress(split).completedSteps).toBe(2);
+    split.documentExports.push({...doc,id:"doc-2",calculationIds:[extra.id]});
+    expect(calculateSettlementProgress(split).completedSteps).toBe(3);
   });
 
   // 10. N6 & N7: 할 일 생성 및 권한 격리 (동기화 오류 문구, 비admin 감시 중단 배제)

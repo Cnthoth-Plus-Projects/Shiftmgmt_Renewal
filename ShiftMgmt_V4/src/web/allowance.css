@@ -499,6 +499,18 @@ body:has(#allowance-screen-root) .page-content,
   color: #64748b;
 }
 
+/* 페이지 수가 9↔10으로 바뀌어도 버튼 너비가 표 높이와 페이지 수를 다시 바꾸지 않게 한다. */
+#allowance-table-footer .pagination-controls {
+  flex: 0 0 420px;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+/* 공통 표 정렬이 셀을 감싼 뒤에도 처음 측정한 배지와 근무지 행 높이를 유지한다. */
+#allowance-tbody .app-table-cell-content .allowance-badge,
+#allowance-tbody .app-table-cell-content .allowance-group-title-wrap { display: inline-flex; }
+#allowance-tbody .app-table-cell-content .allowance-group-inner { display: flex; }
+
 /* 5. 우측 상세 패널 카드 (380px 고정 폭) */
 .allowance-right-col {
   display: flex;
@@ -935,3 +947,81 @@ body:has(#allowance-screen-root) .page-content,
   .proposal-start-guide { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
   .proposal-start-guide .proposal-next-action { grid-column: 1; grid-row: auto; border: 0; padding: 0; }
 }
+
+#home-month-close, #btn-allowance-close-check {
+  margin-left: auto; background: var(--accent-subtle); border: 1px solid var(--accent);
+  color: var(--accent); font-weight: 700; border-radius: 8px; padding: 6px 11px;
+}
+.close-check { color: var(--text); font-size: 14px; line-height: 1.5; }
+.close-check-controls, .close-check-summary, .close-check-step, .close-check-state {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.close-check-controls label { display: flex; align-items: center; gap: 6px; font-weight: 650; }
+.close-check-controls label:last-child { margin-left: auto; }
+.close-check-controls input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+.close-check-controls input[type=month] { color: inherit; background: var(--surface); padding: 7px 10px; font: inherit; border: 1px solid var(--line); border-radius: 8px; }
+.close-check-summary, .close-check-hint { margin: 12px 0; }
+.close-check-summary { border-radius: 10px; background: var(--accent-subtle); padding: 10px 14px; gap: 8px 20px; }
+.close-check-summary strong { margin-right: auto; font-size: 16px; }
+.close-check-list { max-height: min(50vh, 530px); overflow-y: auto; }
+.close-check-site, .close-check-list > .close-check-step {
+  border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px;
+}
+.close-check-site summary {
+  cursor: pointer; padding: 12px 14px; display: grid; align-items: center;
+  grid-template-columns: 16px minmax(120px,1fr) 1fr minmax(180px,auto); gap: 10px; overflow-wrap: anywhere;
+}
+.close-check-site summary::before { content: "›"; font-size: 20px; color: var(--accent); text-align: center; }
+.close-check-site[open] summary::before { transform: rotate(90deg); }
+.close-check-site summary strong { font-size: 15px; }
+.close-check-site summary span:last-child { padding: 4px 9px; font-weight: 650; text-align: center; border-radius: 7px; }
+.close-check-site .needs-check { background: #fff2dc; color: #893e06; }
+.close-check-site .checked { background: var(--accent-subtle); color: var(--accent); }
+.close-check-state { padding: 8px 14px; gap: 6px 18px; background: var(--accent-subtle); }
+.close-check-step { padding: 12px 14px; }
+.close-check-step + .close-check-step { border-top: 1px solid var(--line); }
+.close-check-step > div { flex: 1 1 320px; overflow-wrap: anywhere; }
+.close-check-step p, .close-check-hint { color: var(--text-sub); margin-bottom: 0; }
+.close-check-step p { margin-top: 3px; }
+.close-check-step button, #close-recheck { color: var(--accent); font-weight: 700; border: 1px solid var(--accent); }
+#home-month-close:hover, #btn-allowance-close-check:hover, .close-check-step button:hover, #close-recheck:hover { color: var(--surface); background: var(--accent); }
+@media (max-width: 760px) {
+  .close-check-site summary { grid-template-columns: 15px minmax(0,1fr); gap: 6px; }
+  .close-check-site summary span { grid-column: 2; text-align: left; }
+  .close-check-controls label:last-child { margin-left: 0; }
+}
+@media (max-height: 760px) {
+  .close-check-list { max-height: 41vh; }
+  #month-close .workforce-modal-body { padding-block: 12px; }
+}
+
+/* 급여일을 선택한 다음 해당 직원의 이번 지급 대상만 확인한다. */
+#allowance-payout-dialog .workforce-modal-box { width: min(1050px, 95vw); max-height: 92vh; }
+#allowance-payout-dialog .workforce-modal-body { padding: 14px 20px; }
+#allowance-payout-dialog .allowance-dialog-content { font-size: 14px; gap: 10px; }
+.payout-launch span, .pay-retire { color: #92400e; background: #fff1d6; border-radius: 5px; padding: 3px 6px; font-size: 12px; }
+.pay-retire { display: block; width: fit-content; margin-top: 3px; }
+.pay-tools, .pay-preview, .pay-confirm-box { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.pay-preview { justify-content: space-between; color: #193e81; font-size: 15px; }
+.pay-tools { align-items: flex-end; }
+.pay-tools label { display: grid; gap: 5px; color: #243957; font-weight: 600; }
+.pay-tools input { border: 1px solid #bbcce2; background: #fff; padding: 7px 10px; color: #172b4b; border-radius: 7px; font: inherit; min-height: 38px; }
+.pay-help, .pay-confirm-box p { margin: 0; line-height: 1.6; }
+.pay-scroll { max-height: 43vh; overflow: auto; border: 1px solid #dce5f0; border-radius: 8px; }
+.pay-grid { width: 100%; border-spacing: 0; text-align: left; font-size: 14px; color: #243957; line-height: 1.45; }
+.pay-grid th { position: sticky; top: 0; background: #eef4fc; color: #35537a; font-weight: 600; z-index: 1; }
+.pay-grid th, .pay-grid td { display: table-cell; white-space: normal; padding: 7px 10px; border-bottom: 1px solid #e5eaf2; vertical-align: middle; }
+#allowance-payout-dialog .pay-grid .app-table-cell-content { max-width: none; overflow: visible; white-space: normal; }
+#allowance-payout-dialog .pay-grid :is(.pay-line, .pay-retire) { display: block; white-space: normal; overflow-wrap: anywhere; }
+#allowance-payout-dialog .pay-grid td { scroll-margin-top: 40px; }
+.pay-grid input, #prop-retirement-check { width: 17px; height: 17px; vertical-align: middle; accent-color: #3656c2; }
+.pay-grid input:disabled { opacity: .4; }
+.pay-grid tr:has(input:checked) { background: #e4f3ff; }
+.pay-grid tr:hover { background: #f3f8ff; }
+.pay-grid .allowance-btn { min-height: 31px; padding: 4px 9px; margin: 2px; color: #1842a1; border-color: #bcccee; }
+.pay-summary { text-align: right; color: #173b85; font-weight: 700; font-size: 16px; }
+.pay-confirm-box, #payout-notice:not([hidden]) { padding: 10px 14px; border-radius: 8px; background: #fff5df; color: #7c4105; }
+.pay-confirm-box p { flex: 1 1 320px; }
+#payout-confirm:empty { display: none; }
+#allowance-proposal-dialog .workforce-modal-box { width: min(970px, 94vw); }
+#allowance-proposal-dialog .allowance-alert label { display: block; margin-top: 6px; font-weight: 600; }

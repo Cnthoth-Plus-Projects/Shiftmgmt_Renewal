@@ -1,3 +1,4 @@
+import { buildAllowanceProposalHtml, buildAllowanceAttachmentOneHtml, buildAllowanceAttachmentTwoHtml } from "./allowance-document-pdf-service";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -606,6 +607,69 @@ describe("allowance-document-export-service", () => {
     resetPreparedReturnedScheduleRoot(testRoot);
   });
 
+  it("11월 25일 지급하는 10월 정규·11월 조기분을 품의서와 별첨 세트에 근무일과 구분해 표시한다", async () => {
+    mkdirSync(testRoot, {recursive:true});
+    const date = "2026-11-25";
+    const rows = [
+      {...createProposalExportRowForTest({department:"서울동부통합관제운영센터",amount:45000}),workDate:"2026-10-12",employeeName:"정규대상"},
+      {...createProposalExportRowForTest({department:"가상B",amount:22500,earlyPayoutDate:date}),
+        workDate:"2026-11-12",employeeName:"퇴사대상",employeeCode:"E-002"}
+    ];
+    const data = {workMonth:"2026-10", rows, totalAllowanceAmount:67500,
+      regularTotalAllowanceAmount:45000, earlyPayoutTotalAllowanceAmount:22500, rateGuideEntries:[]};
+    const read = async (name:string, write: (outputPath:string) => Promise<void>) => {
+      const file = path.join(testRoot, name + ".xlsx");
+      await write(file);
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.readFile(file);
+      const sheet = book.worksheets[0];
+      expect(hasWorksheetText(sheet, date)).toBe(true);
+      expect(hasWorksheetText(sheet, "12월 퇴사자")).toBe(false);
+      return sheet;
+    };
+    const proposal = await read("proposal", outputPath => writeUpdatedProposalWorkbookForTest({...data,outputPath}));
+    expect(proposal.getCell("B24").text).toContain(date);
+    expect(proposal.getCell("B33").text).toContain("별첨2");
+    expect(proposal.getColumn("D").width).toBeGreaterThanOrEqual(19);
+    expect(proposal.getCell("D21").alignment.wrapText).toBe(true);
+    expect(proposal.getRow(21).height).toBeGreaterThanOrEqual(36);
+    expect(proposal.getCell("B32").text).toContain(date);
+    expect(proposal.getCell("C12").text).toContain("2026년 11월");
+    expect(["H22","H28","H30"].map(key => proposal.getCell(key).value)).toEqual([45000,22500,67500]);
+    const one = await read("one",outputPath => writeAttachmentOneWorkbookForTest({...data,outputPath}));
+    expect(one.getCell("G13").text).toContain("2026.11.12");
+    expect(one.getCell("G13").text).toContain("조기 " + date);
+    expect(one.getCell("G5").text).toContain("정규 " + date);
+    expect(["S7","S14","S15"].map(key => one.getCell(key).value)).toEqual([45000,22500,67500]);
+    expect(one.getCell("C15").text).toBe("총 합계");
+    expect(one.getColumn("G").width).toBeGreaterThanOrEqual(22);
+    expect(one.getCell("E5").alignment.wrapText).toBe(true);
+    expect(one.getCell("G13").alignment.wrapText).toBe(true);
+    expect(one.getRow(13).height).toBeGreaterThanOrEqual(38);
+    const two = await read("two",outputPath => writeAttachmentTwoWorkbookForTest({...data,outputPath}));
+    expect(hasWorksheetText(two, "조기 " + date)).toBe(true);
+    expect(hasWorksheetText(two,"정규 " + date)).toBe(true);
+    expect(two.getColumn("C").width).toBeGreaterThanOrEqual(23);
+    expect(two.getColumn("G").width).toBeGreaterThanOrEqual(22);
+    expect(two.getCell("C5").alignment.wrapText).toBe(true);
+    expect(two.getRow(5).height).toBeGreaterThanOrEqual(36);
+    expect(two.getCell("C5").alignment.horizontal).toBe("center");
+    expect(two.pageSetup.printTitlesRow).toBe("1:4");
+    expect(two.getCell("E9").value).toBe(67500);
+    expect(two.getCell("E9").numFmt).toBe(two.getCell("G9").numFmt);
+    const pdf = {...data, brandLogoDataUrl:null, formatDate:(s:string)=>s,formatMonthLabel:(s:string)=>s,
+      formatCurrencyLabel:(n:number)=>String(n),formatHoursLabel:(n:number)=>String(n),
+      formatProposalDateRange:(s:string)=>s,formatNextPayrollMonthLabel:()=>"12월",
+      summaryCategoryOrder:{overtime:1,substitute:2,legalHoliday:3}, holidayNamesByDate:new Map<string,string>(),
+      allowanceAxisLabels:{base:"기본",overtime:"연장",night:"야간"}};
+    for (const html of [buildAllowanceProposalHtml(pdf),buildAllowanceAttachmentOneHtml(pdf),buildAllowanceAttachmentTwoHtml(pdf)]) {
+      expect(html).toContain(date);
+      expect(html).not.toContain("12월 퇴사자");
+      expect(html).not.toContain("12월 급여일");
+      expect(html).toContain("22500");
+    }
+  });
+
   it("should resolve standard monthly output paths for pdf exports", () => {
     const outputRoot = path.resolve(testRoot, "pdf-root");
 
@@ -794,6 +858,7 @@ describe("allowance-document-export-service", () => {
 
       const { worksheet, merges } = await readWorkbookMerges(outputPath);
       const label = `정규 ${regularRowCount}행 / 조기 ${earlyRowCount}행`;
+      if (regularRowCount + earlyRowCount > 10) expect(worksheet?.pageSetup.printTitlesRow, label).toBe("1:4");
       const renderedRegular = Math.max(regularRowCount, 1);
       const renderedEarly = Math.max(earlyRowCount, 1);
 

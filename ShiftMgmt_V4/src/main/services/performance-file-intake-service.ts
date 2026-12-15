@@ -183,15 +183,19 @@ const hasRejectedAllowanceCalculationForApprovedDetail = (detail: PerformanceFil
       getLatestAllowanceCalculationByApprovalId(approval.id)?.status === "rejected"
   );
 
-const listFilesRecursive = async (directoryPath: string): Promise<string[]> => {
-  const entries = await readdir(directoryPath, { withFileTypes: true }).catch(() => []);
+const listFilesRecursive = async (directoryPath: string, onReadError?: () => void): Promise<string[]> => {
+  const entries = await readdir(directoryPath, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    // Year/month subdirectories are optional. A permission or I/O error is not an empty month.
+    if (error.code !== "ENOENT") onReadError?.();
+    return [];
+  });
   const files: string[] = [];
 
   for (const entry of entries) {
     const resolvedPath = path.resolve(directoryPath, entry.name);
 
     if (entry.isDirectory()) {
-      files.push(...(await listFilesRecursive(resolvedPath)));
+      files.push(...(await listFilesRecursive(resolvedPath, onReadError)));
       continue;
     }
 
@@ -203,8 +207,11 @@ const listFilesRecursive = async (directoryPath: string): Promise<string[]> => {
   return files;
 };
 
-const listDirectFiles = async (directoryPath: string): Promise<string[]> => {
-  const entries = await readdir(directoryPath, { withFileTypes: true }).catch(() => []);
+const listDirectFiles = async (directoryPath: string, onReadError?: () => void): Promise<string[]> => {
+  const entries = await readdir(directoryPath, { withFileTypes: true }).catch(() => {
+    onReadError?.();
+    return [];
+  });
 
   return entries
     .filter((entry) => entry.isFile())
@@ -233,9 +240,10 @@ const sortPendingFilePaths = (rootDir: string, filePaths: string[]) =>
     return rightMonth.localeCompare(leftMonth) || left.localeCompare(right, "ko");
   });
 
-const listPendingPerformanceFilePaths = async (input: {
+export const listPendingPerformanceFilePaths = async (input: {
   pendingDir: string;
   scheduleMonth?: string;
+  onReadError?: () => void;
 }) => {
   const monthParts = splitScheduleMonth(input.scheduleMonth);
 
@@ -243,9 +251,9 @@ const listPendingPerformanceFilePaths = async (input: {
     const yearDirectory = path.join(input.pendingDir, `${monthParts.year}년`);
     const monthDirectories = new Set([`${monthParts.month}월`, `${monthParts.monthNumber}월`]);
     const monthFiles = (await Promise.all(
-      [...monthDirectories].map(folder => listFilesRecursive(path.join(yearDirectory, folder)))
+      [...monthDirectories].map(folder => listFilesRecursive(path.join(yearDirectory, folder), input.onReadError))
     )).flat();
-    const rootFiles = await listDirectFiles(input.pendingDir);
+    const rootFiles = await listDirectFiles(input.pendingDir, input.onReadError);
     const filePaths = createUniqueFileList([...monthFiles, ...rootFiles])
       .filter(isSupportedPerformanceFile)
       .filter(filePath => {
@@ -319,7 +327,7 @@ const canReuseStoredDetail = (detail: PerformanceFileDetail, fileStats: Stats) =
       return false;
     }
     if (detail.templateKind === "schedule-plan" &&
-      detail.intakeReview?.key !== getReturnCalendar(detail.scheduleMonth).key) return false;
+      (!detail.intakeReview?.roster || detail.intakeReview.key !== getReturnCalendar(detail.scheduleMonth).key)) return false;
     const currentFingerprint = getMonthPolicyFingerprint(detail.scheduleMonth);
     if (!currentFingerprint || detail.policyContextFingerprint !== currentFingerprint) {
       return false;

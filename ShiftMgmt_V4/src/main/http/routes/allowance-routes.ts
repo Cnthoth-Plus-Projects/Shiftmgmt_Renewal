@@ -16,6 +16,7 @@ import {
 import { exportAllowanceDocuments } from "../../services/allowance-document-export-service";
 import { listStoredAllowanceDocumentExports } from "../../services/allowance-document-export-history-service";
 import { openAllowanceDocumentFolder } from "../../services/allowance-document-folder-service";
+import { getMonthCloseCheck } from "../../services/month-close-service";
 import { previewAllowanceCalculation } from "../../services/allowance-preview-service";
 import {
   approveAllowanceProposal,
@@ -77,6 +78,9 @@ export const registerAllowanceRoutes = (
   registry.register("allowance:list-results", () =>
     createIpcSuccess(listApprovedAllowanceCalculationResults()),
   );
+  registry.register("allowance:month-close-check", async (args, context) =>
+    createIpcSuccess(await getMonthCloseCheck(args[0], context.dataDir))
+  );
 
   // 3. allowance:list-history
   registry.register("allowance:list-history", () =>
@@ -92,7 +96,7 @@ export const registerAllowanceRoutes = (
         actionType: "allowance-early-payout",
         routeKey: "allowance",
         routeLabel: "수당 관리",
-        details: "선지급 지정",
+        details: `지급일 조정 ${input.targets?.length ?? 1}건 · ${input.earlyPayoutDate || "정규 지급 복귀"}`,
       }),
     });
   });

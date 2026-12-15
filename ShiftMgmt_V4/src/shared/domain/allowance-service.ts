@@ -48,6 +48,9 @@ export interface AllowanceCalculationResultRecord {
   rateVersionLabel: string;
   status: AllowanceCalculationStatus;
   earlyPayoutDate?: string;
+  /** Read-only hints derived from employment history and previously closed rows. */
+  retirementDue?: string;
+  supplemental?: boolean;
   signature: string;
   snapshot: AllowanceCalculationSnapshot;
 }

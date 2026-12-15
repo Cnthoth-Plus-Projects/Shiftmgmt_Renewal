@@ -828,17 +828,17 @@ describe("operations-routes", () => {
         expect(response.result.body).toMatchObject({ok:false,errorCode:"AUTH_FORBIDDEN"});
       }
     });
-    it("verifies the 125-contract aggregate registration", () => {
+    it("verifies the 126-contract aggregate registration", () => {
       const { sessionManager } = setupTestEnv();
       const registry = assembleRoutes(sessionManager);
 
-      expect(CHANNEL_CONTRACTS).toHaveLength(125);
+      expect(CHANNEL_CONTRACTS).toHaveLength(126);
       expect(CORE_CHANNELS).toHaveLength(17);
       expect(OPERATIONS_CHANNELS).toHaveLength(43);
 
       const registered = registry.getRegisteredChannels();
-      expect(registered).toHaveLength(125);
-      expect(new Set(registered).size).toBe(125);
+      expect(registered).toHaveLength(126);
+      expect(new Set(registered).size).toBe(126);
       expect(registry.has("allowance:open-document-folder")).toBe(true);
 
       for (const channel of CORE_CHANNELS) {

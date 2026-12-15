@@ -1,3 +1,5 @@
+import { PayoutDialog } from "./allowance-payout";
+import { payday, regularPayday, payoutGroups } from "../../shared/domain/allowance-payout";
 import type { AuthSession } from "../../shared/domain/model";
 import { canPerformAction } from "../../shared/domain/authorization";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
@@ -28,8 +30,10 @@ import { AllowanceHistoryView } from "./allowance-history";
 
 import { guideButton, guideDetails, guidePanel, guideSteps, type OpenWorkflow, type WorkflowTarget } from "./workflow-guide";
 import { getSeoulMonthContext } from "./home-model";
+import { MonthCloseDialog } from "./month-close";
 
 export interface AllowanceScreenOptions {
+  documentMonth?: string;
   guide?: Extract<WorkflowTarget, {menu: "allowance-calc"}>;
   onOpenWorkflow?: OpenWorkflow;
   container: HTMLElement;
@@ -40,6 +44,9 @@ export interface AllowanceScreenOptions {
 }
 
 export class AllowanceScreen {
+  private payout = new PayoutDialog();
+  private monthClose = new MonthCloseDialog();
+  private documentMonth?: string;
   private container: HTMLElement;
   private session: AuthSession;
   private onSessionExpired?: () => void;
@@ -102,7 +109,9 @@ export class AllowanceScreen {
         : undefined
     );
     this.fromHome = Boolean(options.guide?.fromHome);
+    this.documentMonth = options.documentMonth;
     if (options.guide) {
+      this.filter.siteName = options.guide.siteName ?? "all";
       this.filter.workMonth = this.filter.scheduleMonth = options.guide.month;
       this.filter.status = this.filter.statusFilter = options.guide.status;
       this.initialMonthResolved = true;
@@ -141,14 +150,16 @@ export class AllowanceScreen {
 
     this.actionManager = new AllowanceActionManager(this.bridge);
     this.proposalManager = new AllowanceProposalManager(this.bridge);
+    this.historyView.onReprint = record => void this.reprintProposal(record);
     this.historyView.setOnNavigateCalculation(calcId => this.handleNavigateToCalculation(calcId));
   }
 
   public isBusy(): boolean {
-    return this.actionManager.getBusy() || this.proposalManager.getBusy();
+    return this.payout.busy || this.actionManager.getBusy() || this.proposalManager.getBusy();
   }
 
   private closeOwnedDialogs(): void {
+    if (!this.payout.busy) this.payout.close();
     this.historyView.deactivate();
     if (!this.actionManager.getBusy()) {
       this.actionManager.closeAll();
@@ -434,6 +445,15 @@ export class AllowanceScreen {
         this.updateScreen();
       },
       onRefresh: () => void this.loadData(true),
+      onCheckMonth: () => {
+        if (this.isBusy() || !this.openWorkflow) return;
+        const month = this.activeTab === "exports" || this.activeTab === "proposals"
+          ? this.documentMonth ?? this.filter.workMonth : this.filter.workMonth;
+        this.monthClose.open(month, this.openWorkflow, this.onSessionExpired);
+      },
+      onOpenPayout: () => void this.openPayout(),
+      retirementCount: new Set(this.allRows.filter(r => r.status === "approved" && r.retirementDue &&
+        !r.earlyPayoutDate && !r.supplemental).map(r => r.employeeCode)).size,
       onOpenProposalModal: () => void this.handleOpenProposalModal(),
       onBatchApprove: () => void this.handleBatchApprove(),
       onBatchReject: () => void this.handleBatchReject(),
@@ -444,15 +464,19 @@ export class AllowanceScreen {
     guideMount.replaceChildren();
     if (this.activeTab === "results" || this.activeTab === "overview") {
       this.historyView.deactivate();
-      this.renderResultsTab(bodyContainer, filtered);
+      // Keep the measured page height stable while selecting rows.
       if (this.hasInitialRender && !this.loadError) this.renderResultsGuide(guideMount, filtered);
+      this.renderResultsTab(bodyContainer, filtered);
     } else if (this.activeTab === "calculations") {
       this.historyView.renderCalculationsTab(bodyContainer);
     } else if (this.activeTab === "reviews" || this.activeTab === "history") {
       this.historyView.renderReviewsTab(bodyContainer);
     } else if (this.activeTab === "exports" || this.activeTab === "proposals") {
-      this.historyView.renderExportsTab(bodyContainer);
-      if (this.hasInitialRender && !this.loadError && !this.secondaryErrorMessage) {
+      this.historyView.renderExportsTab(bodyContainer, this.documentMonth);
+      if (this.documentMonth) {
+        guidePanel(guideMount, this.documentMonth + " 품의 및 출력 이력만 표시합니다.",
+          guideButton("전체 이력 보기", () => { this.documentMonth = undefined; this.updateScreen(); }));
+      } else if (this.hasInitialRender && !this.loadError && !this.secondaryErrorMessage) {
         this.renderFirstProposalGuide(guideMount, canReview);
       }
     }
@@ -528,7 +552,8 @@ export class AllowanceScreen {
     const selectedMonths = [...new Set(this.allRows.filter(row => this.checkedRowIds.has(row.id)).map(row => row.workDate.slice(0, 7)))];
     const search = this.filter.searchQuery || this.filter.siteName !== "all" || this.filter.workType !== "all" || this.filter.payoutType !== "all";
     if (selectedMonths.length > 1) {
-      guidePanel(mount, "선택한 수당의 근무월이 서로 다릅니다. 품의할 한 달을 누르고 그 달의 항목을 다시 선택하세요.",
+      guidePanel(mount, "근무월이 다른 수당은 지급일이 같을 때 함께 품의할 수 있습니다. 지급일 조정에서 날짜를 확인하세요.",
+        guideButton("지급일 조정", () => void this.openPayout()),
         ...selectedMonths.sort().map(m => guideButton(`${m}만 골라 다시 선택`, () => this.showMonthResults(m, "approved"))));
     } else if (!filtered.length) {
       if (search) {
@@ -546,7 +571,7 @@ export class AllowanceScreen {
     } else if (this.filter.status === "approved") {
       const canReview = canPerformAction(this.session.role, "allowance-approval");
       guidePanel(mount, canReview ? "품의할 수당의 왼쪽 선택 칸을 누르고 ‘품의서 미리보기’를 여세요. 월·인원·금액을 확인한 뒤에만 결재하세요." : "품의 대상의 근무월·금액을 확인할 수 있습니다. 결재가 필요하면 승인 담당자나 관리자에게 요청해 주세요.");
-    } else if (monthRows.some(row => row.status === "approved") && !this.checkedRowIds.size) {
+    } else if (monthRows.some(row => row.status === "approved")) {
       guidePanel(mount, `${month}에 검토 승인을 마친 수당이 있습니다.`,
         guideButton("이 달 품의 대상 보기", () => this.showMonthResults(month, "approved")));
     }
@@ -750,6 +775,7 @@ export class AllowanceScreen {
     actionName: string;
     requireReviewRole?: boolean;
     blockLocked?: boolean;
+    allowSamePayday?: boolean;
   }): Promise<AllowanceCalculationResultRecord[] | null> {
     if (options.requireReviewRole && !canPerformAction(this.session.role, "allowance-approval")) {
       await this.actionManager.promptNotice(
@@ -781,10 +807,10 @@ export class AllowanceScreen {
       }
     }
     const months = Array.from(new Set(targets.map(r => r.workDate.slice(0, 7))));
-    if (months.length > 1) {
+    if (months.length > 1 && !(options.allowSamePayday && targets.every(row => payday(row) === payday(targets[0])))) {
       await this.actionManager.promptNotice(
         "근무월 불일치",
-        `서로 다른 근무월(${months.join(", ")})의 항목이 함께 선택되었습니다. 동일한 근무월 항목만 처리할 수 있습니다.`
+        `서로 다른 근무월(${months.join(", ")})이 함께 선택되었습니다. ${options.allowSamePayday ? "지급일 조정에서 같은 날 지급할 건을 선택하세요." : "같은 근무월만 선택하세요."}`
       );
       return null;
     }
@@ -859,7 +885,7 @@ export class AllowanceScreen {
     const targets = await this.validateBatchSelection({
       emptyTitle: "선택 항목 없음",
       emptyMsg: "문서를 출력할 수당 산출 항목을 먼저 체크해 주십시오.",
-      actionName: "수당 문서 출력",
+      actionName: "수당 문서 출력", allowSamePayday: true,
     });
     if (!targets) return;
 
@@ -908,12 +934,63 @@ export class AllowanceScreen {
     const checkedRows = await this.validateBatchSelection({
       emptyTitle: "품의 대상 없음",
       emptyMsg: "품의를 진행할 수당 산출 내역을 먼저 체크해 주십시오.",
-      actionName: "품의 미리보기",
+      actionName: "품의 미리보기", allowSamePayday: true,
     });
     if (!checkedRows) return;
 
+    await this.previewPayout(checkedRows);
+  }
+
+  private async reprintProposal(record: AllowanceProposalApprovalRecord): Promise<void> {
+    if (this.isDestroyed || this.isBusy()) return;
+    const selected = new Map(record.previewSnapshot?.rows?.map(row => [row.calculationId, row]));
+    const targets = this.allRows.filter(row => selected.has(row.id));
+    if (!targets.length || targets.length !== record.calculationCount ||
+        record.calculationIds.some(id => !selected.has(id)) || targets.some(row => {
+          const original = selected.get(row.id)!;
+          return row.status !== "proposal-approved" || original.earlyPayoutDate !== row.earlyPayoutDate ||
+            original.workDate !== row.workDate || original.employeeCode !== row.employeeCode ||
+            original.totalAllowanceAmount !== row.snapshot.totalAllowanceAmount;
+        })) {
+      await this.actionManager.promptNotice("재출력 전 확인", "결재 당시와 현재 내역이 다릅니다. 문서 상세에서 원본 파일을 확인하세요.");
+      return;
+    }
+    await this.actionManager.promptExportDocuments(targets, async exported => {
+      this.historyView.recordExportWarnings(exported.id, exported.rankMissingEmployeeNames);
+      await this.loadData(true);
+    });
+  }
+
+  private async openPayout(initialDate?: string): Promise<void> {
+    if (this.isDestroyed || this.isBusy()) return;
+    await this.loadData(true);
+    if (this.isDestroyed || this.isBusy()) return;
+    if (this.loadError || this.secondaryErrorMessage) {
+      await this.actionManager.promptNotice("지급일 확인 불가", this.loadError || this.secondaryErrorMessage || "새로고침해 주세요.");
+      return;
+    }
+    const month = this.documentMonth || this.filter.workMonth || getSeoulMonthContext().yearMonth;
+    const groups = payoutGroups(this.allRows);
+    const candidate = groups.find(g => g.suggested && g.month === month) ?? groups.find(g => g.suggested);
+    const scheduled = this.allRows.find(r => r.status === "approved" && r.earlyPayoutDate && r.workDate.startsWith(month));
+    this.payout.open({
+      initialDate: initialDate || (candidate ? candidate.month + "-25" : scheduled?.earlyPayoutDate || regularPayday(month)),
+      rows: this.allRows, bridge: this.bridge,
+      reload: async () => {
+        await this.loadData(true);
+        if (this.loadError || this.secondaryErrorMessage) throw new Error("지급 내역 조회 실패");
+        return this.allRows;
+      },
+      preview: (selected, date) => void this.previewPayout(selected, date)
+    });
+  }
+
+  private async previewPayout(checkedRows: AllowanceCalculationResultRecord[], date?: string): Promise<void> {
+    const retiring = checkedRows.find(r => r.retirementDue && !r.earlyPayoutDate && !r.supplemental);
     await this.proposalManager.show({
       workMonth: checkedRows[0].workDate.slice(0, 7),
+      payoutDate: date,
+      onAdjust: () => void this.openPayout(retiring ? retiring.workDate.slice(0, 7) + "-25" : date || payday(checkedRows[0])),
       initialTargets: checkedRows,
       latestAllRowsProvider: () => this.allRows,
       canReview: canPerformAction(this.session.role, "allowance-approval"),
@@ -927,6 +1004,8 @@ export class AllowanceScreen {
   }
 
   public destroy(): void {
+    this.payout.close();
+    this.monthClose.close();
     if (this.isDestroyed) return;
     this.isDestroyed = true;
 

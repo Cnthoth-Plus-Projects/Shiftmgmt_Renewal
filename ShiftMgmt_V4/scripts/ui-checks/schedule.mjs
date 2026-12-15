@@ -1,4 +1,4 @@
-// 근무표 생성·조회·엑셀·게시 UI 검증 및 E2E 자동화 러너 (S01~S17, N01~N12)
+// 근무표 생성·조회·엑셀·게시 UI 검증 및 E2E 자동화 러너 (S01~S19, N01~N12)
 import assert from "node:assert/strict";
 import os from "node:os";
 import fs from "node:fs";
@@ -48,7 +48,7 @@ fs.mkdirSync(userDataDir, { recursive: true });
 const resourcesDir = path.join(os.tmpdir(), "shiftmgmt-sched-res-" + crypto.randomUUID().replace(/-/g, "").slice(0, 10));
 fs.mkdirSync(resourcesDir, { recursive: true });
 
-const plannedScenarios = Array.from({ length: 18 }, (_, i) => `S${String(i + 1).padStart(2, "0")}`).filter(
+const plannedScenarios = Array.from({ length: 19 }, (_, i) => `S${String(i + 1).padStart(2, "0")}`).filter(
   (id) => !focusIDs.size || focusIDs.has(id),
 );
 const completedScenarios = [];
@@ -605,6 +605,138 @@ async function main() {
     for (let i = 0; i < sourceMap.sources.length; i++) assert.equal(fs.readFileSync(path.resolve(path.dirname(sourceMapPath), sourceMap.sources[i]),'utf8'), sourceMap.sourcesContent[i], `sourceMap ${sourceMap.sources[i]}`);
     const actualExports = take(await api('listSchedulePlanExports'), 'all real files'); for (const record of actualExports) { assert(fs.existsSync(record.outputPath)); if (record.publishedPath) assert(fs.existsSync(record.publishedPath)); }
     proof.sourceBinding = { servedSha256: hash(await response.body()), sourceMapSources: sourceMap.sources.length, actualFiles: actualExports.length };
+    await run("S19",async()=>{
+      await page.setViewportSize({width:1366,height:768});
+      await calendarTarget(seedResult.mainScheduleId);
+      const before=take(await api("listMonthlySchedules"),"before simulation");
+      const exportsBefore=take(await api("listSchedulePlanExports"),"exports before simulation");
+      const sim=page.locator("#schedule-simulation"), pop=page.locator("dialog.sim-popup[open]");
+      const tool=name=>sim.locator('[data-sim="'+name+'"]').first();
+      const open=async()=>{
+        await page.click("#btn-schedule-simulate");
+        await tool("plans").waitFor({timeout:10000});
+        assert.equal(await sim.locator("button.sim-worker").count(),56);
+      };
+      const closePopup=async()=>{
+        await pop.locator('header [data-sim="back"]').click();
+        await pop.waitFor({state:"hidden"});
+      };
+      const section=i=>pop.locator('[data-panel="'+i+'"]').click();
+      const snap=label=>page.screenshot({path:path.join(capturesDir,"S19-"+label+".png")});
+      await open();
+      assert.match(await tool("cost").innerText(),/확인 필요/);
+      await tool("close").click();
+      const regular=take(await api("listEmployees"),"people").filter(e=>seedResult.mainEmployeeIds.includes(e.id)&&e.employmentType!=="BP");
+      assert.equal(regular.length,44);
+      for(const emp of regular) take(await api("saveEmployeeWageRate",{employeeId:emp.id,hourlyRate:12000,effectiveFrom:"2025-01-01"}),"test wage");
+      await open();
+      assert.match(await tool("cost").innerText(),/변동 없음/);
+      const calendar=sim.locator(".sim-board");
+      const original=await calendar.innerText();
+      const add=async (end,expected)=>{
+        const block=calendar.locator('[data-day="2026-05-06"] .sim-D[title*="EMP004"]');
+        await block.click();
+        await tool("add").click();
+        await pop.locator("#sim-end").fill(end);
+        await pop.locator("#sim-start").fill("19:00");
+        const preview=await pop.locator(".sim-effect").innerText();
+        assert(preview.includes("예상 인건비")&&preview.includes(expected),preview);
+        await pop.locator('[data-sim="change"]').click();
+        assert((await tool("cost").innerText()).includes(expected));
+      };
+      const store=async(i,name)=>{
+        await tool("plans").click();
+        await section(3);
+        await pop.locator('[data-title="'+i+'"]').fill(name);
+        await pop.locator('[data-store="'+i+'"]').click();
+        await pop.waitFor({state:"hidden",timeout:5000});
+      };
+      await add("21:00","+36,000원");
+      await store(0,"연장 두 시간");
+      await tool("undo").click();
+      assert.equal(await calendar.innerText(),original);
+      await add("20:00","+18,000원");
+      await store(1,"연장 한 시간");
+      const current=await calendar.innerText();
+      const started=Date.now();
+      await tool("cost").click();
+      const summary=pop.locator(".sim-compare-summary");
+      await summary.waitFor();
+      const compareMs=Date.now()-started;
+      assert.equal(await pop.locator("#sim-reference option").count(),4);
+      await pop.locator("#sim-reference").selectOption("2");
+      await pop.locator("#sim-candidate").selectOption("3");
+      assert((await summary.innerText()).includes("-18,000원"));
+      assert((await summary.innerText()).includes("−1시간"));
+      await pop.locator("#sim-reference").selectOption("3");
+      assert.equal(await pop.locator("#sim-candidate").inputValue(),"2");
+      assert((await summary.innerText()).includes("+18,000원"));
+      await pop.locator("#sim-reference").selectOption("2");
+      assert.equal(await pop.locator("#sim-candidate").inputValue(),"3");
+      await snap("plans");
+      const sizes=[];
+      for (const size of [{width:1366,height:768},{width:900,height:700}]) {
+        await page.setViewportSize(size);
+        const bounds=await pop.evaluate(el=>{
+          const r=el.getBoundingClientRect(),c=el.querySelector(".sim-content");
+          return {centerX:Math.abs(r.left+r.right-innerWidth),centerY:Math.abs(r.top+r.bottom-innerHeight),
+            overflow:c.scrollWidth-c.clientWidth,top:r.top,bottom:innerHeight-r.bottom};
+        });
+        assert(bounds.top>0&&bounds.bottom>0&&bounds.overflow<=1&&bounds.centerX<3&&bounds.centerY<3,JSON.stringify(bounds));
+        sizes.push({...size,...bounds});
+      }
+      await section(1);
+      const person=pop.locator("tbody tr").filter({hasText:"EMP004"});
+      assert.equal(await pop.locator("tbody tr").count(),56);
+      assert.equal(await pop.locator("tbody tr.is-target").count(),1);
+      assert((await pop.locator("tbody tr").first().innerText()).includes("EMP004"));
+      assert((await person.innerText()).includes("-18,000원"));
+      await person.scrollIntoViewIfNeeded();
+      await snap("people");
+      await section(2);
+      assert.equal(await pop.locator("tbody tr").count(),56);
+      const high=await pop.locator(".sim-above").count();
+      assert(high>0);
+      await snap("balance");
+      await closePopup();
+      assert.equal(await calendar.innerText(),current,"comparison must not load an alternative");
+      await tool("history").click();
+      await pop.locator("#sim-history-search").fill("일치하지않는이름");
+      assert.match(await pop.locator(".sim-history-count").innerText(),/결과 0건/);
+      await pop.locator("[data-reset-history]").click();
+      await pop.locator("#sim-history-search").fill("emp004");
+      await pop.locator("#sim-history-date").selectOption("2026-05-06");
+      await pop.locator("#sim-history-kind").selectOption("추가근무");
+      await pop.locator("#sim-history-source").selectOption("이번 편집");
+      assert.equal(await pop.locator("[data-point]").count(),1);
+      await snap("history");
+      await pop.locator("[data-point]").click();
+      assert.match(await sim.locator("button.sim-worker[aria-pressed=true] span").first().getAttribute("title"),/EMP004/);
+      assert.equal(await page.locator(":focus").getAttribute("data-date"),"2026-05-06");
+      await page.setViewportSize({width:1366,height:768});
+      await tool("close").click();
+      await open();
+      assert.equal(await calendar.innerText(),original,"opening again must use original");
+      await tool("plans").click();
+      await section(3);
+      assert.equal(await pop.locator('[data-title="0"]').inputValue(),"연장 두 시간");
+      await pop.locator('[data-load="0"]').click();
+      assert.match(await tool("cost").innerText(),/\+36,000원/);
+      await snap("calendar");
+      const file=await Promise.all([page.waitForEvent("download",{timeout:30000}),tool("pdf").click()]).then(v=>v[0]);
+      const pdf=path.join(resolvedOut,"simulation.pdf");
+      await file.saveAs(pdf);
+      const bytes=fs.readFileSync(pdf);
+      assert.equal(bytes.subarray(0,5).toString(),"%PDF-");
+      await tool("close").click();
+      assert.deepEqual(take(await api("listMonthlySchedules"),"after simulation"),before);
+      assert.deepEqual(take(await api("listSchedulePlanExports"),"after simulation export"),exportsBefore);
+      const css=await page.request.get(targetUrl+"web/schedule-simulation.css");
+      const cssSha256=hash(await css.body());
+      assert.equal(cssSha256,hash(fs.readFileSync(path.join(repoRoot,"dist/browser/web/schedule-simulation.css"))));
+      proof.simulation={sizes,compareMs,people:56,regular:regular.length,aboveAverage:high,delta:-18000,minutes:-60,
+        unchanged:true,historyJump:true,savedReload:true,pdfBytes:bytes.length,pdfSha256:hash(bytes),cssSha256};
+    });
     await run("S18", () => verifyScheduleGuidance({page, browser, targetUrl, capturesDir}));
     assert.equal(unexpectedErrors.length, 0, JSON.stringify(unexpectedErrors));
     if (!focusIDs.size) assert(Object.values(expectedRejections).every(Boolean), 'all N01–N12 must have actual assertions');

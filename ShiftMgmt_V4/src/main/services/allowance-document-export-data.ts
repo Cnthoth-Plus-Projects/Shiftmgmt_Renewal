@@ -1,3 +1,4 @@
+import { payday, workMonthsOf } from "../../shared/domain/allowance-payout";
 import type { AllowanceDocumentExportInput } from "../../shared/bridge/contracts";
 import { allowanceRateVersionFixtures } from "../../shared/domain/allowance-rate-fixtures";
 import {
@@ -28,6 +29,7 @@ export interface ResolvedAllowanceExportRow {
   businessCategoryLabel: string;
   summaryCategory: AllowanceSummaryCategory;
   earlyPayoutDate?: string;
+  supplemental?: boolean;
   customerName?: string;
   employeeCode: string;
   employeeName: string;
@@ -67,6 +69,7 @@ interface AllowanceProposalExportSections {
 }
 
 interface ResolvedAllowanceDocumentContext {
+  retirementsToCheck: string[];
   workMonth: string;
   results: AllowanceCalculationResultRecord[];
   exportRows: ResolvedAllowanceExportRow[];
@@ -577,6 +580,7 @@ const resolveExportRows = (
         businessCategoryLabel: summaryCategoryLabel[summaryCategory],
         summaryCategory,
         earlyPayoutDate: result.earlyPayoutDate,
+        supplemental: result.supplemental,
         customerName: resolveSiteCustomerName(customerNameBySiteName, department),
         employeeCode: result.employeeCode,
         employeeName,
@@ -620,43 +624,25 @@ const resolveExportResults = (
   }
 
   const calculationIdSet = new Set(input.calculationIds);
-  const historyById = new Map(
-    listAllowanceCalculationHistory().map((item) => [item.id, item] as const)
-  );
+  if (calculationIdSet.size !== input.calculationIds.length) {
+    throw new Error("중복 선택된 수당이 있습니다. 한 건씩만 선택하세요.");
+  }
   const latestResults = listApprovedAllowanceCalculationResults();
-  const results = latestResults.filter((item) => calculationIdSet.has(item.id));
-
+  let results = latestResults.filter(item => calculationIdSet.has(item.id));
   if (results.length !== calculationIdSet.size) {
-    const historyResults = [...calculationIdSet]
-      .map((id) => historyById.get(id))
-      .filter((item): item is AllowanceCalculationResultRecord => Boolean(item));
-
-    if (historyResults.length !== calculationIdSet.size) {
-      throw new Error(
-        "일부 수당 계산 결과를 찾을 수 없습니다. 화면을 새로고침한 뒤 다시 시도해 주세요."
-      );
+    // Historical data is available for reprinting only, never for a new approval.
+    if (!options?.allowedStatuses?.includes("proposal-approved")) {
+      throw new Error("최신 수당 산출 내역에서 품의할 건을 찾지 못했습니다. 다시 조회하세요.");
     }
-
-    const workMonths = [...new Set(historyResults.map((item) => item.workDate.slice(0, 7)))];
-
-    if (workMonths.length !== 1) {
-      throw new Error(
-        "품의 신청은 동일한 계산월 결과만 함께 출력할 수 있습니다. 계산월 필터를 먼저 맞춰 주세요."
-      );
+    results = listAllowanceCalculationHistory().filter(item => calculationIdSet.has(item.id));
+    if (results.length !== calculationIdSet.size) {
+      throw new Error("일부 수당 계산 결과를 찾을 수 없습니다. 화면을 새로고침한 뒤 다시 시도해 주세요.");
     }
-
-    return {
-      workMonth: workMonths[0] as string,
-      results: historyResults
-    };
   }
-
-  const workMonths = [...new Set(results.map((item) => item.workDate.slice(0, 7)))];
-
-  if (workMonths.length !== 1) {
-    throw new Error("품의 신청은 동일한 계산월 결과만 함께 출력할 수 있습니다. 계산월 필터를 먼저 맞춰 주세요.");
+  const workMonths = workMonthsOf(results);
+  if (workMonths.length > 1 && !results.every(row => payday(row) === payday(results[0]))) {
+    throw new Error("근무월이 다르면 지급일이 같은 수당만 함께 품의할 수 있습니다. 지급일 조정에서 날짜를 확인하세요.");
   }
-
   const allowedStatuses = options?.allowedStatuses ?? ["approved", "proposal-approved"];
   const allowedStatusSet = new Set<AllowanceCalculationStatus>(allowedStatuses);
   const invalidStatusRows = results.filter((item) => !allowedStatusSet.has(item.status));
@@ -667,8 +653,13 @@ const resolveExportResults = (
     );
   }
 
+  const salaryMonths = new Set(results.map(row => payday(row).slice(0, 7)));
+  const retirementsToCheck = [...new Set(latestResults.filter(row => row.status === "approved" && row.retirementDue &&
+    !row.supplemental && !row.earlyPayoutDate && !calculationIdSet.has(row.id) && salaryMonths.has(row.workDate.slice(0, 7)))
+    .map(row => `${row.employeeName} (${row.employeeCode} · ${row.workDate.slice(0, 7)} 근무분)`))].sort();
   return {
     workMonth: workMonths[0] as string,
+    retirementsToCheck,
     results
   };
 };
@@ -677,12 +668,13 @@ export const buildResolvedAllowanceDocumentContext = (
   input: Pick<AllowanceDocumentExportInput, "calculationIds">,
   options?: ResolveAllowanceDocumentOptions
 ): ResolvedAllowanceDocumentContext => {
-  const { workMonth, results } = resolveExportResults(input, options);
+  const { workMonth, results, retirementsToCheck } = resolveExportResults(input, options);
   const exportRows = resolveExportRows(results);
   const proposalSections = splitProposalExportSections(exportRows);
 
   return {
     workMonth,
+    retirementsToCheck,
     results,
     exportRows,
     proposalSections,
@@ -694,6 +686,6 @@ export const buildResolvedAllowanceDocumentContext = (
       new Set(exportRows.filter((row) => !row.employeeRank).map((row) => row.employeeName))
     ).sort((left, right) => left.localeCompare(right, "ko-KR")),
     rateGuideEntries: buildAllowanceRateGuideEntries(results),
-    holidayNamesByDate: resolveHolidayNamesByWorkMonth(workMonth)
+    holidayNamesByDate: new Map(workMonthsOf(results).flatMap(month => [...resolveHolidayNamesByWorkMonth(month)]))
   };
 };

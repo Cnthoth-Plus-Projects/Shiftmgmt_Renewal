@@ -887,6 +887,7 @@ export class ShellScreen {
       this.allowanceScreen = new AllowanceScreen({
         onOpenWorkflow: this.openWorkflow,
         guide: workflow?.menu === "allowance-calc" ? workflow : undefined,
+        documentMonth: workflow?.menu === "proposal-export" ? workflow.month : undefined,
         container: main,
         session: this.session,
         initialTab: this.currentTitle === "품의·문서 출력" ? "exports" : "results",

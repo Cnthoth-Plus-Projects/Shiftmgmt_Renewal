@@ -28,7 +28,7 @@ import {
   getLatestPerformanceApprovalByLogicalKey,
   listPerformanceApprovalHistory
 } from "./performance-approval-service";
-import { resolvePerformanceEntryApprovalState } from "./performance-approval-resolution-service";
+import { paidOvertimeConflict, resolvePerformanceEntryApprovalState } from "./performance-approval-resolution-service";
 import { createPerformanceApprovalSnapshot } from "./performance-approval-snapshot-service";
 import {
   archiveApprovedPerformanceFile,
@@ -286,7 +286,7 @@ const getResolvedApprovedEntryCount = (
 
     if (isReapprovalFile) {
       if (isChangeLockedApproval(latestApproval)) {
-        return true;
+        return !paidOvertimeConflict(entry, resolvePerformanceEntryApprovalState({ entry, latestApproval }));
       }
 
       return (
@@ -470,7 +470,10 @@ export const approvePerformanceFile = async (
   const latestApproval = getLatestPerformanceApprovalByLogicalKey(entry.logicalKey);
 
   if (isChangeLockedApproval(latestApproval)) {
-    return buildApprovalBlockedResult("품의승인 완료 수당은 재승인으로 변경할 수 없습니다.");
+    return buildApprovalBlockedResult(
+      paidOvertimeConflict(entry, resolvePerformanceEntryApprovalState({ entry, latestApproval })) ??
+      "품의승인 완료 수당은 재승인으로 변경할 수 없습니다."
+    );
   }
 
   // A failed source refresh can retain an old positive cached/manual wage. An explicit void still
@@ -643,22 +646,25 @@ export const finalizeReapprovedPerformanceFile = async (
     return buildFinalizeBlockedResult("확정할 실적 행이 없습니다.");
   }
 
-  const missingApprovalEntries = eligibleEntries.flatMap((entry) => {
+  const missingApprovalEntries: string[] = [];
+  for (const entry of eligibleEntries) {
     const latestApproval = getLatestPerformanceApprovalByLogicalKey(entry.logicalKey);
 
     if (isChangeLockedApproval(latestApproval)) {
-      return [];
+      const conflict = paidOvertimeConflict(entry, resolvePerformanceEntryApprovalState({ entry, latestApproval }));
+      if (conflict) return buildFinalizeBlockedResult(conflict);
+      continue;
     }
 
     if (
       latestApproval?.decision === "approved" &&
       isCompletedInCurrentReapprovalCycle(detail, latestApproval)
     ) {
-      return [];
+      continue;
     }
 
-    return [`${entry.employeeName} ${entry.workDate}`];
-  });
+    missingApprovalEntries.push(`${entry.employeeName} ${entry.workDate}`);
+  }
 
   if (missingApprovalEntries.length > 0) {
     return buildFinalizeBlockedResult(

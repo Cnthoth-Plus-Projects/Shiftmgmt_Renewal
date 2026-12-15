@@ -956,3 +956,51 @@
   #perf-intake-dialog .workforce-modal-body { padding-block: .65rem; }
   .intake-progress { padding-bottom: .6rem; }
 }
+
+/* Pending workbook comparison. Use the same dialog and theme as the intake screen. */
+#btn-perf-distribution, #perf-distribution .dist-rows button {
+  background: var(--accent-subtle); border-color: var(--accent); color: var(--accent); font-weight: 700;
+  transition: none;
+}
+#btn-perf-distribution:hover, #perf-distribution .dist-rows button:hover {
+  background: var(--accent); color: var(--surface);
+}
+.dist-compare { color: var(--text); font-size: 14px; line-height: 1.5; }
+.dist-filters, .dist-counts, .dist-warning {
+  display: flex; gap: 8px 18px; align-items: center; flex-wrap: wrap;
+}
+.dist-filters label { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.dist-filters label:first-child { flex: 1 1 320px; min-width: 0; white-space: nowrap; }
+.dist-filters select {
+  min-width: 0; flex: 1; font: inherit; padding: 8px; border-radius: 8px;
+  color: var(--text); background: var(--surface); border: 1px solid var(--line);
+}
+.dist-only { cursor: pointer; padding: 5px 0; }
+.dist-only input { accent-color: var(--accent); width: 18px; height: 18px; }
+.dist-source, .dist-hint, .dist-rows small, .dist-empty { color: var(--text-sub); font-weight: 400; font-size: 13px; }
+.dist-source, .dist-hint { margin: 8px 0 0; overflow-wrap: anywhere; }
+.dist-counts { margin: 12px 0; }
+.dist-counts strong { color: var(--accent); }
+.dist-rows:not(:empty) { max-height: min(48vh, 500px); overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.dist-rows table { width: 100%; min-width: 720px; border-spacing: 0; text-align: left; table-layout: fixed; }
+.dist-rows th, .dist-rows td { padding: 10px 12px; overflow-wrap: anywhere; vertical-align: middle; }
+.dist-rows thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); box-shadow: inset 0 -1px var(--line); }
+.dist-rows thead th:first-child { width: 21%; }
+.dist-rows thead th:nth-child(4) { width: 15%; }
+.dist-rows thead th:last-child { width: 120px; }
+.dist-rows tbody tr + tr > * { border-top: 1px solid var(--line); }
+.dist-rows small { display: block; font-variant-numeric: tabular-nums; }
+.dist-rows .dist-badge { font-weight: 700; }
+.dist-rows [data-state="changed"] .dist-badge { color: var(--accent); }
+.dist-help, .dist-none { background: var(--accent-subtle); }
+.dist-help ol { margin: 5px 0; padding-left: 1.5em; }
+.dist-warning, .dist-rows [data-state="check"] .dist-badge {
+  background: #fff1de; color: #834107; border-radius: 6px; padding: 4px 7px;
+}
+.dist-warning, .dist-none { padding: 12px; margin: 10px 0; }
+.dist-warning button { flex-shrink: 0; }
+#perf-distribution .workforce-modal-footer { flex-wrap: wrap; }
+@media (max-height: 760px) {
+  #perf-distribution .workforce-modal-body { padding-block: 12px; }
+  .dist-rows:not(:empty) { max-height: 38vh; }
+}

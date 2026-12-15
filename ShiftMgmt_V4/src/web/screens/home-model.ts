@@ -364,22 +364,13 @@ export function calculateSettlementProgress(params: {
     };
   }
 
-  // 단계 ②: 단계 ① 참 AND 당월 최신 품의 승인 행 존재 (approvedAt DESC, id DESC 정렬 첫 번째)
+  // 나눠서 결재한 경우에도 모든 산출 건이 이번 달의 품의에 포함돼야 한다.
   const currentMonthApprovals = proposalApprovals.filter(
     (app) => app.workMonth === scheduleMonth
   );
 
-  currentMonthApprovals.sort((a, b) => {
-    const timeA = new Date(a.approvedAt).getTime();
-    const timeB = new Date(b.approvedAt).getTime();
-    if (timeA !== timeB) {
-      return timeB - timeA;
-    }
-    return b.id.localeCompare(a.id);
-  });
-
-  const latestApproval = currentMonthApprovals[0] || null;
-  const step2Passed = Boolean(latestApproval);
+  const covered = new Set(currentMonthApprovals.flatMap(item => item.calculationIds));
+  const step2Passed = currentMonthResults.every(item => covered.has(item.id));
 
   if (!step2Passed) {
     return {
@@ -394,23 +385,14 @@ export function calculateSettlementProgress(params: {
     };
   }
 
-  // 단계 ③: 단계 ② 참 AND 최신 품의 승인 행의 exportRecordId와 일치하는 당월 문서 출력 행이 존재하고,
-  // 품의서, 별첨1, 별첨2 파일명이 셋 다 채워져 있을 것
-  const matchingExport = documentExports.find((exp) => {
-    if (exp.workMonth !== scheduleMonth) {
-      return false;
-    }
-    if (exp.id !== latestApproval.exportRecordId) {
-      return false;
-    }
-    return Boolean(
-      exp.proposalFileName?.trim() &&
-      exp.attachment1FileName?.trim() &&
-      exp.attachment2FileName?.trim()
-    );
+  // 홈은 저장된 출력 이력만 확인한다. 실제 파일 점검은 사용자가 월 마감 점검을 열 때 진행한다.
+  const outputs = new Map(documentExports.filter(exp => exp.workMonth === scheduleMonth).map(exp => [exp.id,exp]));
+  const step3Passed = currentMonthApprovals.every(approval => {
+    const exp = outputs.get(approval.exportRecordId);
+    return exp && exp.proposalFileName?.trim() && exp.attachment1FileName?.trim() && exp.attachment2FileName?.trim() &&
+      approval.calculationIds.every(id => exp.calculationIds.includes(id)) &&
+      exp.totalAllowanceAmount === approval.totalAllowanceAmount;
   });
-
-  const step3Passed = Boolean(matchingExport);
   const completedSteps = step3Passed ? 3 : 2;
   const ratioPercent = step3Passed ? 100 : 67;
 

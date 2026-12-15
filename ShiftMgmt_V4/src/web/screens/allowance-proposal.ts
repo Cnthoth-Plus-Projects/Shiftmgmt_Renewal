@@ -1,3 +1,4 @@
+import { payoutDates, payoutLabel, workMonthsOf } from "../../shared/domain/allowance-payout";
 import type { AllowanceBridge } from "../../shared/bridge/contracts";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
 import type { AllowanceProposalPreview } from "../../shared/domain/allowance-workflow";
@@ -89,6 +90,8 @@ export class AllowanceProposalManager {
     latestAllRowsProvider: () => AllowanceCalculationResultRecord[];
     onProposalApproved: () => Promise<void>;
     canReview?: boolean;
+    payoutDate?: string;
+    onAdjust?: () => void;
   }): Promise<void> {
     const uniqueMap = new Map(options.initialTargets.map(t => [t.id, t]));
     const uniqueTargets = Array.from(uniqueMap.values());
@@ -96,7 +99,7 @@ export class AllowanceProposalManager {
       uniqueTargets,
       options.latestAllRowsProvider,
       options.onProposalApproved,
-      options.canReview
+      options.canReview, options.payoutDate, options.onAdjust
     );
   }
 
@@ -105,7 +108,9 @@ export class AllowanceProposalManager {
     initialTargets: AllowanceCalculationResultRecord[],
     _getCurrentRows: () => AllowanceCalculationResultRecord[],
     onSuccess: () => Promise<void>,
-    canReview = true
+    canReview = true,
+    payoutDate?: string,
+    onAdjust?: () => void
   ): Promise<void> {
     if (this.getBusy() || this.isDestroyed || initialTargets.length === 0) return;
     const calculationIds = initialTargets.map(t => t.id);
@@ -116,7 +121,7 @@ export class AllowanceProposalManager {
 
     try {
       const previewRes = await this.bridge.previewAllowanceProposal({
-        calculationIds,
+        calculationIds, payoutDate,
       });
 
       if (this.isDestroyed) return;
@@ -144,14 +149,15 @@ export class AllowanceProposalManager {
       return;
     }
 
-    await this.showProposalDialog(preview, initialTargets, onSuccess, canReview);
+    await this.showProposalDialog(preview, initialTargets, onSuccess, canReview, onAdjust);
   }
 
   private async showProposalDialog(
     preview: AllowanceProposalPreview,
     sourceRows: AllowanceCalculationResultRecord[],
     onSuccess: () => Promise<void>,
-    canReview: boolean
+    canReview: boolean,
+    onAdjust?: () => void
   ): Promise<void> {
     return new Promise(resolve => {
       let resolved = false;
@@ -170,6 +176,11 @@ export class AllowanceProposalManager {
       const isConsistent =
         binding.isPreviewConsistent && preview.rows.length === sourceRows.length;
 
+      const verifyRetirement = [...new Set(preview.rows
+        .filter(row => row.retirementDue && !row.earlyPayoutDate && !row.supplemental)
+        .map(row => `${row.employeeName} (${row.employeeCode} · 퇴사일 ${row.retirementDue})`))];
+      const omitted = preview.retirementsToCheck ?? [];
+      const needsCheck = Boolean(verifyRetirement.length || omitted.length);
       const regularCount = preview.rows.filter(r => !r.earlyPayoutDate).length;
       const earlyCount = preview.rows.filter(r => !!r.earlyPayoutDate).length;
       const distinctSites = Array.from(new Set(preview.rows.map(r => r.siteName)));
@@ -206,7 +217,7 @@ export class AllowanceProposalManager {
             <td>${escapeHtml(r.workDate)}</td>
             <td>${escapeHtml(r.businessCategoryLabel)}</td>
             <td class="text-right">${formatWorkMinutes(r.totalWorkMinutes)}</td>
-            <td>${r.earlyPayoutDate ? `<span class="allowance-badge badge-early-payout">조기 (${escapeHtml(r.earlyPayoutDate)})</span>` : `<span class="allowance-badge badge-approved">정규</span>`}</td>
+            <td>${r.earlyPayoutDate ? `<span class="allowance-badge badge-early-payout">조기 (${escapeHtml(r.earlyPayoutDate)})</span>` : `<span class="allowance-badge badge-approved">${escapeHtml(payoutLabel(r))}</span>`}</td>
             <td class="text-right font-bold">${formatCurrency(r.totalAllowanceAmount)}</td>
           </tr>
         `
@@ -224,12 +235,20 @@ export class AllowanceProposalManager {
       const { overlay, token } = mountAllowanceDialog({
         dialog: this.dialog,
         id: "allowance-proposal-dialog",
-        title: `수당 지급 품의서 미리보기 및 결재 (${preview.workMonth})`,
+        title: `수당 지급 품의서 미리보기 및 결재 (${workMonthsOf(preview.rows).join(" · ")} 근무분)`,
         closeButtonId: "btn-prop-close",
         large: true,
-        initialFocusSelector: "#allowance-prop-comment",
+        initialFocusSelector: onAdjust ? "#btn-prop-adjust" : "#btn-prop-cancel",
         onClose: finish,
         contentHtml: `
+          <div class="pay-preview"><strong>지급 예정일 ${escapeHtml(payoutDates(preview.rows).join(" · "))}</strong>
+          ${onAdjust ? '<button type="button" id="btn-prop-adjust" class="allowance-btn secondary">지급일 조정</button>' : ""}</div>
+          ${needsCheck ? `<div class="allowance-alert warning" role="alert">
+            <strong>퇴사 예정자의 지급일을 확인하세요</strong>
+            ${verifyRetirement.length ? `<p>정규 지급으로 선택된 직원 · ${escapeHtml(verifyRetirement.join(", "))}</p>` : ""}
+            ${omitted.length ? `<p>이번 품의에 빠진 조기 지급 후보 · ${escapeHtml(omitted.join(", "))}</p>` : ""}
+            ‘지급일 조정’에서 대상을 변경할 수 있습니다.
+            <label><input type="checkbox" id="prop-retirement-check"> 지급일과 이번 품의에서 제외한 대상을 확인했습니다.</label></div>` : ""}
           <div class="allowance-kpi-bar">
             <div class="allowance-kpi-card kpi-total">
               <span class="allowance-kpi-label">총 품의 금액 (${preview.calculationCount}건 · ${preview.employeeCount}명)</span>
@@ -334,6 +353,11 @@ export class AllowanceProposalManager {
               if (this.isSubmitting || this.isDestroyed || !canReview || !isConsistent) return;
               if (!this.dialog.isCurrent(token)) return;
 
+              const retirementReviewed = overlay.querySelector<HTMLInputElement>("#prop-retirement-check")?.checked;
+              if (needsCheck && !retirementReviewed) {
+                overlay.querySelector<HTMLInputElement>("#prop-retirement-check")?.focus();
+                return;
+              }
               const approveBtn = overlay.querySelector<HTMLButtonElement>("#btn-prop-approve");
               const commentInput = overlay.querySelector<HTMLInputElement>(
                 "#allowance-prop-comment"
@@ -379,6 +403,9 @@ export class AllowanceProposalManager {
                 // R11: approveAllowanceProposal 단 1회 호출 (이후 exportAllowanceDocuments 자동 호출 금지)
                 const res = await this.bridge.approveAllowanceProposal({
                   calculationIds: binding.calculationIds,
+                  payoutDate: preview.payoutDate,
+                  payoutFingerprint: preview.payoutFingerprint,
+                  retirementReviewed,
                   comment: commentInput?.value.trim() || undefined,
                   outputFormat,
                 });
@@ -388,7 +415,10 @@ export class AllowanceProposalManager {
                 if (!res.ok) {
                   // L03 & S20 & N10: 문서 출력/JSON 백업 이후 DB 반영 실패 시 잔여 산출 가능성 안내, 자동 원복/자동 재시도 없음
                   if (errorDiv) {
-                    errorDiv.textContent = `${res.message || "품의 결재 승인 처리 중 오류가 발생했습니다."}`;
+                    const recovery = res.errorCode === "PROPOSAL_DB_FINALIZE_FAILED"
+                      ? " 생성된 파일이 남아 있을 수 있으므로 품의 이력과 출력 폴더를 먼저 확인하세요. 결재되지 않은 건만 다시 시도하세요."
+                      : "";
+                    errorDiv.textContent = (res.message || "품의 결재 승인 처리 중 오류가 발생했습니다.") + recovery;
                     errorDiv.hidden = false;
                   }
                   return;
@@ -409,6 +439,9 @@ export class AllowanceProposalManager {
               } finally {
                 this.isSubmitting = false;
                 this.dialog.setProcessing(false, undefined, token);
+                if (errorDiv && !errorDiv.hidden && this.dialog.isCurrent(token)) {
+                  errorDiv.scrollIntoView({ block: "nearest" });
+                }
                 if (invalidated && approveBtn && this.dialog.isCurrent(token)) {
                   approveBtn.disabled = true;
                 }
@@ -418,6 +451,11 @@ export class AllowanceProposalManager {
         ],
       });
 
+      overlay.querySelector("#btn-prop-adjust")?.addEventListener("click", () => {
+        if (this.isSubmitting) return;
+        closeSafe();
+        onAdjust?.();
+      });
       overlay
         .querySelectorAll<HTMLInputElement>('input[name="allowance-output-format"]')
         .forEach(radio => {

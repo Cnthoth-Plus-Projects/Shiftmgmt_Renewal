@@ -474,6 +474,7 @@ export interface ScheduleLayoutRevisionIdentity {
 }
 
 export const writeSchedulePlanWorkbook = async (input: {
+  distributionReference?: string;
   simulatedSchedule?: import("../../shared/domain/model").MonthlyScheduleRecord;
   variant?: SchedulePlanTemplateVariant;
   layoutKey?: "schedule-xlsx/template1" | "schedule-xlsx/template2";
@@ -612,6 +613,10 @@ export const writeSchedulePlanWorkbook = async (input: {
     };
 
     attachScheduleLayoutMetadataToWorkbook(workbook, metadata);
+    // A1 is the existing, strictly validated layout contract. B1 only identifies the comparison baseline.
+    if (input.distributionReference) {
+      workbook.getWorksheet(SCHEDULE_LAYOUT_METADATA_SHEET_NAME)!.getCell("B1").value = input.distributionReference;
+    }
   }
 
   await writeWorkbook(workbook, input.outputPath);

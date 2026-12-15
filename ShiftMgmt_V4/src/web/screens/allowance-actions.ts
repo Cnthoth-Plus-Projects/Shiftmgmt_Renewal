@@ -1,3 +1,4 @@
+import { payoutDates, workMonthsOf } from "../../shared/domain/allowance-payout";
 import type { AllowanceBridge } from "../../shared/bridge/contracts";
 import type { AllowanceDocumentExportRecord } from "../../shared/domain/allowance-document";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
@@ -560,7 +561,8 @@ export class AllowanceActionManager {
 
     const uniqueMap = new Map(targets.map(r => [r.id, r]));
     const uniqueTargets = Array.from(uniqueMap.values());
-    const workMonth = uniqueTargets[0]?.workDate?.slice(0, 7) || "-";
+    const workMonth = workMonthsOf(uniqueTargets).join(" · ");
+    const dates = payoutDates(uniqueTargets);
     const totalAmt = uniqueTargets.reduce(
       (sum, r) => sum + (r.snapshot?.totalAllowanceAmount ?? 0),
       0
@@ -588,7 +590,7 @@ export class AllowanceActionManager {
         initialFocusSelector: "#sel-export-format",
         onClose: finish,
         contentHtml: `
-          <p>선택한 <strong>${uniqueTargets.length}건</strong> (${escapeHtml(workMonth)}, 총 ${formatCurrency(totalAmt)})에 대해 <strong>품의서 · 별첨1 · 별첨2</strong> 3개 파일을 출력합니다.</p>
+          <p>선택한 <strong>${uniqueTargets.length}건</strong> (${escapeHtml(workMonth)} 근무분 · 지급 ${escapeHtml(dates.join(", "))} · 총 ${formatCurrency(totalAmt)})에 대해 <strong>품의서 · 별첨1 · 별첨2</strong> 3개 파일을 출력합니다.</p>
           <div class="allowance-control-stack">
             <label for="sel-export-format" class="allowance-control-label">출력 파일 형식 선택</label>
             <select id="sel-export-format" class="allowance-select w-full">
@@ -632,7 +634,7 @@ export class AllowanceActionManager {
                   freshRes.data,
                   {
                     requiredStatus: ["approved", "proposal-approved"],
-                    checkSameMonth: true,
+                    checkSameMonth: dates.length !== 1,
                     expectedRecords: uniqueTargets,
                   }
                 );
@@ -641,7 +643,7 @@ export class AllowanceActionManager {
                   if (errorDiv) {
                     errorDiv.textContent =
                       validation.reason ||
-                      "문서 출력은 동일 근무월의 검토 승인 또는 품의 완료 건만 가능합니다.";
+                      "근무월이 다르면 지급일이 같은 검토 승인 또는 품의 완료 건만 출력할 수 있습니다.";
                     errorDiv.hidden = false;
                   }
                   return;

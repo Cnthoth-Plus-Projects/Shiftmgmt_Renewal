@@ -167,3 +167,62 @@ dialog.sim-wide {width:850px}
   .sim-title h2 {font-size:16px}
   .sim-identity {min-width:120px}
 }
+
+/* Keep analysis inside a secondary dialog so the calendar retains its dimensions. */
+dialog.sim-analysis {width:min(1000px,96vw)}
+dialog.sim-compare-dialog {height:min(718px,91vh)}
+.sim-analysis .sim-content {flex:1;min-height:0;gap:12px;padding:0 20px 18px}
+.sim-sections {display:flex;gap:6px;flex-wrap:wrap;position:sticky;top:0;background:white;z-index:2;padding:12px 0 4px}
+.sim-sections button {flex:1}
+.sim-window .sim-sections button[aria-pressed=true],
+.sim-window .sim-sections button[aria-pressed=true]:hover {background:#1859b6;color:white;border-color:#1859b6;transition:none}
+.sim-compare,.sim-results,.sim-storage {display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.sim-pair,.sim-history-controls,.sim-load-note {display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.sim-pair label,.sim-history-controls label {display:flex;gap:8px;align-items:center;min-width:0}
+.sim-pair label {flex:1 1 225px}
+.sim-pair select {flex:1;min-width:0;width:150px;text-overflow:ellipsis}
+.sim-compare-summary {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.sim-compare-summary>div,.sim-load-note {border:1px solid #d8e6f6;padding:11px 14px;border-radius:10px;background:#f7faff}
+.sim-compare-summary>div:first-child {background:#e9f3ff;border-color:#b6d3f6}
+.sim-compare-summary strong {font-size:19px;font-variant-numeric:tabular-nums;display:block;margin-top:2px}
+.sim-compare-summary span,.sim-compare-grid .sim-delta,.sim-load-note span {color:#174f9e;font-weight:650}
+.sim-compare-grid {max-height:min(43vh,360px);overflow:auto;scrollbar-width:thin;border:1px solid var(--sim-line);border-radius:9px}
+.sim-compare-grid table {font-variant-numeric:tabular-nums}
+.sim-compare-grid :is(td,th) {padding:10px;white-space:nowrap}
+.sim-compare-grid :is(td,th):first-child {white-space:normal;min-width:9em;max-width:16em;overflow-wrap:anywhere}
+.sim-compare-grid :is(td,th):not(:first-child) {text-align:right}
+.sim-compare-grid th {position:sticky;top:0;z-index:1}
+.sim-compare-grid tr:last-child td {border-bottom:0}
+.sim-compare-grid td small {display:block;font-size:12px}
+.sim-compare-grid tr.is-target {background:#edf6ff;color:#154c96}
+.sim-compare-grid .sim-above {background:#fff7eb}
+.sim-above span {display:inline-block;background:#ffe4bd;color:#7c4207;border-radius:5px;font-size:12px;font-weight:700;padding:2px 6px;margin-left:4px}
+.sim-analysis [aria-label="직원별 야간과 공휴일 배정"] td small {white-space:normal}
+.sim-analysis summary {cursor:pointer;color:var(--sim-blue);font-weight:650;padding:4px 0}
+.sim-analysis details p {font-size:13px;margin:6px 0}
+.sim-analysis .sim-line {border-bottom:1px solid var(--sim-line);padding:10px 0;flex-wrap:wrap}
+.sim-window .sim-stats [data-sim="cost"] {background:#ebf4ff;color:#164d94;border-color:#bfd7f6}
+.sim-history-controls {align-items:end;gap:8px}
+.sim-history-controls label {display:grid;gap:4px;flex:1 1 116px}
+.sim-history-controls label:first-child {flex:1.5 1 150px}
+.sim-history-controls :is(input,select) {width:100%;min-width:0}
+.sim-history-count {color:#42628b;font-weight:600}
+.sim-analysis .sim-content .sim-history-items {padding:0;flex:1 1 auto;min-height:110px;overflow:auto;scrollbar-width:thin}
+.sim-history-items li {display:flex;gap:12px;align-items:center;justify-content:space-between;border-top:1px solid var(--sim-line);padding:12px 4px;margin:0}
+.sim-history-items b {display:block;overflow-wrap:anywhere;margin-top:4px}
+.sim-history-items li>div+div {display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.sim-window .sim-history-items button {color:#174f9e;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:900px),(max-height:760px) {
+  .sim-analysis .sim-content {padding-inline:12px;gap:9px}
+  .sim-analysis .sim-title {padding:9px 13px}
+  .sim-compare,.sim-results {gap:9px}
+  .sim-compare-summary>div,.sim-compare-grid :is(td,th) {padding:7px 9px}
+  .sim-compare-summary strong {font-size:17px}
+  .sim-stats {column-gap:7px}
+}
+@media(max-width:660px) {
+  .sim-compare-summary {grid-template-columns:1fr}
+  .sim-sections button {flex:1 1 40%}
+  .sim-history-items li {align-items:start;flex-direction:column}
+  .sim-history-items li>div+div {justify-content:flex-start}
+}

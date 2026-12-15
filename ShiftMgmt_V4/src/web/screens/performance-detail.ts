@@ -285,9 +285,9 @@ export class PerformanceDetailPanel {
 
         <!-- 차이 비교 및 이력 -->
         <div class="perf-action-btn-row">
-          <button type="button" class="perf-btn-secondary perf-btn-flex" id="btn-perf-compare" title="현재 실적과 승인본 차이 비교">
+          <button type="button" class="perf-btn-secondary perf-btn-flex" id="btn-perf-compare" title="승인본이 있으면 승인 기록과 비교하고, 처음 받은 회신은 배포 근무표와 비교합니다.">
             <span class="material-symbols-outlined icon-18" aria-hidden="true">compare_arrows</span>
-            <span>차이 비교</span>
+            <span>${row.latestApprovalId ? "승인본 비교" : "차이 비교"}</span>
           </button>
 
           <button type="button" class="perf-btn-secondary perf-btn-flex" id="btn-perf-history" title="승인 이력 확인">

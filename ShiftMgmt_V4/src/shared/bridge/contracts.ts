@@ -867,10 +867,12 @@ export interface AllowanceDocumentExportInput {
 }
 
 export interface AllowanceProposalPreviewInput {
+  payoutDate?: string;
   calculationIds: string[];
 }
 
 export interface AllowanceEarlyPayoutInput {
+  targets?: import("../domain/allowance-payout").PayoutTarget[];
   calculationId: string;
   earlyPayoutDate?: string | null;
 }
@@ -1346,6 +1348,7 @@ export interface AllowanceBridge {
     input: AllowanceApprovedCalculationInput
   ) => Promise<BridgeResult<AllowanceCalculationResultRecord>>;
   listCalculationResults: () => Promise<BridgeResult<AllowanceCalculationResultRecord[]>>;
+  getMonthCloseCheck: (month: string) => Promise<BridgeResult<import("../domain/month-close").MonthCloseCheck>>;
   listCalculationHistory: () => Promise<BridgeResult<AllowanceCalculationResultRecord[]>>;
   setCalculationEarlyPayout: (
     input: AllowanceEarlyPayoutInput

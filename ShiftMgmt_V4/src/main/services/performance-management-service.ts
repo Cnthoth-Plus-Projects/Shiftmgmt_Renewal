@@ -31,8 +31,9 @@ import { getLatestAllowanceCalculationByApprovalId } from "./approved-allowance-
 import { listStoredEmployeeAssignments } from "./employee-history-service";
 import { listStoredEmployees } from "./employee-storage-service";
 import { listStoredMonthlySchedules } from "./monthly-schedule-storage-service";
+import { pendingDistributionComparisons } from "./performance-distribution-service";
 import { listHiddenApprovedPerformanceRows } from "./performance-approved-row-visibility-service";
-import { resolvePerformanceEntryApprovalState } from "./performance-approval-resolution-service";
+import { paidOvertimeConflict, resolvePerformanceEntryApprovalState } from "./performance-approval-resolution-service";
 import {
   getLatestPerformanceApprovalByLogicalKey,
   getLatestPerformanceApprovalByEntryId,
@@ -492,6 +493,9 @@ const buildOverviewRow = (
         };
 
   const displayAlerts = [...displayEntry.alerts];
+  const conflict = isChangeLocked && detail.directoryType === "pending"
+    ? paidOvertimeConflict(entry, resolvedApproval) : undefined;
+  if (conflict) displayAlerts.push({ severity: "error", message: conflict });
   if (detail.scheduleMonth !== entry.scheduleMonth || entry.workDate.slice(0, 7) !== entry.scheduleMonth) {
     displayAlerts.push({severity: "error", message: "파일 근무월과 실제 근무일이 다릅니다. 기존 승인 이력은 보존되므로 원본과 이력을 확인해 주세요."});
   }
@@ -532,7 +536,7 @@ const buildOverviewRow = (
           : "pending"
         : "none",
     isChangeLocked,
-    changeLockedReason: isChangeLocked ? changeLockedReason : undefined,
+    changeLockedReason: isChangeLocked ? conflict ?? changeLockedReason : undefined,
     latestApprovalId: latestApproval?.id,
     latestApprovalAt: resolvedApproval.latestApprovalAt,
     latestApprovalByName: resolvedApproval.latestApprovalByName,
@@ -580,7 +584,8 @@ const buildReapprovalFileSummaries = (
           !item.isChangeLocked &&
           isCompletedInCurrentReapprovalCycle(detail, item.latestApproval)
       ).length;
-      const currentCycleApprovedEntryCount = lockedEntryCount + reapprovalCompletedCount;
+      const conflicts = entryStates.filter(item => item.isChangeLocked && paidOvertimeConflict(item.entry, item.resolved)).length;
+      const currentCycleApprovedEntryCount = lockedEntryCount - conflicts + reapprovalCompletedCount;
       const needsReapprovalCount = entryStates.filter(
         (item) => !item.isChangeLocked && item.resolved.needsReapproval
       ).length;
@@ -659,7 +664,8 @@ const buildOverviewSnapshot = (
 
 export const listPerformanceOverview = async (
   query: PerformanceOverviewQuery = {},
-  settings?: { pendingDir: string; approvedDir: string }
+  settings?: { pendingDir: string; approvedDir: string },
+  mode: "sync" | "stored-only" = "sync"
 ): Promise<PerformanceOverviewSnapshot> => {
   const approvalScope = query.approvalScope === "approved" ? "approved" : "pending";
   const section = query.section ?? "all";
@@ -680,7 +686,7 @@ export const listPerformanceOverview = async (
     );
   }
 
-  if (settings && (approvalScope === "pending" || Boolean(query.scheduleMonth))) {
+  if (mode === "sync" && settings && (approvalScope === "pending" || Boolean(query.scheduleMonth))) {
     // 대체수당 제외 정책 시작일이 바뀐 뒤 첫 조회라면, 대기 파일을 다시 읽어 판정을 새 기준으로 맞춘다.
     // 승인 완료 보관본은 다시 읽지 않는다(과거 지급분 보존).
     const substitutePolicyChanged = isPolicyHistoryInitialized()
@@ -699,7 +705,7 @@ export const listPerformanceOverview = async (
     );
   }
 
-  if (settings && approvalScope === "approved") {
+  if (mode === "sync" && settings && approvalScope === "approved") {
     syncIssues.push(
       ...(await syncApprovedPerformanceFilesToStorage({
         settings,
@@ -821,7 +827,11 @@ export const listPerformanceOverview = async (
     ? summarizePerformanceApprovalArchive(query.scheduleMonth)
     : undefined;
 
-  return { ...buildOverviewSnapshot([...rowByLogicalKey.values()], reapprovalFiles, syncIssues), approvedCopies, approvalArchiveSummary };
+  const distributionComparisons = approvalScope === "pending"
+    ? pendingDistributionComparisons(reapprovalCandidateDetails, employeesByCode, query.scheduleMonth)
+    : undefined;
+  return { ...buildOverviewSnapshot([...rowByLogicalKey.values()], reapprovalFiles, syncIssues), approvedCopies,
+    approvalArchiveSummary, distributionComparisons };
 };
 
 export const getPerformanceComparison = (

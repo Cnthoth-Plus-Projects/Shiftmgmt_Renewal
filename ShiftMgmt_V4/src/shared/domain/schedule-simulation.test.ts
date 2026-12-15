@@ -1,7 +1,8 @@
 import {describe,it,expect} from "vitest";
 import {placementOptions,transfer} from "./simulation-placement";
 import {prepareSimulation,changePlan,checkAssignments,blankStep,checkChanges,materialize,noChanges,work,type SimPlan,type Slot} from "./schedule-simulation";
-import {analyze,weekOf,payable,surrounding,type SimulationContext} from "./simulation-report";
+import {analyze,weekOf,payable,surrounding,laborCost,type SimulationContext} from "./simulation-report";
+import {comparePlans,distribution,changeHistory,filterChanges} from "./simulation-comparison";
 import {defaultScheduleRuleWarningSettings} from "./schedule-rule-warning";
 import {allowanceRateDefaultMatrix} from "./allowance-rate-matrix";
 import type {EmployeeRecord,MonthlyScheduleRecord,ShiftPatternRecord} from "./model";
@@ -198,5 +199,78 @@ describe("근무 변경과 비교",()=>{
     expect(r.total.over).toBe(960);
     expect(r.problems.some(w=>w.message.includes("56시간"))).toBe(true);
     expect(r.problems.some(w=>w.message.includes("휴무일"))).toBe(true);
+  });
+});
+
+describe("시뮬레이션 인건비와 근무 분포 비교",()=>{
+  it("다른 날의 맞교환은 각 근무일 시급을 사용하고, 업무 수당과 가산액을 중복하지 않는다",()=>{
+    const ctx=env();
+    const cost=(p:SimPlan)=>laborCost(analyze(ctx,p).total);
+    expect(cost(ctx.baseline)).toBe(206000);
+    expect(cost(changePlan(ctx.baseline,step))).toBe(244000);
+    expect(cost(changePlan(ctx.baseline,blankStep(day,"A")))).toBe(236000);
+    expect(cost(changePlan(ctx.baseline,{...step,kind:"cover",target:day}))).toBe(366000);
+    ctx.holidays.add(day);
+    expect(cost(ctx.baseline)).toBe(246000);
+    delete ctx.data.rates[day];
+    expect(cost(ctx.baseline)).toBeNull();
+    ctx.people.get("A")!.employmentType="BP";
+    expect(cost(ctx.baseline)).toBe(126000);
+    ctx.baseline.items[3].teamLabel="Pool";
+    expect(cost(ctx.baseline)).toBe(0);
+  });
+  it("소수 시급은 근무별 원 단위 올림, 시급이나 시간이 없으면 미확정으로 구분한다",()=>{
+    const ctx=env();
+    ctx.data.wages[0][1][day]=10561.41;
+    expect(laborCost(analyze(ctx,ctx.baseline).total)).toBe(210492);
+    delete ctx.data.wages[0][1][day];
+    const noWage=analyze(ctx,ctx.baseline);
+    expect(laborCost(noWage.total)).toBeNull();
+    expect(noWage.total.timeUnknown).toBe(false);
+    ctx.baseline.items[0].startTime=ctx.baseline.items[0].endTime="00:00";
+    const pending=analyze(ctx,ctx.baseline);
+    expect(pending.total.timeUnknown).toBe(true);
+    expect(distribution(pending).night).toBeNull();
+    expect(laborCost(pending.total)).toBeNull();
+  });
+  it("야간과 공휴일은 실제 투입자별로 같은 시작일 한 번만 세며 다른 근무지는 제외한다",()=>{
+    const ctx=env();ctx.holidays.add(day);
+    ctx.others=[{...item("A",next,"N"),outside:"다른 근무지"}];
+    const base=changePlan(ctx.baseline,{...step,kind:"cover",target:day});
+    const result=analyze(ctx,changePlan(base,{...blankStep(day,"B"),start:"22:00",end:"23:00"}));
+    const d=distribution(result);
+    expect(d.rows[0].holiday).toEqual([]);
+    expect(d.rows[0].night).toEqual([]);
+    expect(d.rows[1].holiday).toEqual([day]);
+    expect(d.rows[1].night).toEqual([day,next]);
+    expect(d.holiday).toBe(0.5);
+    expect(d.night).toBe(1);
+    expect(result.total).toMatchObject({siteNight:480,siteHoliday:540,siteTime:960,time:1380});
+  });
+  it("A·B·C안을 원본에서 각각 계산하고 호환되지 않는 안은 분리한다",()=>{
+    const ctx=env(), r=analyze(ctx,ctx.baseline);
+    ctx.data.scenarios.entries=[[step],[blankStep(day,"A")],[{...step,to:"미배정"}]].map((steps,i)=>({
+      name:"검토 "+i, steps,minimum:{}, savedAt:"2026-03-01T00:00:00Z"
+    }));
+    const before=JSON.stringify([ctx.baseline,ctx.data.scenarios]);
+    const result=comparePlans(ctx,r,r,{});
+    expect(result.plans.map(p=>[p.key,laborCost(p.report.total)])).toEqual([
+      ["base",206000],["current",206000],["A",244000],["B",236000]
+    ]);
+    expect(result.unavailable).toEqual([2]);
+    expect(JSON.stringify([ctx.baseline,ctx.data.scenarios])).toBe(before);
+  });
+  it("저장본과 자동 조정, 이번 편집을 구분하고 맞교환 양쪽 날짜와 사번으로 찾는다",()=>{
+    const ctx=env();
+    ctx.baseline.changes.history=["추가근무 · 03-02 기존 직원 19:00~21:00",day+" A조 · 공휴일 규칙 적용 · 석간 → 비번"];
+    ctx.baseline.holidayCorrections=1;
+    const rows=changeHistory(ctx,changePlan(ctx.baseline,step),[step]);
+    expect(rows.map(r=>r.origin)).toEqual(["이번 편집","공휴일 조정","저장본"]);
+    expect(rows[0].points).toEqual([{day,code:"A"},{day:next,code:"B"}]);
+    expect(rows[2].points).toEqual([{day}]);
+    expect(filterChanges(rows,"직원 b",next,"맞교환","이번 편집")).toEqual([rows[0]]);
+    expect(filterChanges(rows,"기존직원",day,"추가근무","저장본")).toEqual([rows[2]]);
+    expect(filterChanges(rows,"",next,"공휴일 조정","")).toEqual([]);
+    expect(filterChanges(rows,"A",day,"","이번 편집")).toHaveLength(1);
   });
 });

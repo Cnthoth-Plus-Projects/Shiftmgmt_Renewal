@@ -43,12 +43,15 @@ export function surrounding(schedules:MonthlyScheduleRecord[],site:string,dates:
 }
 export const hh=(m:number)=>Math.floor(m/60)+"시간"+(m%60?" "+m%60+"분":"");
 export const won=(n:number)=>n.toLocaleString("ko-KR")+"원";
-const empty=()=>({time:0,night:0,over:0,holiday:0,extra:0,sub:0,legal:0,nightPay:0,overPay:0,holidayPay:0,unknown:false});
+const empty=()=>({time:0,night:0,over:0,holiday:0,extra:0,sub:0,legal:0,nightPay:0,overPay:0,holidayPay:0,
+  siteTime:0,siteNight:0,siteHoliday:0,ordinary:0,unknown:false,timeUnknown:false});
 export type Totals=ReturnType<typeof empty>;
 export const payable=(t:Totals)=>t.extra+t.sub+t.holiday;
+// Company allowances already include the base for these shifts. The reference premium is independent.
+export const laborCost=(t:Totals)=>t.unknown?null:t.ordinary+payable(t);
 export const sum=(all:Totals[])=>all.reduce((out,t)=>{
   for(const k of Object.keys(out) as (keyof Totals)[]){
-    if(k==="unknown")out.unknown ||= t.unknown;
+    if(k==="unknown"||k==="timeUnknown")out[k] ||= t[k];
     else out[k]+=t[k];
   }
   return out;
@@ -83,13 +86,14 @@ function estimate(ctx:SimulationContext,plan:SimPlan,row:Shift,person:Person,t:T
   const law=amount(wage,[{workMinutes:overPay,multiplier:0.5},{workMinutes:night,multiplier:0.5},
     {workMinutes:holiday?time+holidayExtra:0,multiplier:0.5}]);
   t.legal+=law.totalAmount;t.overPay+=law.lineAmounts[0];t.nightPay+=law.lineAmounts[1];t.holidayPay+=law.lineAmounts[2];
-  if(!row.original&&row.extra===undefined&&!holiday)return;
+  const ordinary=()=>{t.ordinary+=amount(wage,[{workMinutes:time,multiplier:1}]).totalAmount;};
+  if(!row.original&&row.extra===undefined&&!holiday)return ordinary();
   if(row.original){
     const ruleKey=ctx.data.policies[day];
     if(!ruleKey)return fail("대체근무 지급 정책의 적용일을 확인하세요.");
     const policy=resolveSubstituteAllowanceDecision({ruleKey,workDate:day,targetWorkType:type(row.teamLabel),
       substituteWorkType:type(own?.teamLabel),isAdditionalWork:own?.dutyCode!==row.dutyCode});
-    if(!policy.eligible){note("대체수당 제외 · "+policy.reasonLabel);return;}
+    if(!policy.eligible){note("대체수당 제외 · "+policy.reasonLabel);return ordinary();}
   }
   const category=row.original?(holiday?"holiday-substitute":"weekday-substitute"):
     row.extra!==undefined?(holiday?"holiday-overtime":"weekday-overtime"):"legal-holiday";
@@ -123,7 +127,7 @@ export function analyze(ctx:SimulationContext,plan:SimPlan,minimum:Record<string
   for(const row of plan.items.filter(pendingTime)){
     const day=row.workDate,code=row.employeeCode,p=people.get(code)!;
     const message=p.name+" · "+duty(row)+" 시작과 종료가 모두 00:00입니다. 배정은 유지하고 시간·수당 계산에서 제외했습니다. 근무지 관리에서 휴일 근무 시간을 확인하세요.";
-    p.days.set(day,{...empty(),unknown:true});
+    p.days.set(day,{...empty(),unknown:true,timeUnknown:true});
     p.lines.set(day,[message]);
     problems.push({day,code,level:"review",pendingTime:true,message});
   }
@@ -146,6 +150,9 @@ export function analyze(ctx:SimulationContext,plan:SimPlan,minimum:Record<string
     const night=calculateWorkBreakdown({timeRange:{startTime:row.startTime!,endTime:row.endTime!,breakMinutes:row.breakMinutes}}).nightMinutes;
     t.time+=time;t.night+=night;t.over+=time-normal;
     if(row.outside){p.outside+=time;continue;}
+    t.siteTime+=time;
+    t.siteNight+=night;
+    if(ctx.holidays.has(day))t.siteHoliday+=time;
     estimate(ctx,plan,row,p,t,time-normal,night,problems);
     if(row.breakMinutes<Math.floor(time/240)*30)problems.push({day,code,level:"review",message:p.name+" · 근무 중 휴게시간을 확인하세요."});
   }

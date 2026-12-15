@@ -5,7 +5,9 @@ import { escapeGuide as esc } from "../../shared/domain/guide";
 import { blankStep,changePlan,checkAssignments,work,duty,type SimPlan,type SimInput,type Shift,type Scenario,type SimRequest } from "../../shared/domain/schedule-simulation";
 import { analyze,hh,won,payable,type SimulationContext,type Report } from "../../shared/domain/simulation-report";
 import { downloadPdf,PerformanceGuide } from "./performance-guide";
-import { SimulationCalendar,heading,tool,price,sidebar,metrics,metricHeaders,notes,reportDoc,table,signed } from "./simulation-view";
+import { SimulationCalendar,heading,tool,price,sidebar,notes,reportDoc,table,signed } from "./simulation-view";
+import { changeHistory,comparePlans,scenarioLetters as letters } from "../../shared/domain/simulation-comparison";
+import { costChange,estimateLabel,setupComparison,setupHistory } from "./simulation-insights";
 import { editChange } from "./simulation-change";
 
 interface Options {
@@ -14,7 +16,7 @@ interface Options {
   current:()=>boolean; apply:(plan:SimPlan,onRefused:(message:string)=>void)=>Promise<void>;
 }
 const defaultHint="근무를 누르면 가능한 자리가 표시됩니다. 왼쪽 점을 잡아 끌어도 됩니다.";
-const letters=["A","B","C"];
+
 const money=(n:number,unknown:boolean)=>unknown?"확인 필요":won(n);
 const formatDay=(date:string)=>date.slice(5).replace("-","/");
 export class ScheduleSimulation {
@@ -105,7 +107,7 @@ export class ScheduleSimulation {
     const pop=this.modal("저장하지 않은 변경이 있습니다","<p>나중에 다시 열려면 안을 저장하세요. 원래 근무표는 바뀌지 않습니다.</p><div class='sim-foot'>"+
       tool("back","계속 검토")+tool("discard","저장 안 하고 닫기")+tool("save","안 저장","save","sim-main")+"</div>");
     pop.querySelector<HTMLButtonElement>('[data-sim="discard"]')!.onclick=()=>this.dispose();
-    pop.querySelector<HTMLButtonElement>('[data-sim="save"]')!.onclick=()=>this.scenarios();
+    pop.querySelector<HTMLButtonElement>('[data-sim="save"]')!.onclick=()=>this.scenarios(true);
   }
   private picking?:Shift;
   private allowed!:ReturnType<typeof placementOptions>;
@@ -203,6 +205,7 @@ export class ScheduleSimulation {
         case "edit":this.beginEdit();break;
         case "add":this.beginEdit(true);break;
         case "history":this.history();break;
+        case "cost":
         case "plans":this.scenarios();break;
         case "needs":this.staffing();break;
         case "issues":this.issues();break;
@@ -237,7 +240,8 @@ export class ScheduleSimulation {
     this.showSelection();
     const t=r.total,base=this.base.total,delta=payable(t)-payable(base);
     this.query(".sim-stats").innerHTML=`<span>변경 <b>${this.changeCount}건</b></span><span>월 업무 수당 <b>${price(t,payable(t))}</b>
-      <em>${base.unknown||t.unknown?"":signed(delta)}</em></span><span>가산 참고 <b>${price(t,t.legal)}</b></span>`;
+      <em>${base.unknown||t.unknown?"":signed(delta)}</em></span><span>가산 참고 <b>${price(t,t.legal)}</b></span>
+      <button type="button" data-sim="cost" title="안별 예상 인건비와 근무시간 비교">인건비 차액 ${costChange(base,t)}</button>`;
     const btn=(name:string)=>this.query(`[data-sim="${name}"]`);
     btn("undo").disabled=!this.steps.length;btn("redo").disabled=!this.redo.length;
     btn("apply").disabled=!this.changeCount;
@@ -280,10 +284,14 @@ export class ScheduleSimulation {
   }
 
   private history(){
-    const rows=this.plan.changes.history;
-    const content=rows.map((s,i)=>`<li>${esc(s)}${i<this.ctx.baseline.changes.history.length-this.correctionCount?" · 저장본":""}</li>`).join("");
-    this.modal("변경 이력",`<p>기존 저장본과 현재 편집 순서입니다. 방금 한 변경은 ‘실행 취소’로 되돌릴 수 있습니다.</p>
-      ${rows.length?"<ol>"+content+"</ol>":"아직 변경한 근무가 없습니다."}`);
+    const rows=changeHistory(this.ctx,this.plan,this.steps);
+    this.modal("변경 이력","",true,pop=>setupHistory(pop,rows,point=>{
+      this.off=true;
+      this.select(point.day,point.code??this.code);
+      const cell=this.query<HTMLElement>(`[data-day="${point.day}"]`);
+      cell.scrollIntoView({block:"nearest"});
+      cell.querySelector<HTMLButtonElement>("[data-date]")?.focus({preventScroll:true});
+    }));
   }
   private issues(){
     const issues=this.report.problems;
@@ -338,22 +346,21 @@ export class ScheduleSimulation {
     };
   }
   private compare(){
-    const rows=[metrics("원래 편성",Object.keys(this.minimum).length?analyze(this.ctx,this.ctx.baseline,this.minimum):this.base),metrics("현재 편성",this.report)];
-    this.ctx.data.scenarios.entries.forEach((entry,i)=>{
-      if(entry)rows.push(metrics(letters[i]+" · "+entry.name,analyze(this.ctx,entry.steps.reduce(changePlan,this.ctx.baseline),entry.minimum)));
-    });
-    return rows;
+    return comparePlans(this.ctx,this.base,this.report,this.minimum);
   }
-  private scenarios(){
+  private scenarios(saving=false){
     const set=this.ctx.data.scenarios;
+    const {plans,unavailable}=this.compare();
     const slots=letters.map((l,i)=>{
       const saved=set.entries[i];
       return `<div class="sim-line"><label>${l}안 <input data-title="${i}" maxlength="40" aria-label="${l}안 이름" value="${esc(saved?.name??l+"안")}"></label>
         <span>${saved?esc(new Date(saved.savedAt).toLocaleString("ko-KR")):"비어 있음"}</span>
-        <button data-store="${i}">${saved?"덮어쓰기":"저장"}</button><button data-load="${i}" ${saved?"":"disabled"}>불러오기</button></div>`;
+        <button data-store="${i}">${saved?"덮어쓰기":"저장"}</button><button data-load="${i}" ${saved&&!unavailable.includes(i)?"":"disabled"}>불러오기</button></div>`;
     });
-    const dialog=this.modal("시뮬레이션 안 저장·비교",`<p>같은 PC에서 같은 근무지·월·원본을 열면 다시 불러올 수 있습니다. 시급과 요율은 열 때 다시 확인합니다. 저장한 안마다 필요 인원 기준이 다를 수 있습니다.</p>
-      ${table(metricHeaders,this.compare())}${slots.join("")}<div role="status"></div>`,true);
+    const warning=unavailable.length?`<p class="sim-effect warn">${unavailable.map(i=>letters[i]+"안").join(", ")}은 현재 원본과 맞지 않아 비교에서 제외했습니다. 저장 내용은 유지됩니다. 원본과 배정을 확인하세요.</p>`:"";
+    const dialog=this.modal("시뮬레이션 안 저장·비교",`<div class="sim-storage">
+      <p>현재 편성을 보관할 칸에 이름을 적고 ‘저장’을 누르세요. 같은 PC에서 같은 근무지·월·원본을 열면 불러올 수 있습니다.</p>
+      ${slots.join("")}<div role="status"></div></div>${warning}`,true,pop=>setupComparison(pop,plans,saving));
     const message=dialog.querySelector<HTMLElement>("[role=status]")!;
     dialog.querySelectorAll<HTMLButtonElement>("[data-store]").forEach(b=>b.onclick=async()=>{
       const slot=Number(b.dataset.store);
@@ -390,6 +397,7 @@ export class ScheduleSimulation {
     const pop=this.modal("새 근무표에 반영",`<h3>${esc(this.options.site.name)} · ${this.options.month} · 변경 ${this.changeCount}건</h3>
       <p>기존 근무표와 실적은 유지하고 새 근무표와 Excel 파일을 만듭니다. 게시와 실적 승인은 별도로 진행합니다.</p>
       <p>대체 ${this.plan.changes.covers.length}건 · 추가 ${this.plan.changes.extras.length}건 · 월 업무 수당 ${money(payable(total),total.unknown)}</p>
+      <p>예상 인건비 ${estimateLabel(this.base.total)} → ${estimateLabel(total)} (원본 대비 ${costChange(this.base.total,total)})</p>
       ${this.correctionCount?`<div class="sim-effect">${esc(this.ctx.baseline.changes.history.slice(-this.correctionCount).join("\n"))}</div>`:""}
       ${timeIssues.length?`<div class="sim-effect warn">시간 미확정 ${timeIssues.length}건 · ${timeIssues[0].day} ${esc(timeIssues[0].message)}</div>`:""}
       ${check?`<div class="sim-effect warn">점검 ${this.report.problems.length}건 · ${this.ctx.missingMonths.length?"앞뒤 달 저장본 일부 없음":""}

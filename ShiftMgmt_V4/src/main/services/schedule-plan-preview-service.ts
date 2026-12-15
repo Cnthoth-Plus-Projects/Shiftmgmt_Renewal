@@ -189,6 +189,14 @@ const compareAssignmentSlot = (left: AssignmentSlot, right: AssignmentSlot) =>
     ? left.teamRank - right.teamRank
     : compareRosterMemberSlot(left, right);
 
+/** Reuse the export order, including the fallback for older schedules without a stored team. */
+export function distributionSlots(schedule: MonthlyScheduleRecord, employeesByCode: Map<string, EmployeeRecord>) {
+  const labels = new Set(schedule.items.map(item => getSchedulableTeamLabel(item, employeesByCode)));
+  const ordered = [...labels].filter(label => label && label.toUpperCase() !== "POOL").sort(compareTeamLabel);
+  const teamCodeMap = new Map(ordered.map((label, i) => [label, toAlphabetCode(i)]));
+  return buildAssignmentMaps({ schedule, employeesByCode, teamCodeMap }).employeeSlotsByDateAndDuty;
+}
+
 // 조원 표기 순서는 조 구성에서 배치한 순서를 그대로 따른다(맨 위가 조장).
 // 이름 가나다순으로 다시 세우면 조장이 중간으로 밀린다.
 const buildRosterSegmentText = (
@@ -274,7 +282,7 @@ const buildAssignmentMaps = (input: {
   const teamRankByCode = new Map(
     Array.from(input.teamCodeMap.values()).map((teamCode, index) => [teamCode, index] as const)
   );
-  const employeeSlotsByDateAndDuty = new Map<string, AssignmentSlot[]>();
+  const employeeSlotsByDateAndDuty = new Map<string, (AssignmentSlot & { item: MonthlyScheduleItem })[]>();
 
   input.schedule.items.forEach((item) => {
     const dutyCode = normalizeDutyCode(item.dutyCode);
@@ -304,6 +312,7 @@ const buildAssignmentMaps = (input: {
       const currentSlots = employeeSlotsByDateAndDuty.get(key) ?? [];
 
       currentSlots.push({
+        item,
         employeeCode: item.employeeCode ?? "",
         employeeName,
         sortOrder: getItemSortOrder(item),
@@ -331,6 +340,7 @@ const buildAssignmentMaps = (input: {
   });
 
   return {
+    employeeSlotsByDateAndDuty,
     teamCodesByDateAndDuty,
     employeeNamesByDateAndDuty
   };

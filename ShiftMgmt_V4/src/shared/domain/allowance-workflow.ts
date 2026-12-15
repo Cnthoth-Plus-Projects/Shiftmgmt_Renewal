@@ -44,6 +44,8 @@ export interface AllowanceProposalPreviewRow {
   totalWorkMinutes: number;
   totalAllowanceAmount: number;
   earlyPayoutDate?: string;
+  retirementDue?: string;
+  supplemental?: boolean;
 }
 
 export interface AllowanceProposalPreviewSiteSummary {
@@ -56,6 +58,11 @@ export interface AllowanceProposalPreviewSiteSummary {
 }
 
 export interface AllowanceProposalPreview {
+  payoutDate?: string;
+  workMonths?: string[];
+  payoutFingerprint?: string;
+  retirementReviewed?: boolean;
+  retirementsToCheck?: string[];
   workMonth: string;
   generatedAt: string;
   calculationCount: number;
@@ -69,6 +76,9 @@ export interface AllowanceProposalPreview {
 }
 
 export interface AllowanceProposalApprovalInput {
+  payoutDate?: string;
+  payoutFingerprint?: string;
+  retirementReviewed?: boolean;
   calculationIds: string[];
   comment?: string;
   outputFormat?: AllowanceDocumentExportFormat;

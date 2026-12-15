@@ -1,3 +1,4 @@
+import { payoutLabel, payoutSummary, workMonthLabel, workMonthsOf } from "../../shared/domain/allowance-payout";
 import type { AllowanceRateAxis } from "../../shared/domain/allowance-rate-matrix";
 import {
   ALLOWANCE_DOCUMENT_OWNER_DEPARTMENT,
@@ -46,6 +47,7 @@ interface PdfExportRow {
   summaryCategory: "substitute" | "overtime" | "legalHoliday";
   businessCategoryLabel: string;
   earlyPayoutDate?: string;
+  supplemental?: boolean;
   substituteAmount: number;
   summaryOvertimeAmount: number;
   holidayAmount: number;
@@ -253,7 +255,7 @@ const renderAttachmentOneTableHtml = (input: {
               <td class="center">${escapeHtml(formatEmployeeRank(row.employeeRank))}</td>
               <td class="center">${escapeHtml(row.department)}</td>
               <td class="center attachment-type-cell">${escapeHtml(workTypeLabel)}</td>
-              <td class="${workDateClassName}">${escapeHtml(input.formatDate(row.workDate))}</td>
+              <td class="${workDateClassName}">${escapeHtml(input.formatDate(row.workDate))}<br><small>${escapeHtml(payoutLabel(row))}</small></td>
               <td class="center attachment-type-division-cell">${renderAttachmentTypeDivisionHtml(workTypeDivisionLabel)}</td>
               <td class="center">${escapeHtml(input.formatHoursLabel(row.calculation.snapshot.breakdown.totalWorkMinutes))}</td>
               <td class="center">${escapeHtml(input.formatHoursLabel(row.primaryMinutes))}</td>
@@ -396,7 +398,7 @@ const renderAttachmentTwoTableHtml = (input: {
           return `
             <tr>
               <td class="center">${currentIndex}</td>
-              <td>${escapeHtml(department)}</td>
+              <td>${escapeHtml(department)}<br><small>${escapeHtml(payoutLabel(row))}</small></td>
               <td class="center">${escapeHtml(input.formatDate(row.workDate))}</td>
               <td class="center">${escapeHtml(row.employeeName)}</td>
               <td class="number">${formatOptionalAmountLabel(row.substituteAmount, input.formatCurrencyLabel)}</td>
@@ -552,10 +554,11 @@ const renderProposalHighlightCardHtml = (input: {
 const renderAttachmentOneTitleHtml = (input: {
   logoDataUrl: string | null;
   workMonth: string;
+  months?: string[];
 }) => `
   <div class="attachment-title attachment-title-strip">
     <div class="attachment-title-copy">
-      <h1>${escapeHtml(buildAllowanceAttachmentOneTitle(input.workMonth))}</h1>
+      <h1>${escapeHtml(buildAllowanceAttachmentOneTitle(input.workMonth).replace(/\([^()]+\)$/, input.months?.length ? `(${input.months.join(" · ")})` : "$&"))}</h1>
     </div>
     ${renderDocumentBrandLogo(input.logoDataUrl)}
   </div>
@@ -565,10 +568,11 @@ const renderAttachmentTwoTitleHtml = (input: {
   dateRangeLabel: string;
   logoDataUrl: string | null;
   workMonth: string;
+  months?: string[];
 }) => `
   <div class="attachment-title attachment-title-strip">
     <div class="attachment-title-copy">
-      <h1>별첨2. ${escapeHtml(buildAllowanceAttachmentTwoTitle(input.workMonth))}</h1>
+      <h1>별첨2. ${escapeHtml(input.months && input.months.length > 1 ? `교대근무 연장근로 수당 지급 현황 (${input.months.join(" · ")})` : buildAllowanceAttachmentTwoTitle(input.workMonth))}</h1>
       <p class="subtle">${escapeHtml(input.dateRangeLabel)}</p>
     </div>
     ${renderDocumentBrandLogo(input.logoDataUrl)}
@@ -1105,7 +1109,7 @@ export const buildAllowanceProposalHtml = (input: BuildAllowanceProposalHtmlInpu
   const chartMaxAmount = chartSiteSummaries[0]?.totalAmount ?? 1;
   const employeeCount = new Set(input.rows.map((row) => `${row.employeeCode}:${row.employeeName}`)).size;
   const printedDate = input.formatDate(new Date().toISOString().slice(0, 10));
-  const nextPayrollMonthLabel = input.formatNextPayrollMonthLabel(input.workMonth);
+  const workPeriod = workMonthLabel(input.rows, input.workMonth);
   const donutGradient = buildDonutGradient(workTypeSegments.segments, workTypeSegments.grandTotalAmount);
   const proposalAuthorName =
     currentOperationUser?.displayName?.trim() ||
@@ -1609,7 +1613,7 @@ export const buildAllowanceProposalHtml = (input: BuildAllowanceProposalHtmlInpu
                   titleDelta.customText ?? "시간외 근로 수당 지급 품의서"
                 )}</strong>
                 <span class="proposal-title-sub">${escapeHtml(
-                  input.formatMonthLabel(input.workMonth)
+                  workPeriod
                 )} 기준 지급 승인 요청</span>
               </div>
               ${titleDelta.logoAssetId === null ? "" : renderDocumentBrandLogo(brandLogoDataUrl)}
@@ -1624,7 +1628,7 @@ export const buildAllowanceProposalHtml = (input: BuildAllowanceProposalHtmlInpu
               <div class="proposal-copy">
                 <h2 class="proposal-section-title">1. 대상 기준 및 대상자</h2>
                 <p>${escapeHtml(
-                  input.formatMonthLabel(input.workMonth)
+                  workPeriod
                 )} 실적 승인 기준으로 연장근무, 대체근무, 휴일근무 발생분을 집계했습니다. 아래 기준과 대상자를 확인해 결재를 요청합니다.</p>
                 <div class="proposal-callout">
                   <p><strong>① 대상 기준</strong> : 월 근무계획 외 연장, 대체 근무를 수행한 자 또는 휴일근무를 수행한 자</p>
@@ -1648,7 +1652,7 @@ export const buildAllowanceProposalHtml = (input: BuildAllowanceProposalHtmlInpu
               "allowance-pdf.proposal.regular-table",
               regularTableDelta
             )}>
-              <h2 class="proposal-section-title">2. ${Number(input.workMonth.slice(5))}월 지급 요청 내역</h2>
+              <h2 class="proposal-section-title">2. ${Number(input.workMonth.slice(5))}월 ${workMonthsOf(input.rows).length > 1 ? `근무분 정규 지급 · ${escapeHtml(payoutSummary(regularRows))}` : "지급 요청 내역"}</h2>
               <table>
                 ${proposalRegularColgroup}
                 <thead>
@@ -1692,7 +1696,7 @@ export const buildAllowanceProposalHtml = (input: BuildAllowanceProposalHtmlInpu
               "allowance-pdf.proposal.early-table",
               earlyTableDelta
             )}>
-              <h2 class="proposal-section-title">3. ${escapeHtml(nextPayrollMonthLabel)} 퇴사자 지급 내역</h2>
+              <h2 class="proposal-section-title">3. 퇴사자 조기 지급 내역 · ${escapeHtml(payoutSummary(earlyPayoutRows))}</h2>
               ${
                 earlyPayoutSiteSummaries.length > 0
                   ? `<table>
@@ -1740,7 +1744,7 @@ export const buildAllowanceProposalHtml = (input: BuildAllowanceProposalHtmlInpu
               "allowance-pdf.proposal.footer",
               footerDelta
             )}>
-              <p><span class="proposal-section-title">4. 지급 요청일</span> : ${escapeHtml(nextPayrollMonthLabel)} 급여일</p>
+              <p><span class="proposal-section-title">4. 지급 요청일</span> : ${escapeHtml(payoutSummary(input.rows))}</p>
               <p><span class="proposal-section-title">5. 세부내역</span> : 별첨1, 별첨2 참조</p>
             </section>
           `
@@ -1765,7 +1769,7 @@ export const buildAllowanceProposalHtml = (input: BuildAllowanceProposalHtmlInpu
                     chartTitleDelta.customText ?? "수당 분포 요약 차트"
                   )}</strong>
                   <span class="proposal-title-sub">${escapeHtml(
-                    input.formatMonthLabel(input.workMonth)
+                    workPeriod
                   )} 지급액 기준</span>
                 </div>
                 ${chartTitleDelta.logoAssetId === null ? "" : renderDocumentBrandLogo(brandLogoDataUrl)}
@@ -1938,7 +1942,8 @@ export const buildAllowanceAttachmentOneHtml = (input: BuildAllowanceAttachmentO
 
   const titleHtml = renderAttachmentOneTitleHtml({
     logoDataUrl: titleDelta.logoAssetId === null ? null : brandLogoDataUrl,
-    workMonth: input.workMonth
+    workMonth: input.workMonth,
+    months: workMonthsOf(input.rows)
   }).replace("<div class=\"attachment-title-strip\"", `<div class="attachment-title-strip" ${formatBlockWrapperAttr("allowance-pdf.attachment1.title", titleDelta)}`);
 
   let tableHtml = renderAttachmentOneTableHtml({
@@ -2075,9 +2080,10 @@ export const buildAllowanceAttachmentTwoHtml = (input: BuildAllowanceAttachmentT
   const tableDelta = getDelta("allowance-pdf.attachment2.table");
 
   const titleHtml = renderAttachmentTwoTitleHtml({
-    dateRangeLabel: input.formatProposalDateRange(input.workMonth),
+    dateRangeLabel: `${workMonthsOf(input.rows).map(input.formatProposalDateRange).join(" · ")} / 지급 ${payoutSummary(input.rows)}`,
     logoDataUrl: titleDelta.logoAssetId === null ? null : brandLogoDataUrl,
-    workMonth: input.workMonth
+    workMonth: input.workMonth,
+    months: workMonthsOf(input.rows)
   }).replace("<div class=\"attachment-title-strip\"", `<div class="attachment-title-strip" ${formatBlockWrapperAttr("allowance-pdf.attachment2.title", titleDelta)}`);
 
   let tableHtml = renderAttachmentTwoTableHtml({

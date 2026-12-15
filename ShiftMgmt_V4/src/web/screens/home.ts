@@ -22,6 +22,7 @@ import {
 
 import { copyGuidance, guideButton, guideDetails, guideSteps, type OpenWorkflow, type ScheduleTarget } from "./workflow-guide";
 import { showHomeRecoveryDetails } from "./home-recovery-details";
+import { MonthCloseDialog } from "./month-close";
 
 export interface HomeScreenOptions {
   scheduleSelection?: Pick<ScheduleTarget, "siteId" | "month">;
@@ -32,6 +33,7 @@ export interface HomeScreenOptions {
 }
 
 export class HomeScreen {
+  private monthClose = new MonthCloseDialog();
   private container: HTMLElement;
   private session: AuthSession;
   private onSessionExpired?: () => void;
@@ -88,6 +90,7 @@ export class HomeScreen {
   }
 
   public destroy(): void {
+    this.monthClose.close();
     this.destroyed = true;
     this.loadGeneration++;
     for (const action of Object.values(this.homeActions)) {
@@ -624,6 +627,13 @@ export class HomeScreen {
       if (bar) {
         bar.style.width = `${ratioPercent}%`;
       }
+    }
+    const navigate = this.openWorkflow;
+    if (navigate) {
+      const check = guideButton("월 마감 점검", () =>
+        this.monthClose.open(this.monthContext?.yearMonth, navigate, this.onSessionExpired));
+      check.id = "home-month-close";
+      settleCard.querySelector(".progress-card-header")?.append(check);
     }
     progressGrid.appendChild(settleCard);
 

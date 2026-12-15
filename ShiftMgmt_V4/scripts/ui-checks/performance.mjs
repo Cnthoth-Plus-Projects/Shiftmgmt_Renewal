@@ -57,7 +57,7 @@ const resourcesDir = path.join(
 );
 fs.mkdirSync(resourcesDir, { recursive: true });
 const plannedScenarios = Array.from(
-  { length: 21 },
+  { length: 22 },
   (_, i) => `S${String(i + 1).padStart(2, "0")}`
 ).filter(id => !focusIDs.size || focusIDs.has(id));
 const completedScenarios = [];
@@ -269,6 +269,99 @@ async function run() {
   const approve=async row=>{await select(row);await page.locator('#btn-perf-approve').click();await page.locator('#perf-approve-current-rate').waitFor();await page.locator('#btn-modal-confirm').click();await page.waitForFunction(()=>!document.querySelector('#perf-approve-rate'));await ready();};
   await open();
   if(isPreview){const preview={url:targetUrl,userDataDir,resourcesDir,out:resolvedOut,helperPid:process.pid,fixture:fixtureResult};fs.writeFileSync(path.join(resolvedOut,'preview.json'),JSON.stringify(preview,null,2));await page.screenshot({path:path.join(capturesDir,'preview.png')});process.stdout.write('[PREVIEW_READY] '+JSON.stringify({url:targetUrl,out:resolvedOut})+'\n');await new Promise(()=>{});}
+  await step("S22", async () => {
+    const snapshot = take(await api("listPerformanceOverview", { scheduleMonth: "2026-05", approvalScope: "pending" }));
+    const candidate = snapshot.distributionComparisons.find(file =>
+      file.baseline && !file.baseline.legacy && file.rows.some(row => row.change !== "same") &&
+      !snapshot.groups.flatMap(g => g.rows).some(row => row.fileId === file.fileId && row.latestApprovalId));
+    assert.ok(candidate, "a first return without prior approvals");
+    const source = fixtureResult.createdExcelFiles.find(f => f.fileName === candidate.fileName);
+    const original = take(await api("listSchedulePlanExports")).find(item =>
+      item.siteName === candidate.site && item.exportedAt === candidate.baseline.exportedAt);
+    assert.ok(source && original && underTemp(source.filePath) && underTemp(original.outputPath));
+    const previous = fs.readFileSync(source.filePath);
+    const balance = await count();
+    const dialog = page.locator("#perf-distribution");
+    const choose = async () => {
+      assert.equal(await page.locator("#btn-perf-distribution").count(), 1);
+      await page.locator("#btn-perf-distribution").click({timeout: 5000});
+      const idx = await dialog.locator("#dist-file option").evaluateAll((options, name) =>
+        options.findIndex(option => option.textContent.includes(name)), candidate.fileName);
+      assert.ok(idx >= 0);
+      await dialog.locator("#dist-file").selectOption(String(idx));
+    };
+    try {
+      const first = snapshot.groups.flatMap(g => g.rows).find(row => row.fileId === candidate.fileId);
+      assert.ok(first && !first.latestApprovalId);
+      await select(first);
+      await page.locator("#btn-perf-compare").click({timeout:5000});
+      await dialog.waitFor({timeout:5000});
+      assert.ok(await dialog.locator("#dist-file").evaluate((el, name) =>
+        el.selectedOptions[0].textContent.includes(name), candidate.fileName));
+      await dialog.locator("#dist-close").click();
+      await clear();
+      await refresh();
+      await choose();
+      const only = dialog.locator("#dist-only");
+      assert.ok(await only.isChecked());
+      const changed = await dialog.locator("tr[data-state]").count();
+      assert.ok(changed > 0);
+      await only.uncheck();
+      assert.equal(await dialog.locator("tr[data-state]").count(), candidate.rows.length);
+      await only.check();
+      await dialog.getByRole("button", {name:"조치하기"}).first().click();
+      assert.match(await dialog.locator(".dist-help:visible").innerText(), /저장하고 엑셀을 닫은 후/);
+      await page.screenshot({path: path.join(capturesDir, "distribution.png")});
+      await page.setViewportSize({width:1280, height:720});
+      assert.ok(await dialog.evaluate(root => {
+        const box = root.querySelector(".workforce-modal-box").getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+          Math.abs(box.left + box.width / 2 - innerWidth / 2) < 3 && root.querySelector("#dist-reread").getBoundingClientRect().bottom <= innerHeight;
+      }));
+      await page.screenshot({path: path.join(capturesDir, "distribution-small.png")});
+      fs.copyFileSync(original.outputPath, source.filePath);
+      await dialog.locator("#dist-reread").click();
+      await ready();
+      await dialog.waitFor({timeout: 10000});
+      assert.match(await dialog.locator(".dist-counts").innerText(), /차이·확인 0건/);
+      assert.equal(await dialog.locator("#dist-file").evaluate(el => el.selectedOptions[0].textContent.includes("차이 0건")), true);
+      assert.equal(await count(), balance);
+      await page.screenshot({path: path.join(capturesDir, "distribution-corrected.png")});
+      // A return with no payable entries still needs an accessible, file-level comparison.
+      const originalCells = await dialog.locator("tr[data-state] th small").allTextContents();
+      const empty = new ExcelJS.Workbook();
+      await empty.xlsx.readFile(original.outputPath);
+      const sheet = empty.worksheets[0];
+      assert.ok(originalCells.length > 1);
+      for (const [index, address] of originalCells.entries()) {
+        const pair = /^([A-Z]+\d+) \/ ([A-Z]+\d+)$/.exec(address);
+        assert.ok(pair, address);
+        sheet.getCell(pair[1]).value = index === 0 ? null : "None";
+        sheet.getCell(pair[2]).value = null;
+      }
+      await empty.xlsx.writeFile(source.filePath);
+      await dialog.locator("#dist-reread").click();
+      await ready();
+      await dialog.waitFor({timeout: 10000});
+      assert.match(await dialog.locator(".dist-counts").innerText(), /누락 확인 1건/);
+      assert.equal(await dialog.getByText("근무 취소", {exact:true}).count(), originalCells.length - 1);
+      const emptySnapshot = take(await api("listPerformanceOverview", { scheduleMonth: "2026-05", approvalScope: "pending" }));
+      const emptyReport = emptySnapshot.distributionComparisons.find(file => file.fileName === candidate.fileName);
+      assert.ok(emptyReport && emptyReport.rows.length === originalCells.length);
+      assert.ok(!emptySnapshot.groups.flatMap(g => g.rows).some(row => row.fileId === emptyReport.fileId));
+      assert.equal(await page.locator("#btn-perf-distribution").count(), 1);
+      assert.equal(await count(), balance);
+      await page.screenshot({path: path.join(capturesDir, "distribution-empty.png")});
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state: "detached"});
+      return { firstReturn: true, fromDetail: true, changed, assignments: candidate.rows.length, afterCorrection: 0, zeroEntries: true,
+        cancelled: originalCells.length - 1, missing: 1, calculationsUnchanged: true };
+    } finally {
+      fs.writeFileSync(source.filePath, previous);
+      await page.setViewportSize({width:1707, height:825});
+      if (!focusIDs.size || focusIDs.size > 1) await refresh();
+    }
+  });
   await step("S21", () => verifyPerformanceGuidance({page, fixture: fixtureResult, isolatedRoot: userDataDir, rows, select, ready, open}));
   await step("S01", async () => {
     await page.locator('button[data-id="workforce"]').click();
@@ -279,6 +372,7 @@ async function run() {
     page.on("request", record);
     try {
       assert.equal(await page.locator(".perf-data-row").count(), 0);
+      assert.equal(await page.locator("#btn-perf-distribution").count(), 0);
       await page.getByRole("heading", {name:"실적을 조회해 주세요"}).waitFor();
       assert.equal(await page.locator("#kpi-total .perf-kpi-card-value").textContent(), "—");
       await page.waitForTimeout(3000);

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { payday, payoutDates, payoutLabel, payoutSummary, validPayoutDate, workMonthLabel, workMonthsOf } from "../../shared/domain/allowance-payout";
 import { DocumentOutputBatch } from "./document-output-batch";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -881,6 +883,18 @@ const captureProposalCustomerGroupLabelStyle = (
   };
 };
 
+// Excel does not autofit stored row heights, particularly for merged cells.
+// Reserve enough vertical space for Korean text and for each explicit line.
+const fitExportText = (cell: ExcelJS.Cell, lineWidth: number, minHeight = 0) => {
+  const lines = cell.text.split("\n").reduce((sum, line) => {
+    const width = Array.from(line).reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
+    return sum + Math.max(1, Math.ceil(width / lineWidth));
+  }, 0);
+  cell.alignment = { ...cell.alignment, wrapText: true, shrinkToFit: false, horizontal: "center", vertical: "middle" };
+  const row = cell.worksheet.getRow(Number(cell.row));
+  row.height = Math.min(409, Math.max(row.height ?? 0, minHeight, lines * 16 + 4));
+};
+
 const setProposalSiteSummaryLabel = (
   worksheet: ExcelJS.Worksheet,
   rowNumber: number,
@@ -907,6 +921,8 @@ const setProposalSiteSummaryLabel = (
       labelStyle.siteCellBorder,
       labelStyle.alignment
     );
+    fitExportText(worksheet.getCell(`B${rowNumber}`), 17);
+    fitExportText(worksheet.getCell(`D${rowNumber}`), 16);
     return;
   }
 
@@ -921,6 +937,7 @@ const setProposalSiteSummaryLabel = (
     labelStyle.mergedSiteBorder,
     labelStyle.alignment
   );
+  fitExportText(worksheet.getCell(`B${rowNumber}`), 32);
 };
 
 const mergeProposalCustomerSummaryCells = (
@@ -1146,7 +1163,7 @@ const syncUpdatedProposalEarlyPayoutHeaderRows = (
 const syncUpdatedProposalFooterRows = (
   worksheet: ExcelJS.Worksheet,
   totalRowNumber: number,
-  nextPayrollMonthLabel: string,
+  paymentLabel: string,
   rowOffset = 0
 ) => {
   const footerStartRow = totalRowNumber + 2;
@@ -1159,9 +1176,9 @@ const syncUpdatedProposalFooterRows = (
     endColumn: 8
   });
 
-  worksheet.getCell(`B${footerStartRow}`).value = `4. 지급 요청일 : ${nextPayrollMonthLabel} 급여일`;
+  worksheet.getCell(`B${footerStartRow}`).value = `4. 지급 요청일 : ${paymentLabel}`;
   worksheet.getCell(`B${footerStartRow + 1}`).value =
-    "5. 세부내역 : 별첨1. DT사업1팀 스케줄근무자 시간외근로수당 내역 참조   [끝].";
+    "5. 세부내역 : 별첨1 근무별 수당 내역, 별첨2 월간 지급 현황 참조   [끝].";
   syncUpdatedProposalTitleFonts(
     worksheet,
     [`B${footerStartRow}`, `B${footerStartRow + 1}`],
@@ -1266,7 +1283,7 @@ const syncUpdatedProposalFixedVisuals = (
 const syncCompactProposalFooterRows = (
   worksheet: ExcelJS.Worksheet,
   grandTotalRowNumber: number,
-  nextPayrollMonthLabel: string,
+  paymentLabel: string,
   rowOffset = 0
 ) => {
   const footerStartRow = grandTotalRowNumber + 2;
@@ -1277,9 +1294,9 @@ const syncCompactProposalFooterRows = (
     startColumn: 2,
     endColumn: 8
   });
-  worksheet.getCell(`B${footerStartRow}`).value = `4. 지급 요청일 : ${nextPayrollMonthLabel} 급여일`;
+  worksheet.getCell(`B${footerStartRow}`).value = `4. 지급 요청일 : ${paymentLabel}`;
   worksheet.getCell(`B${footerStartRow + 1}`).value =
-    "5. 세부내역 : 별첨1. DT사업1팀 스케줄근무자 시간외근로수당 내역 참조   [끝].";
+    "5. 세부내역 : 별첨1 근무별 수당 내역, 별첨2 월간 지급 현황 참조   [끝].";
   syncUpdatedProposalTitleFonts(
     worksheet,
     [`B${footerStartRow}`, `B${footerStartRow + 1}`],
@@ -1344,7 +1361,13 @@ const writeAttachmentOneDetailRow = (
   worksheet.getCell(`D${rowNumber}`).value = row.employeeRank ?? "-";
   worksheet.getCell(`E${rowNumber}`).value = row.department;
   worksheet.getCell(`F${rowNumber}`).value = row.businessCategoryLabel;
-  worksheet.getCell(`G${rowNumber}`).value = formatDate(row.workDate);
+  const dateCell = worksheet.getCell(`G${rowNumber}`);
+  dateCell.value = `${formatDate(row.workDate)}\n${payoutLabel(row)}`;
+  dateCell.font = { ...dateCell.font, size: 9 };
+  fitExportText(dateCell, 20, 38);
+  for (const [col, width] of [["B", 10], ["C", 9], ["E", 16], ["F", 11]] as const) {
+    fitExportText(worksheet.getCell(col + rowNumber), width);
+  }
   worksheet.getCell(`H${rowNumber}`).value = Number(
     formatDecimalHours(row.calculation.snapshot.breakdown.totalWorkMinutes)
   );
@@ -1400,7 +1423,7 @@ const writeAttachmentOneSummaryRow = (
   worksheet: ExcelJS.Worksheet,
   rowNumber: number,
   input: {
-    label: "소   계" | "합   계";
+    label: "소   계" | "합   계" | "조기 소계" | "총 합계";
     rowStyle: CapturedWorksheetRowStyle;
     totals: ReturnType<typeof calculateAttachmentOneTotals>;
   }
@@ -1411,7 +1434,7 @@ const writeAttachmentOneSummaryRow = (
   worksheet.getCell(`C${rowNumber}`).value = input.label;
   worksheet.getCell(`D${rowNumber}`).value = "-";
   worksheet.getCell(`E${rowNumber}`).value = "-";
-  worksheet.getCell(`F${rowNumber}`).value = input.label === "합   계" ? "합계" : "-";
+  worksheet.getCell(`F${rowNumber}`).value = input.label === "합   계" || input.label === "총 합계" ? "합계" : "-";
   worksheet.getCell(`G${rowNumber}`).value = "-";
   worksheet.getCell(`H${rowNumber}`).value = toBlankCellValue(
     input.totals.totalWorkMinutes > 0 ? Number(formatDecimalHours(input.totals.totalWorkMinutes)) : 0
@@ -1451,6 +1474,7 @@ export const writeUpdatedProposalWorkbook = async (input: {
 }) => {
   const workbook = createBuiltInExcelWorkbook("proposal-xlsx");
   const worksheet = workbook.getWorksheet("품의서") ?? workbook.worksheets[0];
+  worksheet.getColumn("D").width = 19;
   const rowOffset = 0;
   const anchorRow = (baseRow: number) => baseRow + rowOffset;
   const isCompactTemplate = true;
@@ -1458,14 +1482,14 @@ export const writeUpdatedProposalWorkbook = async (input: {
   const siteSummaries = buildSiteSummaries(sections.regularRows);
   const earlyPayoutSiteSummaries = buildSiteSummaries(sections.earlyPayoutRows);
   const employeeCount = new Set(input.rows.map((row) => `${row.employeeCode}:${row.employeeName}`)).size;
-  const [yearText, monthText] = input.workMonth.split("-");
-  const monthLabel = `${yearText}년 ${Number(monthText)}월`;
+  const monthText = input.workMonth.slice(5);
+  const monthLabel = workMonthLabel(input.rows, input.workMonth);
   const printedDate = formatDate(new Date().toISOString().slice(0, 10));
   const documentNumber = buildAllowanceProposalDocumentNumber({
     printedDate,
     fallbackWorkMonth: input.workMonth
   });
-  const nextPayrollMonthLabel = formatNextPayrollMonthLabel(input.workMonth);
+  const paymentLabel = payoutSummary(input.rows);
   let grandTotalRowNumber: number | null = null;
 
   writeProposalDecisionCheckboxes(worksheet);
@@ -1477,9 +1501,11 @@ export const writeUpdatedProposalWorkbook = async (input: {
     `${monthLabel}에 발생한 스케쥴근무자의 시간외 근로 수당 지급 승인을 요청드립니다.`;
   worksheet.getCell(`B${anchorRow(14)}`).value = "1. 대상 기준 및 대상자";
   worksheet.getCell(`B${anchorRow(15)}`).value =
-    " ① 대상 기준 : 월근무계획외 연장, 대체 근무을 수행한 자 또는 휴일근무를 수행한 자";
+    " ① 대상 기준 : 월 근무계획 외 연장근무, 대체근무 또는 휴일근무를 수행한 직원";
   worksheet.getCell(`B${anchorRow(16)}`).value = ` ② 당월 지급 대상자 :  ${employeeCount}명`;
-  worksheet.getCell(`B${anchorRow(18)}`).value = `2. ${Number(monthText)}월 지급 요청 내역`;
+  worksheet.getCell(`B${anchorRow(18)}`).value = workMonthsOf(input.rows).length > 1
+    ? `2. ${Number(monthText)}월 근무분 정규 지급 · ${payoutSummary(sections.regularRows)}`
+    : `2. ${Number(monthText)}월 지급 요청 내역${sections.regularRows.some(r => r.supplemental) ? " · 추가 정산 포함" : ""}`;
 
   const regularTemplateDetailCapacity = isCompactTemplate ? 1 : 11;
   const regularDetailStartRowNumber = anchorRow(21);
@@ -1496,7 +1522,7 @@ export const writeUpdatedProposalWorkbook = async (input: {
   const earlyPayoutDetailStartRowNumber = earlyPayoutTitleRowNumber + 3;
 
   worksheet.getCell(`B${earlyPayoutTitleRowNumber}`).value =
-    `3. ${nextPayrollMonthLabel} 퇴사자${isCompactTemplate ? " 조기" : ""} 지급 내역`;
+    `3. 퇴사자 조기 지급 내역 · ${payoutSummary(sections.earlyPayoutRows)}`;
   syncUpdatedProposalTitleFonts(
     worksheet,
     [`B${anchorRow(14)}`, `B${anchorRow(18)}`, `B${earlyPayoutTitleRowNumber}`],
@@ -1520,9 +1546,9 @@ export const writeUpdatedProposalWorkbook = async (input: {
       grandTotalRowNumber,
       input.regularTotalAllowanceAmount + input.earlyPayoutTotalAllowanceAmount
     );
-    syncCompactProposalFooterRows(worksheet, grandTotalRowNumber, nextPayrollMonthLabel, rowOffset);
+    syncCompactProposalFooterRows(worksheet, grandTotalRowNumber, paymentLabel, rowOffset);
   } else {
-    syncUpdatedProposalFooterRows(worksheet, earlyPayoutTotalRowNumber, nextPayrollMonthLabel, rowOffset);
+    syncUpdatedProposalFooterRows(worksheet, earlyPayoutTotalRowNumber, paymentLabel, rowOffset);
   }
 
   if (input.template) {
@@ -1667,6 +1693,10 @@ const writeCompactAttachmentOneWorkbook = async (input: {
   rows: ResolvedAllowanceExportRow[];
   definition?: DocumentLayoutDefinition;
 }) => {
+  // Set the built-in widths first. Saved user layout overrides still run last.
+  for (const [column, width] of Object.entries({ B: 12, C: 11, E: 19, F: 13, G: 22 })) {
+    input.worksheet.getColumn(column).width = width;
+  }
   const regularRows = sortCompactAttachmentOneRows(input.rows.filter((row) => !row.earlyPayoutDate));
   const earlyPayoutRows = sortCompactAttachmentOneRows(input.rows.filter((row) => Boolean(row.earlyPayoutDate)));
   const regularDetailRows = regularRows.length > 0 ? regularRows : null;
@@ -1693,7 +1723,8 @@ const writeCompactAttachmentOneWorkbook = async (input: {
   );
 
   removeNonPrimaryWorksheets(input.workbook, input.worksheet);
-  input.worksheet.getCell("A1").value = buildAllowanceAttachmentOneTitle(input.workMonth);
+  input.worksheet.getCell("A1").value = buildAllowanceAttachmentOneTitle(input.workMonth)
+    .replace(/\([^()]+\)$/, `(${workMonthLabel(input.rows, input.workMonth)})`);
 
   // Clear the template's early-payout header merges (rows 19-21) BEFORE splicing.
   // ExcelJS does not reliably shift merge coordinates across spliceRows, so a stale
@@ -1764,7 +1795,7 @@ const writeCompactAttachmentOneWorkbook = async (input: {
   });
   applyCapturedWorksheetRowStyle(input.worksheet, earlyTitleRowNumber, earlyTitleRowStyle);
   input.worksheet.getCell(`A${earlyTitleRowNumber}`).value =
-    `※ ${formatNextPayrollMonthLabel(input.workMonth)} 퇴사자 조기 지급 내역`;
+    `※ 퇴사자 조기 지급 내역 · ${payoutSummary(earlyPayoutRows)}`;
   writeAttachmentOneHeaderRows(input.worksheet, earlyHeaderTopRowNumber, earlyHeaderRowStyles);
 
   if (earlyDetailRows) {
@@ -1776,6 +1807,14 @@ const writeCompactAttachmentOneWorkbook = async (input: {
         index + 1,
         earlyDetailRowStyle
       );
+    });
+    // Use the template's two reserved rows so the guide and its merges stay in place.
+    const earlySubtotal = earlyDetailStartRowNumber + earlyDetailRows.length;
+    writeAttachmentOneSummaryRow(input.worksheet, earlySubtotal, {
+      label: "조기 소계", rowStyle: subtotalRowStyle, totals: calculateAttachmentOneTotals(earlyPayoutRows)
+    });
+    writeAttachmentOneSummaryRow(input.worksheet, earlySubtotal + 1, {
+      label: "총 합계", rowStyle: totalRowStyle, totals: calculateAttachmentOneTotals(input.rows)
     });
   } else {
     writeAttachmentOneEmptyDetailRow(input.worksheet, earlyDetailStartRowNumber, earlyDetailRowStyle);
@@ -1809,6 +1848,8 @@ const writeCompactAttachmentOneWorkbook = async (input: {
     });
   }
 
+  // Expanded tables need their column headings even on continuation pages.
+  if (input.rows.length > regularTemplateDetailCapacity) input.worksheet.pageSetup.printTitlesRow = "1:4";
   applyDocumentLayoutPrintSetup({ worksheet: input.worksheet, key: { documentKind: "attachment1-xlsx" }, definition: input.definition });
   await writeDocumentWorkbook(input.workbook, input.outputPath);
 };
@@ -1847,6 +1888,9 @@ export const writeAttachmentTwoWorkbook = async (input: {
 }) => {
   const workbook = createBuiltInExcelWorkbook("attachment2-xlsx");
   const worksheet = workbook.getWorksheet("별첨2") ?? workbook.worksheets[0];
+  worksheet.getColumn("B").width = 24;
+  worksheet.getColumn("C").width = 24;
+  worksheet.getColumn("G").width = 22;
   const dataStartRow = 5;
   const detailRowStyle = captureWorksheetRowStyle(worksheet, dataStartRow, 7);
   const subtotalRowStyle = captureWorksheetRowStyle(worksheet, 13, 7);
@@ -1862,7 +1906,13 @@ export const writeAttachmentTwoWorkbook = async (input: {
   titleCell.value = `${titleCell.text.trim()} ${buildAllowanceAttachmentTwoTitle(input.workMonth)}`;
   titleCell.alignment = { ...titleCell.alignment, wrapText: true };
   worksheet.getRow(1).height = Math.max(worksheet.getRow(1).height ?? 0, 32);
-  worksheet.getCell("G2").value = formatProposalDateRange(input.workMonth);
+  const months = workMonthsOf(input.rows);
+  if (months.length > 1) titleCell.value = titleCell.text.replace(/\d{6}$/, months.join(" · "));
+  const period = worksheet.getCell("G2");
+  period.value = months.length > 1 ? `지급 ${payoutSummary(input.rows)}` :
+    `${formatProposalDateRange(input.workMonth)}\n지급 ${payoutSummary(input.rows)}`;
+  period.font = { ...period.font, size: 9 };
+  fitExportText(period, 20, 36);
   const bodyRange = {
     startRow: dataStartRow,
     endRow: Math.max(worksheet.rowCount, 86),
@@ -1891,6 +1941,13 @@ export const writeAttachmentTwoWorkbook = async (input: {
       worksheet.getCell(`F${currentRow}`).value = toNullableCellValue(row.holidayAmount);
       worksheet.getCell(`G${currentRow}`).value = row.totalAllowanceAmount;
       applyCapturedWorksheetRowStyle(worksheet, currentRow, detailRowStyle);
+      fitExportText(worksheet.getCell(`B${currentRow}`), 18);
+      if (row.earlyPayoutDate || row.supplemental || months.length > 1) {
+        const name = worksheet.getCell(`C${currentRow}`);
+        name.value = `${row.employeeName} · ${row.workDate.slice(0, 7)}\n${payoutLabel(row)}`;
+        name.font = { ...name.font, size: 9 };
+      }
+      fitExportText(worksheet.getCell(`C${currentRow}`), 20);
 
       departmentSubstitute += row.substituteAmount;
       departmentOvertime += row.summaryOvertimeAmount;
@@ -1931,6 +1988,11 @@ export const writeAttachmentTwoWorkbook = async (input: {
   );
   worksheet.getCell(`G${currentRow}`).value = input.totalAllowanceAmount;
   applyCapturedWorksheetRowStyle(worksheet, currentRow, totalRowStyle);
+  for (let r = dataStartRow; r <= currentRow; r++) {
+    for (const column of ["D", "E", "F", "G"]) {
+      worksheet.getCell(column + r).numFmt = '#,##0"원"';
+    }
+  }
   clearCellRangeFormatting(worksheet, {
     startRow: currentRow + 1,
     endRow: worksheet.rowCount,
@@ -1965,6 +2027,7 @@ export const writeAttachmentTwoWorkbook = async (input: {
     worksheet.mergeCells("A1:E1");
   }
 
+  worksheet.pageSetup.printTitlesRow = "1:4";
   applyDocumentLayoutPrintSetup({ worksheet, key: { documentKind: "attachment2-xlsx" }, definition: input.definition });
   await writeDocumentWorkbook(workbook, input.outputPath);
 };
@@ -1972,6 +2035,7 @@ export const writeAttachmentTwoWorkbook = async (input: {
 export const writeAttachmentTwoWorkbookForTest = writeAttachmentTwoWorkbook;
 
 export const buildAllowanceProposalPreview = (input: {
+  payoutDate?: string;
   calculationIds: string[];
 }): AllowanceProposalPreview => {
   const context = buildResolvedAllowanceDocumentContext(input, {
@@ -1979,7 +2043,19 @@ export const buildAllowanceProposalPreview = (input: {
     statusErrorMessage: "품의 승인 대상에는 승인된 수당만 포함할 수 있습니다."
   });
 
+  if (input.payoutDate !== undefined && (!validPayoutDate(input.payoutDate) ||
+      context.results.some(row => payday(row) !== input.payoutDate))) {
+    throw new Error("선택한 지급일과 다른 건이 있습니다. 지급일 조정에서 대상을 다시 선택하세요.");
+  }
+  const dates = payoutDates(context.results);
+  const payoutFingerprint = createHash("sha256").update(JSON.stringify(context.retirementsToCheck)).update(JSON.stringify(context.exportRows.map(({calculation: r}) =>
+    [r.id, r.signature, r.employeeCode, r.workDate, r.siteName, r.status, r.snapshot.totalAllowanceAmount,
+      r.earlyPayoutDate, r.retirementDue, r.supplemental]).sort(([a], [b]) => String(a).localeCompare(String(b))))).digest("hex");
   return {
+    payoutDate: dates.length === 1 ? dates[0] : undefined,
+    workMonths: workMonthsOf(context.results),
+    payoutFingerprint,
+    retirementsToCheck: context.retirementsToCheck,
     workMonth: context.workMonth,
     generatedAt: new Date().toISOString(),
     calculationCount: context.results.length,
@@ -1998,7 +2074,9 @@ export const buildAllowanceProposalPreview = (input: {
       businessCategoryLabel: row.businessCategoryLabel,
       totalWorkMinutes: row.calculation.snapshot.breakdown.totalWorkMinutes,
       totalAllowanceAmount: row.totalAllowanceAmount,
-      earlyPayoutDate: row.earlyPayoutDate
+      earlyPayoutDate: row.earlyPayoutDate,
+      retirementDue: row.calculation.retirementDue,
+      supplemental: row.supplemental
     })),
     regularSiteSummaries: mapPreviewSiteSummaries(
       buildSiteSummaries(context.proposalSections.regularRows)
@@ -2025,6 +2103,9 @@ export const exportAllowanceDocuments = async (
       allowedStatuses: ["approved", "proposal-approved"],
       statusErrorMessage: "승인된 수당만 문서로 출력할 수 있습니다. 먼저 수당 승인을 진행해 주세요."
     });
+    // A combined set belongs in the common payroll month. Single-month files keep their original paths.
+    const outputMonth = workMonthsOf(resolvedContext.results).length > 1
+      ? payday(resolvedContext.results[0]).slice(0, 7) : resolvedContext.workMonth;
     const settings = getStoredAppSettingsSnapshot(context);
     const proposalOutputDir = path.resolve(settings.allowanceProposalExportDir);
     const attachment1OutputDir = path.resolve(settings.allowanceAttachment1ExportDir);
@@ -2065,7 +2146,7 @@ export const exportAllowanceDocuments = async (
         throw new Error("수당 PDF 레이아웃 정의의 출력 멤버 구성이 올바르지 않습니다.");
       }
 
-      const [yearText, monthText] = resolvedContext.workMonth.split("-");
+      const [yearText, monthText] = outputMonth.split("-");
       const year = Number(yearText);
       const month2 = monthText;
 
@@ -2119,7 +2200,7 @@ export const exportAllowanceDocuments = async (
     } else {
       const [proposalLayout, attachment1Layout, attachment2Layout] = layouts;
 
-      const [yearText, monthText] = resolvedContext.workMonth.split("-");
+      const [yearText, monthText] = outputMonth.split("-");
       const year = Number(yearText);
       const month2 = monthText;
 

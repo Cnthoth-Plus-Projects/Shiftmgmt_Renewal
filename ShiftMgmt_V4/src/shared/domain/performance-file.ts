@@ -445,7 +445,12 @@ export const isHourlyRateUnappliedPerformanceEntry = (
 
 export interface PerformanceFileDetail extends PerformanceFileMetadataRecord {
   /** Recheck pending workbooks after a parser or holiday-calendar change, even with zero rows. */
-  intakeReview?: { key: string; warnings: string[]; missingSubstitute: boolean };
+  intakeReview?: {
+    key: string;
+    warnings: string[];
+    missingSubstitute: boolean;
+    roster?: import("./performance-distribution").ReturnedRoster;
+  };
   cancellationHistory?: PerformanceCancellationHistoryRecord[];
   alerts: PerformanceAlert[];
   previewRows: Array<Record<string, string | number>>;
@@ -520,6 +525,7 @@ export interface PerformanceApprovalArchiveSummary {
 }
 
 export interface PerformanceOverviewSnapshot {
+  distributionComparisons?: import("./performance-distribution").DistributionComparison[];
   groups: PerformanceOverviewSiteGroup[];
   reapprovalFiles: PerformanceReapprovalFileSummary[];
   syncIssues: PerformanceFileSyncIssue[];

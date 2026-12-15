@@ -52,6 +52,7 @@ import {
 import { listStoredEmployees } from "./employee-storage-service";
 import {
   assertScheduleLayoutRevisionMetadata,
+  SCHEDULE_LAYOUT_METADATA_SHEET_NAME,
   type SchedulePlanSectionTableLayout as SectionTableLayout,
   assertScheduleWorkbookProtectedStructure,
   computeCanonicalDigestSha256,
@@ -73,6 +74,7 @@ import { listStoredSites } from "./site-storage-service";
 import { getStoredAppSettingEntry } from "./app-settings-storage-service";
 import { listStoredHolidayCalendars } from "./operations-storage-service";
 import type { PerformanceFileDetail } from "../../shared/domain/performance-file";
+import type { ReturnedRoster } from "../../shared/domain/performance-distribution";
 
 interface SchedulePerformanceParseResult {
   intakeReview: NonNullable<PerformanceFileDetail["intakeReview"]>;
@@ -180,7 +182,7 @@ export const getReturnCalendar = (month: string) => {
     .flatMap(calendar => calendar.items)
     .map(item => item.holidayDate)
     .filter(date => date.startsWith(month + "-")));
-  return { dates, key: "return-v2/" + month + "/" + [...dates].sort().join(",") };
+  return { dates, key: "return-v3/" + month + "/" + [...dates].sort().join(",") };
 };
 
 const readWorkbook = async (filePath: string) => {
@@ -1670,7 +1672,8 @@ const buildOvertimeEntries = (
   worksheet: ExcelJS.Worksheet,
   context: RowParseContext,
   sectionLayout: SectionTableLayout,
-  fileAlerts: PerformanceAlert[]
+  fileAlerts: PerformanceAlert[],
+  unread: NonNullable<ReturnedRoster["unreadOvertime"]>
 ) => {
   const entries: PerformanceEntryRecord[] = [];
   const incompleteRows: number[] = [];
@@ -1698,7 +1701,10 @@ const buildOvertimeEntries = (
     if (!isValidDateString(workDate) || !employeeName) {
       const hasClock = [sectionLayout.startHourColumn, sectionLayout.endHourColumn]
         .some(column => column && normalizeCellText(row.getCell(column).value) !== "");
-      if (hasClock && (rawDate || employeeName)) incompleteRows.push(rowNumber);
+      if (hasClock && (rawDate || employeeName)) {
+        incompleteRows.push(rowNumber);
+        unread.push({ row: rowNumber, date: isValidDateString(workDate) ? workDate : "", worker: employeeName });
+      }
       return;
     }
     if (isExcludedReturnedPerformanceEmployeeName(employeeName, context.employeeResolvers)) return;
@@ -1965,6 +1971,41 @@ const markMissingScheduleRows = (
   });
 };
 
+// Ordinary weekdays and explicit cancellations can produce zero allowance entries.
+// Retain only the duty grid and substitute references needed for a first-return comparison.
+function readReturnedRoster(
+  worksheet: ExcelJS.Worksheet, layout: SchedulePlanTemplateLayout, substitute: SectionTableLayout,
+  reference: ExcelJS.CellValue | undefined, parsedScheduleId?: string
+): ReturnedRoster {
+  const columns = layout.supportedWorkingDutyCodes.flatMap(duty =>
+    (layout.regularPlanColumns[duty] ?? []).map((regular, index) =>
+      ({ duty, regular, changed: layout.changedPlanColumns[duty]?.[index] ?? "" })));
+  const cells: ReturnedRoster["cells"] = [];
+  const dates = layout.rescheduleDateCells.map((address, day) => {
+    const row = Number(address.match(/\d+$/)?.[0]);
+    columns.forEach((slot, column) => {
+      const regular = normalizeCellText(worksheet.getCell(slot.regular + row).value);
+      const changed = slot.changed ? normalizeCellText(worksheet.getCell(slot.changed + row).value) : "";
+      if ((regular && regular !== "-") || (changed && changed !== "-")) {
+        cells.push({ day, column, regular, changed });
+      }
+    });
+    return { address, date: normalizeDateText(worksheet.getCell(address).value) };
+  });
+  const substitutes: ReturnedRoster["substitutes"] = [];
+  for (let row = substitute.startRow; row <= substitute.endRow; row++) {
+    const original = getRowText(worksheet, row, substitute.originalWorkerColumns ?? []);
+    const worker = getRowText(worksheet, row, substitute.substituteWorkerColumns ?? []);
+    if (!isEmptyMarker(original) || !isEmptyMarker(worker)) {
+      substitutes.push({ row, date: normalizeDateText(worksheet.getCell(substitute.dateColumns[0] + row).value), original, worker });
+    }
+  }
+  return {
+    reference: reference == null ? undefined : typeof reference === "string" ? reference : "invalid",
+    parsedScheduleId, dates, columns, cells, substitutes
+  };
+}
+
 export const parseReturnedSchedulePerformanceFile = async (input: {
   filePath: string;
   fileId: string;
@@ -2070,10 +2111,11 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
     warnings.push(`${label} 평일의 홍길동 자리에 이름만 있어 대체 실적에 반영하지 못했습니다. 대체근무자 투입 이력에 같은 날짜, 근무 예정자 ‘홍길동’, 대체 근무자 실명을 적고 다시 읽어 주세요.`);
   }
   scheduleAlerts.push(...warnings.map(message => ({ severity: "warning" as const, message })));
+  const unreadOvertime: NonNullable<ReturnedRoster["unreadOvertime"]> = [];
   const parsedEntries = [
     ...holidayEntries,
     ...substitutes,
-    ...buildOvertimeEntries(worksheet, context, sectionLayouts.overtime, scheduleAlerts)
+    ...buildOvertimeEntries(worksheet, context, sectionLayouts.overtime, scheduleAlerts, unreadOvertime)
   ].sort(
       (left, right) =>
         left.sortOrder - right.sortOrder ||
@@ -2095,6 +2137,9 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
       (!entry.employeeCode || entry.employeeCode.trim() === "")
     ) {
       unassignedCodeCount++;
+      if (entry.section === "overtime") {
+        unreadOvertime.push({row: entry.sourceRowNumber, date: entry.workDate, worker: entry.employeeName});
+      }
     } else {
       filteredEntries.push(entry);
     }
@@ -2114,7 +2159,14 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
   const entries = validateEmployeeTimeConflicts(retainedEntries);
 
   return {
-    intakeReview: { key: calendar.key, warnings, missingSubstitute: unmatched.size > 0 },
+    intakeReview: {
+      key: calendar.key, warnings, missingSubstitute: unmatched.size > 0,
+      roster: {
+        ...readReturnedRoster(worksheet, layout, sectionLayouts.substitute,
+          workbook.getWorksheet(SCHEDULE_LAYOUT_METADATA_SHEET_NAME)?.getCell("B1").value, scheduleContext.schedule?.id),
+        unreadOvertime
+      }
+    },
     sheetName: worksheet.name,
     rowCount: worksheet.rowCount,
     columnCount: worksheet.columnCount,

@@ -1,3 +1,5 @@
+import { employeeMonth, retirementForWork, validPayoutDate, regularPayday } from "../../shared/domain/allowance-payout";
+import { listStoredEmployees } from "./employee-storage-service";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -39,6 +41,7 @@ import {
 } from "./operations-storage-service";
 import { getSqliteDatabase, isSqliteStorageReady } from "./sqlite-storage-service";
 
+export const approvalsInProgress = new Set<string>();
 const calculationResultsStore: AllowanceCalculationResultRecord[] = [];
 
 const isAllowanceCalculationStatus = (value: unknown): value is AllowanceCalculationStatus =>
@@ -177,8 +180,24 @@ const listStoredCalculationRecords = (): AllowanceCalculationResultRecord[] => {
   return [...calculationResultsStore];
 };
 
+// A later early payment must never rename an older regular proposal on reprint.
+const withSettledPayouts = (records: AllowanceCalculationResultRecord[]) => {
+  const database = getSqliteDatabase();
+  if (!database || !isSqliteStorageReady() ||
+      !records.some(row => row.status === "proposal-approved" && row.earlyPayoutDate)) return records;
+  const saved = database.prepare(`
+    SELECT json_extract(line.value, '$.calculationId') AS id
+    FROM allowance_proposal_approvals AS p,
+      json_each(p.preview_snapshot_json, '$.rows') AS line
+    WHERE instr(p.preview_snapshot_json, '"supplemental"') > 0
+      AND json_extract(line.value, '$.supplemental') = 1
+  `).all();
+  const ids = new Set(saved.map(row => row.id));
+  return records.map(row => ids.has(row.id) ? { ...row, supplemental: true } : row);
+};
+
 export const listAllowanceCalculationHistory = (): AllowanceCalculationResultRecord[] =>
-  listStoredCalculationRecords().sort(
+  withSettledPayouts(listStoredCalculationRecords()).sort(
     (left, right) =>
       right.snapshot.createdAt.localeCompare(left.snapshot.createdAt) ||
       right.workDate.localeCompare(left.workDate) ||
@@ -252,6 +271,7 @@ export const deleteAllowanceCalculationByApprovalId = (approvalId: string) => {
 export const updateAllowanceCalculationStatus = (input: {
   calculationId: string;
   status: AllowanceCalculationStatus;
+  supplemental?: boolean;
 }) => {
   const database = getSqliteDatabase();
 
@@ -268,6 +288,7 @@ export const updateAllowanceCalculationStatus = (input: {
 
   if (target) {
     target.status = input.status;
+    if (input.supplemental) target.supplemental = true;
   }
 };
 
@@ -540,11 +561,15 @@ export const runApprovedAllowanceCalculation = async (
 };
 
 export const listApprovedAllowanceCalculationResults = (): AllowanceCalculationResultRecord[] => {
-  const storedResults = listStoredCalculationRecords();
+  const storedResults = withSettledPayouts(listStoredCalculationRecords());
   const resultsByApprovalId = new Map(
     storedResults.map((record) => [record.snapshot.performanceApprovalId, record] as const)
   );
 
+  const employees = new Map(listStoredEmployees({ includeDeleted: true }).map(e => [e.employeeCode.trim(), e]));
+  const previouslyAdvanced = new Set(storedResults
+    .filter(row => row.status === "proposal-approved" && row.earlyPayoutDate)
+    .map(employeeMonth));
   return listLatestApprovedPerformanceApprovalsByLogicalKey()
     .flatMap((approval) => {
       const snapshot = parsePerformanceApprovalSnapshot(approval.snapshotJson);
@@ -554,7 +579,10 @@ export const listApprovedAllowanceCalculationResults = (): AllowanceCalculationR
       }
 
       const record = resultsByApprovalId.get(approval.id);
-      return record ? [record] : [];
+      if (!record) return [];
+      const retirementDue = retirementForWork(employees.get(record.employeeCode.trim()), record.workDate);
+      const supplemental = record.status !== "proposal-approved" && !record.earlyPayoutDate && previouslyAdvanced.has(employeeMonth(record));
+      return [{ ...record, ...(retirementDue ? { retirementDue } : {}), ...(supplemental ? { supplemental } : {}) }];
     })
     .sort(
       (left, right) =>
@@ -567,76 +595,68 @@ export const listApprovedAllowanceCalculationResults = (): AllowanceCalculationR
 export const setAllowanceCalculationEarlyPayout = (
   input: AllowanceEarlyPayoutInput
 ): BridgeResult<AllowanceCalculationResultRecord> => {
-  const normalizedDate =
-    typeof input.earlyPayoutDate === "string" && input.earlyPayoutDate.trim().length > 0
-      ? input.earlyPayoutDate.trim()
-      : null;
-
-  if (normalizedDate && !/^\d{4}-\d{2}-\d{2}$/.test(normalizedDate)) {
-    return {
-      ok: false,
-      errorCode: "ALLOWANCE_EARLY_PAYOUT_DATE_INVALID",
-      message: "선지급 날짜 형식이 올바르지 않습니다."
-    };
+  const failure = (message: string, errorCode = "ALLOWANCE_EARLY_PAYOUT_CONFLICT") =>
+    ({ ok: false as const, errorCode, message });
+  const date = typeof input.earlyPayoutDate === "string" ? input.earlyPayoutDate.trim() : null;
+  if (input.earlyPayoutDate != null && (!date || !validPayoutDate(date))) {
+    return failure("달력에서 올바른 지급일을 선택하세요.", "ALLOWANCE_EARLY_PAYOUT_DATE_INVALID");
   }
-
-  const database = getSqliteDatabase();
-
-  if (database && isSqliteStorageReady()) {
-    const existingRow = database.prepare(`
-      SELECT *
-      FROM allowance_calculations
-      WHERE id = ?
-    `).get(input.calculationId) as Record<string, unknown> | undefined;
-
-    if (!existingRow) {
-      return {
-        ok: false,
-        errorCode: "ALLOWANCE_CALCULATION_NOT_FOUND",
-        message: "선지급 상태를 갱신할 수당 산출 결과를 찾을 수 없습니다."
-      };
+  const targets = input.targets;
+  if (targets !== undefined && (!Array.isArray(targets) || !targets.length || targets.some(t => !t?.id) || targets[0]?.id !== input.calculationId ||
+      new Set(targets.map(t => t?.id)).size !== targets.length)) {
+    return failure("대상 목록이 올바르지 않습니다. 다시 조회하세요.");
+  }
+  const latest = new Map(listApprovedAllowanceCalculationResults().map(row => [row.id, row]));
+  const ids = targets?.map(t => t.id) ?? [input.calculationId];
+  const rows: AllowanceCalculationResultRecord[] = [];
+  for (const [i, id] of ids.entries()) {
+    const row = latest.get(id);
+    if (!row) return failure("최신 산출 내역에서 대상을 찾을 수 없습니다.", "ALLOWANCE_CALCULATION_NOT_FOUND");
+    if (row.status === "proposal-approved" || approvalsInProgress.has(id)) {
+      return failure("품의 중이거나 마감된 건은 지급일을 변경할 수 없습니다.");
     }
-
-    database.prepare(`
-      UPDATE allowance_calculations
-      SET early_payout_date = ?
-      WHERE id = ?
-    `).run(normalizedDate, input.calculationId);
-
-    const updatedRow = database.prepare(`
-      SELECT *
-      FROM allowance_calculations
-      WHERE id = ?
-    `).get(input.calculationId) as Record<string, unknown>;
-    const itemRows = database.prepare(`
-      SELECT *
-      FROM allowance_calculation_items
-      WHERE calculation_id = ?
-      ORDER BY allowance_code ASC
-    `).all(input.calculationId) as Array<Record<string, unknown>>;
-
-    return {
-      ok: true,
-      data: toCalculationResultRecord(updatedRow, itemRows)
-    };
+    const expected = targets?.[i];
+    if (expected && (row.status !== "approved" || row.signature !== expected.signature ||
+        row.earlyPayoutDate !== expected.earlyPayoutDate || expected.status !== row.status)) {
+      return failure("조정 중 수당 상태나 지급일이 바뀌었습니다. 새로 조회해 주세요.");
+    }
+    if (targets && employeeMonth(row) !== employeeMonth(rows[0] ?? row)) {
+      return failure("한 직원의 같은 근무월만 일괄 조정할 수 있습니다.");
+    }
+    if (date && (date.slice(0, 7) < row.workDate.slice(0, 7) || date >= regularPayday(row.workDate))) {
+      return failure("근무월 1일부터 다음 달 24일까지 선택하세요. 정규 급여일로 돌리려면 지정 해제를 누르세요.", "ALLOWANCE_EARLY_PAYOUT_DATE_INVALID");
+    }
+    rows.push(row);
   }
-
-  const target = calculationResultsStore.find((record) => record.id === input.calculationId);
-
-  if (!target) {
-    return {
-      ok: false,
-      errorCode: "ALLOWANCE_CALCULATION_NOT_FOUND",
-      message: "선지급 상태를 갱신할 수당 산출 결과를 찾을 수 없습니다."
-    };
+  if (targets) {
+    const key = employeeMonth(rows[0]);
+    const selected = new Set(ids);
+    for (const row of latest.values()) {
+      if (row.status === "approved" && employeeMonth(row) === key && !selected.has(row.id)) {
+        return failure("같은 직원의 승인 내역이 바뀌었습니다. 다시 조회한 뒤 일괄 조정하세요.");
+      }
+    }
   }
-
-  target.earlyPayoutDate = normalizedDate ?? undefined;
-
-  return {
-    ok: true,
-    data: { ...target }
-  };
+  const database = getSqliteDatabase();
+  if (database && isSqliteStorageReady()) {
+    database.exec("SAVEPOINT adjust_payout");
+    try {
+      const update = database.prepare(`UPDATE allowance_calculations SET early_payout_date = ?
+        WHERE id = ? AND signature = ? AND status = ? AND early_payout_date IS ?`);
+      for (const row of rows) {
+        const result = update.run(date, row.id, row.signature, row.status, row.earlyPayoutDate ?? null);
+        if (Number(result.changes) !== 1) throw new Error("수당 상태가 변경되었습니다.");
+      }
+      database.exec("RELEASE adjust_payout");
+    } catch {
+      database.exec("ROLLBACK TO adjust_payout; RELEASE adjust_payout");
+      return failure("지급일을 변경하지 못해 모두 취소했습니다. 새로 조회하세요.");
+    }
+  } else {
+    const selected = new Set(ids);
+    for (const row of calculationResultsStore) if (selected.has(row.id)) row.earlyPayoutDate = date ?? undefined;
+  }
+  return { ok: true, data: { ...rows[0], earlyPayoutDate: date ?? undefined } };
 };
 
 export const listApprovedAllowanceTargets = () => {

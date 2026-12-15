@@ -15,6 +15,8 @@ import type {
 import type { BrowserAppBridge } from "../bridge/app-bridge";
 import { PerformanceActionManager } from "./performance-actions";
 import { PerformanceComparisonModal } from "./performance-comparison";
+import type { DistributionComparison } from "../../shared/domain/performance-distribution";
+import { DistributionDialog, distributionCount } from "./performance-distribution";
 import { PerformanceDetailPanel } from "./performance-detail";
 import { PerformanceGuide } from "./performance-guide";
 import { PerformanceHistoryModal } from "./performance-history";
@@ -64,6 +66,8 @@ export class PerformanceScreen {
   private bridge: BrowserAppBridge;
   private actionManager: PerformanceActionManager;
   private comparisonModal = new PerformanceComparisonModal();
+  private distributionDialog = new DistributionDialog();
+  private distributions: DistributionComparison[] = [];
   private historyModal = new PerformanceHistoryModal();
   private intakeModal = new PerformanceIntakeModal();
   private writingGuide = new PerformanceGuide();
@@ -121,6 +125,8 @@ export class PerformanceScreen {
     this.proposalEntryPending = Boolean(this.guide?.fromProposal);
     this.openWorkflow = options.onOpenWorkflow;
     if (this.guide) this.filter.scheduleMonth = this.guide.month;
+    if (this.guide?.siteName) this.filter.siteName = this.guide.siteName;
+    if (this.guide?.status) this.filter.statusFilter = this.guide.status;
     this.draftFilter = { ...this.filter };
     this.onQueryStatus = options.onQueryStatus;
     const source = window.appBridge as BrowserAppBridge;
@@ -237,6 +243,7 @@ export class PerformanceScreen {
 
   private async readData(forceReparse: boolean, resetPage: boolean): Promise<void> {
     if (this.isDestroyed) return;
+    this.distributionDialog.close();
     const currentGen = ++this.generationId;
 
     const tableCard = this.container.querySelector<HTMLElement>("#perf-table-container");
@@ -293,6 +300,7 @@ export class PerformanceScreen {
       this.pendingFiles = pendingRes.data; this.approvalHistory = historyRes.data;
       this.approvedCopies = snapshot.approvedCopies ?? [];
       this.approvalArchiveSummary = snapshot.approvalArchiveSummary;
+      this.distributions = snapshot.distributionComparisons ?? [];
       this.fileRows = fileRes.data.groups.flatMap(g=>g.rows);
       this.watchStatus = refresh.watch ? {isWatching:refresh.watch.isRunning,watchFolder:refresh.watch.pendingDir,message:refresh.watch.lastErrorMessage} : {isWatching:null,message:"감시 상태는 관리자만 조회할 수 있습니다"};
       this.watchStatus.issues = snapshot.syncIssues.map(i=>`${i.fileName}: ${i.message}`);
@@ -300,6 +308,7 @@ export class PerformanceScreen {
       // 3. 행 추출 및 정렬
       const extractedRows: PerformanceOverviewRow[] = [];
       const sitesSet = new Set<string>();
+      for (const file of this.distributions) sitesSet.add(file.site);
 
       for (const group of snapshot.groups) {
         if (group.siteName) sitesSet.add(group.siteName);
@@ -344,6 +353,8 @@ export class PerformanceScreen {
   }
 
   private clearResults(state: "unqueried" | "error", message: string): void {
+    this.distributionDialog.close();
+    this.distributions = [];
     this.generationId++;
     this.queued = false;
     this.dataReady = false;
@@ -380,6 +391,7 @@ export class PerformanceScreen {
     this.table = null;
     this.detailPanel?.destroy();
     this.detailPanel = null;
+    this.distributionDialog.close();
     this.comparisonModal.close();
     this.historyModal.close();
     this.intakeModal.close();
@@ -416,6 +428,29 @@ export class PerformanceScreen {
       onOpenIntakeModal: () => this.openIntake(this.hasIntakeIssue() || this.filesInScope().length > 0),
     });
     const intake = toolbarEl.querySelector<HTMLButtonElement>("#btn-perf-intake-status");
+    const reports = this.distributionsInScope();
+    let compare = toolbarEl.querySelector<HTMLButtonElement>("#btn-perf-distribution");
+    if (intake && this.dataReady && reports.length) {
+      // The toolbar reuses its controls across searches to keep focus and Korean text composition.
+      if (!compare) {
+        compare = document.createElement("button");
+        compare.type = "button";
+        compare.id = "btn-perf-distribution";
+        compare.className = "perf-btn-secondary";
+        compare.setAttribute("aria-haspopup", "dialog");
+        compare.title = "조회한 근무지와 월의 회신 파일 전체를 배포 근무표와 비교합니다.";
+        compare.addEventListener("click", () => {
+          const current = this.fileRows.find(row => row.rowId === this.selectedRowId);
+          this.showDistribution(current?.fileId);
+        });
+        intake.before(compare);
+      }
+      const count = reports.reduce((total, file) => total + distributionCount(file), 0);
+      const notice = reports.some(file => file.notice || !file.rows.length);
+      compare.textContent = "배포본 비교" + (count ? " · " + count + "건" : notice ? " · 확인 필요" : " · 일치");
+    } else {
+      compare?.remove();
+    }
     if (intake) {
       intake.disabled = !this.dataReady;
       const count = this.dataReady ? this.watchStatus?.issues?.length ?? 0 : 0;
@@ -423,6 +458,30 @@ export class PerformanceScreen {
       intake.querySelector("span:last-child")!.textContent = count ? `접수 현황 · 확인 ${count}건` : "접수 현황";
       intake.title = this.dataReady ? "폴더 감시 및 대기 파일 상태 확인" : "조회를 누른 뒤 접수 현황을 확인할 수 있습니다.";
     }
+  }
+
+  private distributionsInScope() {
+    return this.distributions.filter(file =>
+      (!this.filter.scheduleMonth || this.filter.scheduleMonth === file.month) &&
+      (this.filter.siteName === "all" || !this.filter.siteName || this.filter.siteName === file.site));
+  }
+
+  private showDistribution(fileId?: string): void {
+    const reports = this.distributionsInScope();
+    if (this.isDestroyed || !this.dataReady || this.loading) return;
+    this.distributionDialog.show(reports, fileId, {
+      openWorkbook: id => { void this.actionManager.openSourceFile(id); },
+      intake: () => this.openIntake(true),
+      reread: id => { void this.rereadDistribution(id); }
+    });
+  }
+
+  private async rereadDistribution(id: string) {
+    const generation = this.generationId + 1;
+    await this.loadData(true);
+    if (this.isDestroyed || !this.dataReady || this.generationId !== generation) return;
+    if (this.distributionsInScope().some(file => file.fileId === id)) this.showDistribution(id);
+    else this.openIntake(true);
   }
 
   private filesInScope(): PerformanceQueueItem[] {
@@ -749,7 +808,9 @@ export class PerformanceScreen {
     if (this.isDestroyed || gen !== this.generationId || selected !== this.selectedRowId) return;
 
     if (res.ok) {
-      if (res.data) {
+      if (!res.data?.approvedRecord && this.distributionsInScope().some(file => file.fileId === row.fileId)) {
+        this.showDistribution(row.fileId);
+      } else if (res.data) {
         this.comparisonModal.show(res.data);
       } else {
         await this.actionManager.promptNotice(
@@ -800,7 +861,9 @@ export class PerformanceScreen {
     await this.loadData(false, true);
     if(this.isDestroyed)return;
     const row=this.filteredRows.find(r=>r.fileId===file.id);
-    if(row){this.showFileRow(row);}else{await this.actionManager.promptNotice("실적 확인",res.data.errorMessage || "해석된 실적이 없습니다. 원본과 접수 오류를 확인해 주세요.");}
+    if (row) this.showFileRow(row);
+    else if (this.distributionsInScope().some(report => report.fileId === file.id)) this.showDistribution(file.id);
+    else await this.actionManager.promptNotice("실적 확인", res.data.errorMessage || "해석된 실적이 없습니다. 원본과 접수 오류를 확인해 주세요.");
   }
 
   private async handleFinalizeFile(fileId: string): Promise<void> {

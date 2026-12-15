@@ -3,6 +3,7 @@ import { escapeGuide as esc } from "../../shared/domain/guide";
 import { changePlan,duty,work,blankStep,actionNames,type Shift,type SimInput,type SimPlan } from "../../shared/domain/schedule-simulation";
 import { analyze,weekOf,hh,type SimulationContext,type Report,payable,won } from "../../shared/domain/simulation-report";
 import { tool } from "./simulation-view";
+import { costChange,estimateLabel } from "./simulation-insights";
 
 type Candidate={step:SimInput;label:string;hours:number};
 export function recommend(ctx:SimulationContext,plan:SimPlan,src:Shift,report:Report):Candidate[]{
@@ -117,6 +118,7 @@ export function editChange(dialog:HTMLDialogElement,ctx:SimulationContext,plan:S
         rows.push("휴게 "+r.shifts.find(s=>s.extra===last)!.breakMinutes+"분 자동 차감");
       }
       rows.push(report.total.unknown||r.total.unknown?"확인할 항목이 있어 월 수당은 점검 목록에서 확인하세요.":"월 업무 수당 "+won(payable(report.total))+" → "+won(payable(r.total)));
+      rows.push("예상 인건비 "+estimateLabel(report.total)+" → "+estimateLabel(r.total)+" ("+costChange(report.total,r.total)+")");
       const newProblems=r.problems.filter(w=>!report.problems.some(p=>p.message===w.message&&p.day===w.day));
       effect.textContent=next.changes.history.at(-1)+"\n"+rows.join("\n")+(newProblems.length?"\n점검 "+newProblems.length+"건 · "+newProblems[0].message:"");
       effect.classList.toggle("warn",!!newProblems.length);

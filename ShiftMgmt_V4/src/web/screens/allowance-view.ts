@@ -29,7 +29,10 @@ export interface AllowanceToolbarOptions {
   onFilterChange: (changed: Partial<AllowanceFilterState>) => void;
   onTabChange: (tabId: AllowanceTabId) => void;
   onRefresh: () => void;
+  onCheckMonth: () => void;
   onOpenProposalModal: () => void;
+  onOpenPayout: () => void;
+  retirementCount: number;
   onBatchApprove?: () => void;
   onBatchReject?: () => void;
   onBatchExport?: () => void;
@@ -166,6 +169,10 @@ export function renderAllowanceToolbar(
           `
               : ""
           }
+          ${isResultsTab || activeTab === "exports" || activeTab === "proposals" ? `
+            <button type="button" class="allowance-btn secondary payout-launch" id="btn-allowance-payout" aria-haspopup="dialog">지급일 조정${options.retirementCount ? `<span>퇴사 확인 ${options.retirementCount}명</span>` : ""}</button>
+          ` : ""}
+          <button type="button" class="allowance-btn secondary" id="btn-allowance-close-check" aria-haspopup="dialog">월 마감 점검</button>
           <button type="button" class="allowance-btn secondary" id="btn-allowance-refresh" title="서버 최신 결과 새로고침">
             새로고침
           </button>
@@ -250,6 +257,7 @@ export function renderAllowanceToolbar(
               <select id="sel-allowance-payout" class="allowance-select">
                 <option value="all"${filter.payoutType === "all" ? " selected" : ""}>전체</option>
                 <option value="regular"${filter.payoutType === "regular" ? " selected" : ""}>정규 지급</option>
+                <option value="supplemental"${filter.payoutType === "supplemental" ? " selected" : ""}>추가 정산</option>
                 <option value="early"${filter.payoutType === "early" ? " selected" : ""}>조기 지급</option>
               </select>
             </div>
@@ -284,6 +292,8 @@ export function renderAllowanceToolbar(
   container
     .querySelector<HTMLButtonElement>("#btn-allowance-refresh")
     ?.addEventListener("click", () => options.onRefresh());
+  container.querySelector("#btn-allowance-payout")?.addEventListener("click", options.onOpenPayout);
+  container.querySelector("#btn-allowance-close-check")?.addEventListener("click", options.onCheckMonth);
   container
     .querySelector<HTMLButtonElement>("#btn-open-proposal")
     ?.addEventListener("click", () => options.onOpenProposalModal());
