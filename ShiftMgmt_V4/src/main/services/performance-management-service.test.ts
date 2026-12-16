@@ -147,6 +147,33 @@ describe("performance-management-service", () => {
     expect(financialRecords()).toEqual(before);
   });
 
+  it("원본 연결이 끊긴 승인 내역은 재접수 안내 없이 한 번만 알리고 복구 시 안내를 지운다", async () => {
+    const {archived, query, settings} = await prepareApprovedReply();
+    const before = financialRecords();
+    const db = getSqliteDatabase()!;
+    db.prepare("DELETE FROM performance_entries WHERE performance_file_id=?").run(archived.id);
+    db.prepare("DELETE FROM performance_files WHERE id=?").run(archived.id);
+    const shell = await buildPerformanceFileDetailFromPath({filePath: archived.filePath, settings, forceReparse: true});
+    expect(shell!.id).not.toBe(archived.id);
+    upsertPerformanceFileDetail(shell!);
+    const moved = archived.filePath + ".away";
+    renameSync(archived.filePath, moved);
+    for (const overview of [
+      await query("approved"),
+      await listPerformanceOverview({approvalScope:"approved", scheduleMonth:"2026-03"}, settings, "stored-only")
+    ]) {
+      expect(overview.approvedCount).toBe(0);
+      expect(overview.approvalArchiveSummary?.unlinkedApprovalIds.length).toBeGreaterThan(0);
+      expect(overview.syncIssues).toHaveLength(1);
+      expect(overview.syncIssues[0]?.message).toContain("승인 당시의 회신 원본");
+      expect(overview.syncIssues[0]?.message).not.toMatch(/다시 접수|기록이 없는/);
+      expect(financialRecords()).toEqual(before);
+    }
+    renameSync(moved, archived.filePath);
+    expect(await query("approved")).toMatchObject({approvedCount:archived.entryCount, syncIssues:[]});
+    expect(financialRecords()).toEqual(before);
+  });
+
   it("FLOW-02: legacy folder-only approval flags cannot produce approved rows or counts", async () => {
     const fixture = await prepareReturnedScheduleFixture({rootDir: createTestRoot()});
     const approvedPath = path.join(fixture.approvedDir, fixture.fileName);

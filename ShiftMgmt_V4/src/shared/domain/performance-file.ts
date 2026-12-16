@@ -31,6 +31,8 @@ export interface PerformanceAlert {
 }
 
 export interface PerformanceFileSyncIssue {
+  /** Only set when a past approval cannot be linked to its archived workbook. */
+  unlinkedApprovalScheduleKey?: string;
   filePath: string;
   fileName: string;
   directoryType: PerformanceFileMetadataRecord["directoryType"];

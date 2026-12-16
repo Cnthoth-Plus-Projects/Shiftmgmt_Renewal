@@ -193,7 +193,8 @@ export async function repairDisplacedApprovalBindings(
       }
     }
     issues.push({filePath: dir, fileName: old.file_name, directoryType: "approved", scheduleMonth: old.month, severity: "warning",
-      message: old.month + " 승인 이력은 보존되어 있습니다. 승인완료 폴더에서 승인 당시의 회신 원본을 확인한 뒤 다시 조회해 주세요."});
+      unlinkedApprovalScheduleKey: old.schedule_key,
+      message: old.month + " 승인 이력은 보존되어 있지만 원본과 연결되지 않았습니다. 중복 승인하지 마세요. 승인완료 폴더에서 승인 당시의 회신 원본을 확인한 뒤 다시 조회해 주세요."});
   }
   return issues;
 }

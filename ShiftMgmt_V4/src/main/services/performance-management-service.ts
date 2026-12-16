@@ -719,15 +719,21 @@ export const listPerformanceOverview = async (
   }
 
   if (mode === "sync" && settings && approvalScope === "approved") {
-    syncIssues.push(
-      ...(await syncApprovedPerformanceFilesToStorage({
-        settings,
-        forceReparse: query.forceReparse,
-        scheduleMonth: query.scheduleMonth,
-        showProgress: true,
-        paceParsing: true
-      }))
-    );
+    const archiveIssues = await syncApprovedPerformanceFilesToStorage({
+      settings,
+      forceReparse: query.forceReparse,
+      scheduleMonth: query.scheduleMonth,
+      showProgress: true,
+      paceParsing: true
+    });
+    // Both folder scans check for missing originals. Keep distinct read/parse errors.
+    for (const issue of archiveIssues) {
+      if (issue.unlinkedApprovalScheduleKey && syncIssues.some(existing =>
+        existing.unlinkedApprovalScheduleKey === issue.unlinkedApprovalScheduleKey &&
+        existing.scheduleMonth === issue.scheduleMonth && existing.fileName === issue.fileName
+      )) continue;
+      syncIssues.push(issue);
+    }
   }
 
   const latestApprovals = new Map(
@@ -807,11 +813,22 @@ export const listPerformanceOverview = async (
         row.approvalStatus !== "rejected" &&
         row.approvalStatus !== "non-payable"
       ) {
+        if (syncIssues.some(issue => issue.unlinkedApprovalScheduleKey &&
+          issue.unlinkedApprovalScheduleKey === detail.scheduleKey && issue.scheduleMonth === detail.scheduleMonth &&
+          issue.fileName.toLowerCase() === detail.fileName.toLowerCase())) return;
         if (!syncIssues.some(issue => issue.filePath === detail.filePath)) {
+          // A matching work record informs the guide only. It cannot prove that this file was approved.
+          const hasHistory = detail.entries.some(item => {
+            const previous = latestApprovals.get(toLogicalKey(item.logicalKey));
+            return previous?.decision === "approved" && previous.scheduleKey === detail.scheduleKey &&
+              previous.fileId !== detail.id;
+          });
           syncIssues.push(emptyOverviewSyncIssue({
             filePath: detail.filePath,
             directoryType: "approved",
-            message: "실제 승인·수당 계산 기록이 없는 원본이 승인완료 폴더에 있습니다. 배포본은 실적에 포함되지 않습니다. 회수한 실적이라면 원본을 승인대기 폴더에 다시 접수해 주세요."
+            message: hasHistory
+              ? "같은 근무의 승인 이력이 있습니다. 중복 승인하지 마세요. 승인완료 폴더에서 승인 당시의 회신 원본을 확인한 뒤 다시 조회해 주세요."
+              : "실제 승인·수당 계산 기록이 없는 원본이 승인완료 폴더에 있습니다. 배포본은 실적에 포함되지 않습니다. 회수한 실적이라면 원본을 승인대기 폴더에 다시 접수해 주세요."
           }));
         }
         return;
