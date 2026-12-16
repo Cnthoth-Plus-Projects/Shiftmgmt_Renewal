@@ -1,3 +1,4 @@
+import { needsCorrectionReview, hasAcceptedCorrection } from "./performance-correction";
 import { parsePolicyApplicationSnapshot, computePolicyApplicationFingerprint } from "../../shared/domain/policy-history";
 import { canPerformAction } from "../../shared/domain/authorization";
 import { archivePerformanceReturn, normalizeReturnReason } from "./performance-return-history-service";
@@ -450,6 +451,9 @@ export const approvePerformanceFile = async (
     if (!current || current.status === "error") {
       return buildApprovalBlockedResult(current?.errorMessage ?? "원본 엑셀을 확인할 수 없습니다. 원본을 다시 가져온 뒤 승인해 주세요.");
     }
+    if (hasAcceptedCorrection(detail) && needsCorrectionReview({...current,directoryType:"pending",
+      scheduleMonth:detail.scheduleMonth,siteName:detail.siteName,scheduleKey:detail.scheduleKey}))
+      return buildApprovalBlockedResult("확인한 회신이 다시 변경됐습니다. 수정본을 다시 읽고 비교한 뒤 승인하세요.");
     const freshEntry = current.entries.find(candidate => candidate.id === entry.id);
     if (freshEntry && isNonPayablePerformanceEntry(freshEntry)) {
       return buildApprovalBlockedResult(buildNonPayablePerformanceMessage(freshEntry));
@@ -469,6 +473,7 @@ export const approvePerformanceFile = async (
     return {ok: false, errorCode: "AUTH_SESSION_REQUIRED", message: "로그인 상태 또는 승인 권한이 변경되었습니다. 다시 로그인한 뒤 실적을 확인해 주세요."};
   }
 
+  if (needsCorrectionReview(detail)) return buildApprovalBlockedResult("수정 요청 중인 회신입니다. 실적 상세에서 수정본을 비교해 확인하거나 요청을 취소하세요.");
   const latestApproval = getLatestPerformanceApprovalByLogicalKey(entry.logicalKey);
 
   if (isChangeLockedApproval(latestApproval)) {
@@ -627,6 +632,16 @@ export const finalizeReapprovedPerformanceFile = async (
 
   if (!context?.userDataPath) {
     return buildFinalizeBlockedResult("재승인본 이동 경로를 확인할 수 없습니다.");
+  }
+
+  if (needsCorrectionReview(detail)) return buildFinalizeBlockedResult("실적 상세에서 수정 요청 또는 재변경을 확인한 뒤 확정하세요.");
+  if (hasAcceptedCorrection(detail)) {
+    const settings=getStoredAppSettingsSnapshot({userDataPath:context.userDataPath,env:context.env});
+    const current=await buildPerformanceFileDetailFromPath({filePath:detail.filePath,settings,forceReparse:true});
+    if (!current || current.status==="error" || current.scheduleMonth!==detail.scheduleMonth ||
+        current.scheduleKey!==detail.scheduleKey || current.siteName!==detail.siteName ||
+        needsCorrectionReview({...current,directoryType:"pending"}))
+      return buildFinalizeBlockedResult("확인한 회신을 다시 읽고 변경 내용을 확인한 뒤 확정하세요.");
   }
 
   // A reapproval file (a re-imported correction or a 근무지 반려 후 재승인) keeps its existing

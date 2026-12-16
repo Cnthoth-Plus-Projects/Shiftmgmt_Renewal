@@ -3,6 +3,18 @@
 > 파일을 옮기거나 지우면 `npm run validate:map` 이 이 문서를 먼저 잡는다(없는 경로를 가리키면 실패).
 > 업무 로직(src/shared, src/main/services, src/main/ipc)은 1-2에서 원본 0.5.4에서 **복사해 들어왔다** — 아래 「업무 로직」 절. 그 파일들은 고치지 않는다.
 
+## 월 마감과 회신 확인
+
+| 파일 | 하는 일 |
+|---|---|
+| `src/web/screens/close-tools.ts` | 급여 엑셀 대조·전체 기간 점검과 원자료 이동 |
+| `src/shared/domain/payroll-review.ts` | 사번·지급일·지급 구분별 비교 |
+| `src/main/services/payroll-review-service.ts` | 급여 파일 검증, 대조 결과를 Excel과 PDF로 출력 |
+| `src/main/services/historical-review.ts` | 승인 당시 실적의 시간·사번·출처 점검 |
+| `src/web/screens/correction-dialog.ts` | 수정 요청, 재접수 내역 비교와 확인 |
+| `src/shared/domain/performance-correction.ts` | 수정 전후 실적 행 비교 |
+| `src/main/services/performance-correction.ts` | 수정 요청 이력 저장, 확인 전 승인 방지 |
+
 ## 뿌리
 
 EXE 설치: `build/windows-installer.iss`는 사용자 권한 설치·바로가기·기존 자료 보호·자료를 유지하는 제거를 정의한다. `scripts/package-installer.mjs`는 고정 compiler/기존 ZIP을 검증하고 EXE·별도 해시/빌드 영수증을 생성한다. 기존 설치 검문에 `--setup-exe=`를 주면 실제 EXE의 설치 경로를 검사한다. 앱 실행 파일은 기존 ZIP과 동일하다.

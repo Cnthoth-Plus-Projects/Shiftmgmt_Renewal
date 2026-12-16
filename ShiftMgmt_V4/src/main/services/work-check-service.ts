@@ -76,7 +76,8 @@ export function comparisonSources(approved: Map<string,Entry>, approvals: Iterab
 export function reviewWork(targets: Entry[], peers: Iterable<Entry>, employees: Iterable<Person>,
   identityHistory: Iterable<PerformanceApprovalRecord> = [],
   confirmations: ReadonlyMap<string,WorkConfirmation> = new Map(),
-  sourceFor: (entry:Entry)=>Source = entry=>({fileId:entry.performanceFileId})) {
+  sourceFor: (entry:Entry)=>Source = entry=>({fileId:entry.performanceFileId}),
+  includeOvertimePairs=false) {
   // Only a matching source can inherit a review. Either side of a pair may change.
   // Ignore display-only alerts and approval state, which change when switching screens.
   const selected = new Set(targets.filter(usable));
@@ -182,7 +183,12 @@ export function reviewWork(targets: Entry[], peers: Iterable<Entry>, employees: 
     for (const other of prior) {
       const first = other.entry;
       if (!selected.has(first) && !selected.has(row)) continue;
-      if (first.section === "overtime" && row.section === "overtime") continue; // Existing blocking check.
+      if (first.section === "overtime" && row.section === "overtime") {
+        // This is a blocking check, never an advisory confirmation.
+        if (includeOvertimePairs) push(row,{label:"연장근무 중복 확인",
+          guide:who(row)+" · "+position(first)+" / "+position(row)+" · 중복된 연장근무를 원본과 대조하세요.",steps:overlapSteps});
+        continue;
+      }
       const end = Math.min(other.end,current.end);
       const check = {...reviewIdentity("overlap",first,row),comparison:comparison(row,first),label:"근무시간 겹침 확인", guide:who(row) + " · " + position(first) + " / " + position(row) +
         " · " + clock(current.start) + "~" + clock(end) + " (" + (end-current.start) + "분)이 겹칩니다.", steps:overlapSteps};

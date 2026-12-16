@@ -140,6 +140,22 @@ export const CHANNEL_CONTRACTS = [
     usesDataDir: false,
   },
   {
+    method: "payrollReview", channel: "allowance:payroll-review", group: "allowance",
+    guard: "action", actionPermission: "allowance-approval", recordsActivity: false, usesDataDir: false,
+  },
+  {
+    method: "historicalReview", channel: "allowance:historical-review", group: "allowance",
+    guard: "session", recordsActivity: false, usesDataDir: false,
+  },
+  {
+    method: "getCorrectionStatus", channel: "performance:correction-status", group: "performance",
+    guard: "session", recordsActivity: false, usesDataDir: false,
+  },
+  {
+    method: "recordCorrection", channel: "performance:record-correction", group: "performance",
+    guard: "action", actionPermission: "performance-approval", recordsActivity: true, usesDataDir: false,
+  },
+  {
     method: "getMonthCloseCheck",
     channel: "allowance:month-close-check",
     group: "allowance",

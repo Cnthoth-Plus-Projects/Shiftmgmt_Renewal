@@ -507,6 +507,8 @@ export interface WorkCheck {
 }
 
 export interface PerformanceOverviewRow {
+  correctionPending?: boolean;
+  correctionRevised?: boolean;
   workChecks?: WorkCheck[];
   overtimeConflicts?: OvertimeConflict[];
   rowId: string;

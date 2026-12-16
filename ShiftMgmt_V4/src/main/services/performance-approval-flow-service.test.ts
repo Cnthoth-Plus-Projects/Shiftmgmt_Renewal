@@ -1,3 +1,4 @@
+import { getCorrectionStatus, recordCorrection, validateCorrectionEvidence } from "./performance-correction";
 import { existsSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -73,6 +74,84 @@ const returnFinancial = () => ["performance_approvals", "allowance_calculations"
 const previousDay = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
 
 describe("performance-approval-flow-service", () => {
+  it("수정 요청은 같은 원본과 승인 우회를 막고 새 회신을 비교한 뒤에만 승인한다",async()=>{
+    const fixture=await prepareReturnedScheduleFixture({rootDir:createTestRoot()});
+    const original=await syncPreparedReturnedSchedule(fixture);
+    const entry=original.entries.find(e=>e.section==="overtime")!;
+    const old=getCorrectionStatus(original.id);
+    const request={fileId:original.id,action:"request" as const,note:"34행 시간을 확인하세요",fingerprint:old.fingerprint};
+    expect(recordCorrection(request,{...testAdminSession,role:"operator"}).ok).toBe(false);
+    expect(recordCorrection({...request,note:"   "},testAdminSession).ok).toBe(false);
+    expect(recordCorrection(request,testAdminSession).ok).toBe(true);
+    expect(recordCorrection(request,testAdminSession).ok).toBe(false);
+    const active=getCorrectionStatus(original.id);
+    expect(active.active?.note).toBe(request.note);
+    expect(recordCorrection({...request,fingerprint:active.fingerprint,action:"accept"},testAdminSession).ok).toBe(false);
+    const ctx={userDataPath:fixture.userDataPath};
+    expect(await approvePerformanceFile({fileId:original.id,entryId:entry.id},testAdminSession,ctx)).toMatchObject({ok:false,message:expect.stringContaining("수정 요청")});
+    const before=listApprovedAllowanceCalculationResults();
+    const wb=new ExcelJS.Workbook();await wb.xlsx.readFile(fixture.filePath);
+    wb.worksheets[0].getCell("BE34").value=2;await wb.xlsx.writeFile(fixture.filePath);
+    expect(recordCorrection({...request,fingerprint:active.fingerprint,action:"accept"},testAdminSession).ok).toBe(false);
+    const edited=await syncPreparedReturnedSchedule(fixture);
+    const received=getCorrectionStatus(edited.id);
+    expect(received.active?.id).toBe(active.active?.id);
+    expect(received.changes).toContainEqual(expect.objectContaining({before:expect.stringContaining("34행"),after:expect.stringContaining("34행")}));
+    const accept={fileId:edited.id,action:"accept" as const,note:"현장 확인",fingerprint:received.fingerprint};
+    expect(recordCorrection(accept,testAdminSession).ok).toBe(true);
+    expect(recordCorrection(accept,testAdminSession).ok).toBe(false);
+    expect(getCorrectionStatus(edited.id).events.map(e=>e.action)).toEqual(["accept","request"]);
+    expect(listApprovedAllowanceCalculationResults()).toEqual(before);
+    expect((await approvePerformanceFile({fileId:edited.id,entryId:edited.entries.find(e=>e.section==="overtime")!.id},testAdminSession,ctx)).ok).toBe(true);
+    expect(()=>validateCorrectionEvidence("correction_v1:invalid","{}")).toThrow();
+  });
+  it("확인 후 재변경은 이전 확인본과 수당을 대조하며 재확인 전 승인·확정·취소를 막는다",async()=>{
+    const fixture=await prepareReturnedScheduleFixture({rootDir:createTestRoot()});
+    const ctx={userDataPath:fixture.userDataPath};
+    let file=await syncPreparedReturnedSchedule(fixture);
+    const decide=(action:"request"|"cancel"|"accept")=>recordCorrection({fileId:file.id,action,note:"재검토",
+      fingerprint:getCorrectionStatus(file.id).fingerprint},testAdminSession);
+    const wb=new ExcelJS.Workbook();await wb.xlsx.readFile(fixture.filePath);
+    const edit=async(hours:number)=>{
+      wb.worksheets[0].getCell("BE34").value=hours;
+      await wb.xlsx.writeFile(fixture.filePath);
+    };
+    const approve=()=>approvePerformanceFile({fileId:file.id,entryId:file.entries.find(e=>e.section==="overtime")!.id},testAdminSession,ctx);
+    expect(decide("request").ok).toBe(true);
+    await edit(2);file=await syncPreparedReturnedSchedule(fixture);
+    expect(decide("accept").ok).toBe(true);
+    expect(getCorrectionStatus(file.id).active).toBeUndefined();
+    await edit(3);
+    expect((await approve()).ok).toBe(false);
+    file=await syncPreparedReturnedSchedule(fixture);
+    const state=getCorrectionStatus(file.id);
+    expect(state.revised).toBe(true);
+    expect(state.active?.action).toBe("accept");
+    const changed=state.changes.find(v=>v.before.includes("34행"))!;
+    expect(changed.beforeAmount).toBeGreaterThan(0);
+    expect(changed.afterAmount).toBeGreaterThan(changed.beforeAmount!);
+    expect(decide("cancel").ok).toBe(false);
+    expect((await approve()).ok).toBe(false);
+    expect(await finalizeReapprovedPerformanceFile({fileId:file.id},testAdminSession,ctx)).toMatchObject({ok:false,message:expect.stringContaining("재변경")});
+    expect(listApprovedAllowanceCalculationResults()).toHaveLength(0);
+    expect(decide("accept").ok).toBe(true);
+    expect(getCorrectionStatus(file.id).events).toHaveLength(3);
+    expect((await approve()).ok).toBe(true);
+  });
+  it("사유를 남긴 요청 취소는 기존 승인과 계산에 영향을 주지 않는다",async()=>{
+    const fixture=await prepareReturnedScheduleFixture({rootDir:createTestRoot()});
+    const file=await syncPreparedReturnedSchedule(fixture);
+    const entry=file.entries.find(e=>e.section==="overtime")!;
+    expect((await approvePerformanceFile({fileId:file.id,entryId:entry.id},testAdminSession,{userDataPath:fixture.userDataPath})).ok).toBe(true);
+    const approvals=listPerformanceApprovalHistory(),calculations=listApprovedAllowanceCalculationResults();
+    const initial=getCorrectionStatus(file.id);
+    expect(recordCorrection({fileId:file.id,action:"request",fingerprint:initial.fingerprint,note:"재확인"},testAdminSession).ok).toBe(true);
+    const active=getCorrectionStatus(file.id);
+    expect(recordCorrection({fileId:file.id,action:"cancel",fingerprint:active.fingerprint,note:"요청 오류"},testAdminSession).ok).toBe(true);
+    expect(getCorrectionStatus(file.id).active).toBeUndefined();
+    expect(listPerformanceApprovalHistory()).toEqual(approvals);
+    expect(listApprovedAllowanceCalculationResults()).toEqual(calculations);
+  });
   it("FLOW-03: failed reread preserves a previously approved row and its calculation snapshot", async () => {
     const fixture = await prepareReturnedScheduleFixture({rootDir: createTestRoot()});
     const detail = await syncPreparedReturnedSchedule(fixture);

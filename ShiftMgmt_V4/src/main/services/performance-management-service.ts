@@ -1,3 +1,4 @@
+import { correctionReviewStatus } from "./performance-correction";
 import { existsSync } from "node:fs";
 import { isManagedEmployeeEmployedOnDate } from "../../shared/domain/employee-employment";
 import path from "node:path";
@@ -776,6 +777,7 @@ export const listPerformanceOverview = async (
       return;
     }
 
+    const correction = detail.directoryType==="pending" && correctionReviewStatus(detail);
     const isReapprovalFile = isPendingReapprovalFile(detail, latestApprovals);
     const sourceFileExists =
       sourceFileExistsByPath.get(detail.filePath) ?? existsSync(detail.filePath);
@@ -791,7 +793,7 @@ export const listPerformanceOverview = async (
         ? getLatestPerformanceApprovalByEntryId(entry.id)
         : latestApprovals.get(toLogicalKey(entry.logicalKey)) ?? null;
       const resolvedTeamLabel = resolveTeamLabel(entry);
-      const row = buildOverviewRow(
+      const row: PerformanceOverviewRow = buildOverviewRow(
         detail,
         {
           ...entry,
@@ -806,6 +808,10 @@ export const listPerformanceOverview = async (
           employee: employeesByCode.get(entry.employeeCode ?? "")
         }
       );
+      if (correction) {
+        row.correctionPending=true;
+        row.correctionRevised=correction==="revised";
+      }
 
       if (
         approvalScope === "approved" &&

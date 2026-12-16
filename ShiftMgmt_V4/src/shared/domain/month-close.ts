@@ -59,3 +59,11 @@ export interface MonthCloseCheck {
   notices: CloseIssue[];
   reviewHistory?: WorkConfirmation[];
 }
+
+export interface HistoricalIssue {
+  date:string; code:string; name:string; site:string; file:string;
+  row?:number; label:string; guide:string; key?:string;
+}
+export interface HistoricalCheck {
+  reviewed:number; months:number; issues:HistoricalIssue[];
+}

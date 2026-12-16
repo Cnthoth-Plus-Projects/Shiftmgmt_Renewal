@@ -1,3 +1,4 @@
+import { CorrectionDialog } from "./correction-dialog";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
 import type { PerformanceOverviewRow, WorkConfirmation } from "../../shared/domain/performance-file";
 import { renderWorkChecks } from "./work-confirmation";
@@ -13,6 +14,7 @@ import {
 import { escapeHtml } from "./performance-view";
 
 export interface PerformanceDetailCallbacks {
+  onCorrectionChanged:(fileId:string,pending:boolean)=>void;
   onWorkConfirmed?: (entry: WorkConfirmation) => void;
   onOpenGuide: (row: PerformanceOverviewRow) => void;
   onApprove: (row: PerformanceOverviewRow) => void;
@@ -61,6 +63,7 @@ function overlapNotice(row: PerformanceOverviewRow) {
 }
 
 export class PerformanceDetailPanel {
+  private correction=new CorrectionDialog();
   private container: HTMLElement;
   private selectedRow: PerformanceOverviewRow | null = null;
   private calculationRecord: AllowanceCalculationResultRecord | null = null;
@@ -93,6 +96,7 @@ export class PerformanceDetailPanel {
   }
 
   public destroy(): void {
+    this.correction.close();
     this.container.innerHTML = "";
   }
 
@@ -141,7 +145,7 @@ export class PerformanceDetailPanel {
 
     // 권한 비활성화 이유
     const overlap = Boolean(row.overtimeConflicts?.length);
-    const actionDisabledReason = overlap
+    const actionDisabledReason = row.correctionRevised ? "마지막 확인 뒤 회신이 다시 바뀌었습니다. 아래에서 변경 내용을 재확인하세요." : row.correctionPending ? "수정 요청 중입니다. 아래에서 수정본을 확인하거나 요청을 취소하세요." : overlap
       ? "중복 확인이 필요합니다. 실적 상세에서 조치하기를 누르세요."
       : !this.canPerformAction
       ? "승인 담당 또는 관리자 권한이 필요합니다"
@@ -312,7 +316,7 @@ export class PerformanceDetailPanel {
         <!-- 실적은 원본 엑셀에서 수정하고 다시 읽은 뒤 승인한다. -->
         <div class="perf-action-btn-row">
           <button type="button" class="perf-btn-primary" id="btn-perf-approve" ${
-            overlap || !(row.canApprove || row.reapprovalStatus === "pending") || !this.canPerformAction || row.isChangeLocked ? "disabled" : ""
+            row.correctionPending || overlap || !(row.canApprove || row.reapprovalStatus === "pending") || !this.canPerformAction || row.isChangeLocked ? "disabled" : ""
           } title="${escapeHtml(actionDisabledReason || "실적을 승인합니다")}">
             <span class="material-symbols-outlined icon-18" aria-hidden="true">check_circle</span>
             <span>${row.needsReapproval ? "재승인" : "승인"}</span>
@@ -363,10 +367,11 @@ export class PerformanceDetailPanel {
           }
         </div>
 
+        <div class="perf-action-btn-row"><button type="button" id="btn-perf-correction" class="perf-btn-secondary">${row.correctionRevised?"재확인 필요 · 변경 내용 비교":row.correctionPending?"수정 요청 중 · 수정본 확인":"회신 수정 요청 · 이력"}</button></div>
         <!-- 파일 단위 액션: 재승인본 확정 및 승인대기로 되돌리기 (D02) -->
         <div class="perf-action-btn-row perf-action-file-row">
           ${
-            this.fileCanFinalize && !overlap
+            this.fileCanFinalize && !overlap && !row.correctionPending
               ? `
             <button type="button" class="perf-btn-primary perf-btn-flex" id="btn-perf-finalize-file" ${
               !this.canPerformAction ? "disabled" : ""
@@ -400,6 +405,7 @@ export class PerformanceDetailPanel {
 
     const workPanel = this.container.querySelector<HTMLElement>("#perf-work-checks");
     if (workPanel && row.workChecks) renderWorkChecks(workPanel,row.workChecks,this.canPerformAction,this.callbacks.onWorkConfirmed);
+    this.container.querySelector("#btn-perf-correction")?.addEventListener("click",()=>void this.correction.open(row,this.canPerformAction,()=>this.callbacks.onReadCorrectedFile(row),pending=>this.callbacks.onCorrectionChanged(row.fileId,pending)));
     // 이벤트 리스너 연결
     const toggle = this.container.querySelector<HTMLButtonElement>("#btn-perf-resolve");
     const steps = this.container.querySelector<HTMLElement>("#perf-resolve-steps");

@@ -389,6 +389,23 @@ async function run() {
     if (folded) await toggle.click();
   });
   await step("S02", async () => {
+    const candidate=(await rows()).find(r=>r.sourceDirectoryType==="pending" && r.canApprove);
+    assert.ok(candidate,"승인 대기 회신");
+    await select(candidate);
+    await page.locator("#btn-perf-correction").click();
+    const request=page.locator("#perf-correction");
+    await request.locator("textarea").fill("회신의 종료 시각을 확인해 주세요.");
+    await request.getByRole("button",{name:"수정 요청 기록",exact:true}).click();
+    await request.getByText(/수정 요청을 기록했습니다/).waitFor({timeout:6000});
+    assert.ok(await request.getByRole("button",{name:"수정본 확인 기록"}).isDisabled());
+    await page.screenshot({path:path.join(capturesDir,"correction-128.png")});
+    await request.locator("textarea").fill("원본과 대조하여 요청 취소");
+    await request.getByRole("button",{name:"사유를 남기고 요청 취소"}).click();
+    await request.getByText(/요청을 취소했습니다/).waitFor({timeout:6000});
+    assert.ok((await request.innerText()).includes("처리 이력 2건"));
+    await request.locator("#close-correction").click();
+    await clear();await refresh();
+
     const dims = [];
     for (const size of [{width:1707,height:825}, {width:1920,height:945}]) {
       await page.setViewportSize(size);

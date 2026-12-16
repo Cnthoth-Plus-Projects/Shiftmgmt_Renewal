@@ -8,17 +8,17 @@ import {
 } from "./channel-contracts";
 
 describe("channel-contracts", () => {
-  it("defines exactly 129 channel contracts with unique channels and methods", () => {
-    expect(CHANNEL_CONTRACTS).toHaveLength(129);
+  it("defines exactly 133 channel contracts with unique channels and methods", () => {
+    expect(CHANNEL_CONTRACTS).toHaveLength(133);
 
     const channels = CHANNEL_CONTRACTS.map((contract) => contract.channel);
     const methods = CHANNEL_CONTRACTS.map((contract) => contract.method);
 
-    expect(new Set(channels).size).toBe(129);
-    expect(new Set(methods).size).toBe(129);
+    expect(new Set(channels).size).toBe(133);
+    expect(new Set(methods).size).toBe(133);
   });
 
-  it("matches expected group distributions (17 core, 43 operations, 31 workforce, 16 performance, 18 allowance, 4 guides)", () => {
+  it("matches expected group distributions (17 core, 43 operations, 31 workforce, 18 performance, 20 allowance, 4 guides)", () => {
     const counts = CHANNEL_CONTRACTS.reduce(
       (accumulator, contract) => {
         accumulator[contract.group] = (accumulator[contract.group] || 0) + 1;
@@ -31,13 +31,13 @@ describe("channel-contracts", () => {
       core: 17,
       operations: 43,
       workforce: 31,
-      performance: 16,
-      allowance: 18,
+      performance: 18,
+      allowance: 20,
       guides: 4,
     });
   });
 
-  it("matches expected guard distributions (44 admin, 43 session, 28 action, 1 accessHistory, 13 none)", () => {
+  it("matches expected guard distributions (44 admin, 45 session, 30 action, 1 accessHistory, 13 none)", () => {
     const counts = CHANNEL_CONTRACTS.reduce(
       (accumulator, contract) => {
         accumulator[contract.guard] = (accumulator[contract.guard] || 0) + 1;
@@ -48,8 +48,8 @@ describe("channel-contracts", () => {
 
     expect(counts).toEqual({
       admin: 44,
-      session: 43,
-      action: 28,
+      session: 45,
+      action: 30,
       accessHistory: 1,
       none: 13,
     });
@@ -76,7 +76,7 @@ describe("channel-contracts", () => {
       (contract) => contract.usesDataDir,
     ).length;
 
-    expect(activityCount).toBe(66);
+    expect(activityCount).toBe(67);
     expect(getChannelContract("allowance:cancel-work-confirmation")).toMatchObject({
       actionPermission:"allowance-approval",guard:"action",recordsActivity:true,usesDataDir:false
     });

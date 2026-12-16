@@ -1,3 +1,5 @@
+import { mountPayroll, mountHistory } from "./close-tools";
+import type { CloseReturn, CloseToolState } from "./workflow-guide";
 import { linkWorkSteps, showComparison } from "./work-comparison";
 import type { MonthCloseSite, MonthCloseCheck, CloseIssue } from "../../shared/domain/month-close";
 import { getSeoulMonthContext } from "./home-model";
@@ -36,7 +38,7 @@ export class MonthCloseDialog {
   private modal = new WorkforceDialog();
   close() { this.modal.close(); }
 
-  open(selected: string | undefined, navigate: OpenWorkflow, expired?: () => void,role:UserRole="operator") {
+  open(selected: string | undefined, navigate: OpenWorkflow, expired?: () => void,role:UserRole="operator", resume?:CloseReturn) {
     const content = node("div", "", "close-check");
     const controls = node("div", "", "close-check-controls");
     const label = node("label", "근무월");
@@ -66,7 +68,56 @@ export class MonthCloseDialog {
     feedback.hidden = true;
     const list = node("div","","close-check-list");
     const hint = node("p","접수된 자료와 출력 경로를 확인합니다. 승인이나 마감은 자동으로 처리되지 않습니다. 조치 후 다시 점검하세요.","close-check-hint");
-    content.append(controls,summary,feedback,list,hint);
+    const standard=node("div");
+    only.checked=resume?.only??false;
+    const tools=node("div","","close-tools");
+    const pay=guideButton("급여 지급 대조",()=>openTool("payroll"));
+    pay.id="close-payroll";pay.disabled=!canPerformAction(role,"allowance-approval");
+    if (pay.disabled) pay.title="급여 대조는 검토자 또는 관리자만 사용할 수 있습니다.";
+    const all=guideButton("전체 기간 실적 점검",()=>openTool("history"));
+    all.id="close-all-history";
+    const next=guideButton("다음 문제",()=>move(1));next.disabled=true;
+    next.id="close-next";
+    const progress=node("span","","close-progress");
+    tools.append(progress,next,all,pay);
+    standard.append(controls,tools,summary,feedback,list,hint);
+    content.append(standard);
+    let cursor=-1;
+    const rows=()=>Array.from(list.querySelectorAll<HTMLElement>(".close-check-step[data-issue]"));
+    const capture=(item?:HTMLElement):CloseReturn=>({
+      month:month.value,scroll:list.scrollTop,only:only.checked,
+      expanded:Array.from(list.querySelectorAll<HTMLDetailsElement>(".close-check-site[open]"),d=>d.dataset.site??""),
+      issue:item?.dataset.issue,site:item?.closest<HTMLElement>(".close-check-site")?.dataset.site,
+      index:item?rows().indexOf(item):0
+    });
+    const depart=(target:WorkflowTarget,row?:HTMLElement,tool?:CloseToolState)=>{
+      const restore=capture(row);this.close();navigate(target,{...restore,tool});
+    };
+    const openTool=(tool:"payroll"|"history",saved?:CloseToolState)=>{
+      const back=guideButton("← 월 마감 점검",()=>{
+        page.remove();standard.hidden=false;(tool==="payroll"?pay:all).focus();
+      });
+      const page=node("section","","close-tool-page");
+      page.append(back);standard.hidden=true;content.append(page);back.focus();
+      const end=()=>{this.close();expired?.();};
+      const follow=(target:WorkflowTarget,state:CloseToolState)=>depart(target,undefined,state);
+      if (tool==="payroll") mountPayroll(page,month.value,follow,end,saved?.tool==="payroll"?saved:undefined);
+      else void mountHistory(page,follow,item=>{
+        this.close();
+        const value=item.date.slice(0,7);
+        this.open(value,navigate,expired,role,{month:value,only:true,scroll:0,expanded:[item.site],site:item.site,index:0,issue:item.key});
+      },end,saved?.tool==="history"?saved:undefined);
+    };
+    const move=(offset:number)=>{
+      const items=rows();if (!items.length) return;
+      const focused=items.findIndex(r=>r.contains(document.activeElement));
+      cursor=((focused>=0?focused:cursor)+offset+items.length)%items.length;
+      const row=items[cursor];
+      const parent=row.closest<HTMLDetailsElement>(".close-check-site");if(parent)parent.open=true;
+      for(const item of items) item.classList.toggle("close-current",item===row);
+      row.querySelector<HTMLElement>("[data-work-toggle],button:not(:disabled)")?.focus({preventScroll:true});
+      row.scrollIntoView({block:"nearest"});
+    };
     this.modal.open({id:"month-close",title:"월 마감 점검",width:"1040px",content,initialFocusSelector:"#close-month",
       buttons:[{id:"close-dismiss",label:"닫기",variant:"secondary",onClick:()=>this.close()}]});
     const token = this.modal.captureToken();
@@ -74,6 +125,8 @@ export class MonthCloseDialog {
     let generation = 0;
     const step = (item:CloseIssue, site?:MonthCloseSite) => {
       const row = node("div","","close-check-step");
+      row.dataset.issue=item.reviewKey??JSON.stringify([site?.siteId??site?.name,item.action,item.employeeCode,item.proposalId,item.label,item.fileName,item.documentKind,item.outputFormat,item.guide]);
+      row.addEventListener("focusin",()=>{cursor=rows().indexOf(row);});
       if (item.reviewKey) row.dataset.reviewKey = item.reviewKey;
       if (item.printRole) row.dataset.printRole = item.printRole;
       const text = node("div");
@@ -82,8 +135,7 @@ export class MonthCloseDialog {
         ? item.action === "review" ? "검토 대기 보기" : "승인 대기 보기" : labels[item.action];
       const go = guideButton(item.proposalId ? "해당 품의 열기" : button, () => {
         const target = destination(item,month.value,site);
-        this.close();
-        navigate(target);
+        depart(target,row);
       });
       const problem = item.documentProblem;
       if (problem) {
@@ -105,8 +157,7 @@ export class MonthCloseDialog {
         const setting=item.folderSetting;
         if (setting) {
           const settings=guideButton("저장 폴더 설정",()=>{
-            this.close();
-            navigate({menu:"operations",setting});
+            depart({menu:"operations",setting},row);
           });
           actions.append(settings);
           if (role!=="admin") {
@@ -146,6 +197,7 @@ export class MonthCloseDialog {
       history.setAttribute("aria-pressed",String(historyOpen));
       history.textContent=historyOpen ? "점검 목록 보기" : "확인 이력 보기 · "+records.length+"건";
       only.disabled=historyOpen;
+      next.disabled=true;progress.textContent="";cursor=-1;
       if (historyOpen) {
         const cancelledCount = records.filter(entry=>entry.cancelled).length;
         summary.replaceChildren(node("p",month.value+" 정상 근무 확인 이력 · 총 "+records.length+
@@ -166,6 +218,9 @@ export class MonthCloseDialog {
         return;
       }
       const remaining = sites.filter(site => site.issues.length > 0);
+      const unresolved=sites.reduce((n,s)=>n+s.issues.length,notices.length);
+      progress.textContent="근무지 "+(sites.length-remaining.length)+"/"+sites.length+"곳 점검 완료 · 남은 문제 "+unresolved+"건";
+      next.disabled=!unresolved;
       const total = sites.reduce((sum,site) => sum + site.amount,0);
       const finalized = sites.reduce((sum,site) => sum + site.finalizedAmount,0);
       const ready = sites.length > 0 && !remaining.length && !notices.length;
@@ -186,6 +241,7 @@ export class MonthCloseDialog {
       }
       for (const [index,site] of visible.entries()) {
         const card = node("details","","close-check-site");
+        card.dataset.site=site.name;
         card.open = index === 0 && !!site.issues.length;
         const top = node("summary");
         const badge = node("span",site.issues.length ? site.issues[0].label + (site.issues.length > 1 ? " 외 " + (site.issues.length-1) + "건" : "") :
@@ -221,7 +277,7 @@ export class MonthCloseDialog {
     const load = async (cancelledKey?: string) => {
       const request = ++generation;
       feedback.hidden = true;
-      snapshot = undefined;
+      snapshot = undefined;next.disabled=true;progress.textContent="";pay.disabled=!month.value||!canPerformAction(role,"allowance-approval");
       historyOpen=false;
       history.disabled=true;
       history.textContent="확인 이력 보기";
@@ -247,6 +303,24 @@ export class MonthCloseDialog {
         snapshot = result.data;
         only.disabled = false;
         render();
+        if (resume && resume.month===month.value) {
+          const saved=resume;resume=undefined;
+          for(const card of Array.from(list.querySelectorAll<HTMLDetailsElement>(".close-check-site")))
+            card.open=saved.expanded.includes(card.dataset.site??"");
+          list.scrollTop=saved.scroll;
+          if (saved.tool && (saved.tool.tool!=="payroll" || !pay.disabled)) openTool(saved.tool.tool,saved.tool);
+          const items=rows(), index=items.findIndex(r=>r.dataset.issue===saved.issue);
+          if (index>=0) {
+            cursor=index;move(0);
+            if(items[index].dataset.reviewKey) items[index].querySelector<HTMLElement>("[data-work-toggle]")?.click();
+          } else if (saved.issue) {
+            feedback.textContent="이전 항목이 현재 점검 목록에 없습니다. "+(items.length?"다음 항목을 확인하세요.":"남은 문제가 없습니다.");
+            feedback.hidden=false;
+            const local=items.findIndex(r=>r.closest<HTMLElement>(".close-check-site")?.dataset.site===saved.site);
+            cursor=local>=0?local:Math.min(saved.index,items.length-1);
+            move(0);
+          }
+        }
         if (cancelledKey) {
           const restored = Array.from(list.querySelectorAll<HTMLElement>("[data-review-key]"))
             .find(row => row.dataset.reviewKey === cancelledKey);

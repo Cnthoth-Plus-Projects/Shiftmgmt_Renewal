@@ -116,6 +116,8 @@ export interface PerformanceKpiSummary {
 /** 한 실적에 여러 상태를 함께 표시할 수 있다. */
 export function deriveRowBadges(row: PerformanceOverviewRow): PerformanceBadgeInfo[] {
   const badges: PerformanceBadgeInfo[] = [];
+  if (row.correctionPending) badges.push({type:"pending",label:row.correctionRevised?"재확인 필요":"수정 요청 중",className:"badge-rejected",
+    description:"실적 상세에서 수정한 회신을 확인하세요."});
   const openChecks = row.workChecks?.filter(check=>!check.confirmed);
   if (openChecks?.length) {
     badges.push({type:"work-check",label:"확인 필요",className:"badge-pending",
@@ -367,7 +369,7 @@ export function calculatePerformanceKpi(rows: PerformanceOverviewRow[]): Perform
       nonPayableCount++;
     }
     if (row.entry.section === "legal-holiday") legalHolidayCount++;
-    if (row.canApprove) approvableCount++;
+    if (row.canApprove && !row.correctionPending) approvableCount++;
   }
 
   return {

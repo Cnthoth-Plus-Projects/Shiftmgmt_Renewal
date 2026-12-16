@@ -1,3 +1,4 @@
+import { getCorrectionStatus, recordCorrection } from "../../services/performance-correction";
 import { existsSync } from "node:fs";
 import { listPerformanceReturnHistoryForFile } from "../../services/performance-return-history-service";
 import { canPerformAction } from "../../../shared/domain/authorization";
@@ -192,6 +193,15 @@ export const registerPerformanceRoutes = (
       routeLabel: "실적 관리",
       details: "승인완료 → 승인대기 되돌리기",
       session: context.session,
+    });
+  });
+
+  registry.register("performance:correction-status",args=>createIpcSuccess(getCorrectionStatus(args[0])));
+  registry.register("performance:record-correction",(args,context)=>{
+    const result=recordCorrection(args[0] as Parameters<typeof recordCorrection>[0],context.session!);
+    return sessionManager.recordSuccessfulActivity(result,{
+      actionType:"performance-correction",routeKey:"performance",routeLabel:"실적 관리",
+      details:"회신 수정 요청 처리 · 실적 상세에서 이력 확인",session:context.session
     });
   });
 

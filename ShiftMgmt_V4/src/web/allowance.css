@@ -1134,3 +1134,41 @@ body:has(#allowance-screen-root) .page-content,
   .print-files > div > button { grid-column: 1/-1; justify-self: start; }
   .work-compare { padding: 8px; }
 }
+
+/* 월 마감의 후속 확인과 급여 자료 대조 */
+.close-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.close-progress { color:var(--text); font-weight:650; margin-right:auto; }
+.close-check-step.close-current { outline:2px solid var(--accent); outline-offset:-2px; border-radius:8px; }
+.close-tool-page { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere; }
+.close-tool-page h3, .close-tool-page p { margin:0; }
+.close-tool-page > button { justify-self:start; }
+.close-tool-page .close-check-summary { margin:0; }
+.close-tool-page input:not([type=checkbox]), .close-tool-page select, .close-tool-page textarea {
+  max-width:100%; min-width:0; padding:8px 10px; border:1px solid var(--line); border-radius:8px;
+  color:var(--text); font:inherit; background:var(--surface);
+}
+.close-tool-page input[type=file] { width:260px; flex:1 1 215px; }
+.close-tool-page textarea { width:100%; box-sizing:border-box; margin:10px 0; resize:vertical; }
+.close-tool-page details { margin-top:10px; }
+.close-tool-page summary { cursor:pointer; font-weight:650; color:var(--accent); }
+.close-tool-page details p { padding:6px 0; }
+.close-tool-page table { min-width:100%; border-collapse:separate; border-spacing:0; font-size:14px; }
+.close-tool-table { max-height:43vh; overflow:auto; margin:10px 0; border:1px solid var(--line); border-radius:10px; }
+.close-tool-table th, .close-tool-table td { text-align:right; white-space:nowrap; padding:8px; border-bottom:1px solid var(--line); }
+.close-tool-table th { background:var(--surface); position:sticky; top:0; }
+.close-tool-table th button { background:transparent; color:var(--accent); border:none; padding:3px; font:inherit; font-weight:650; cursor:pointer; }
+.close-tool-table td:first-child, .close-tool-table td:last-child { text-align:left; }
+.close-tool-table td details { margin:0; }
+.close-tool-table td details button + button { margin-left:4px; }
+.close-tool-table .close-flag td:nth-child(7) { font-weight:700; border-left:3px solid #d18312; }
+.close-tool-page .close-action:not(:disabled), #month-close .close-tool-page .close-action:not(:disabled) {
+  background:var(--accent); border-color:var(--accent); color:var(--surface); font-weight:650;
+}
+#perf-correction .close-tool-table td { white-space:normal; width:42%; text-align:left; vertical-align:top; }
+#perf-correction .close-tool-table td:last-child { width:16%; text-align:right; font-weight:700; }
+.close-tool-table .close-source-warning { max-width:320px; white-space:normal; color:var(--ink); font-weight:700; }
+.close-tool-table td:has(details[open]) { width:300px; white-space:normal; }
+.close-tool-table td details[open] { min-width:260px; }
+.perf-source-match .perf-data-row td:first-child { box-shadow:inset 4px 0 var(--accent); }
+.perf-source-match .perf-data-row.selected td { background:var(--accent-soft, #dceeff); }
+#resume-month-close { color:var(--accent); font-weight:700; }

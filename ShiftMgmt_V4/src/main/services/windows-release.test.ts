@@ -1,3 +1,4 @@
+import JSZip from "jszip";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -354,27 +355,23 @@ describe("Windows update archive validation", () => {
   const unsafeMembers = ["../escape.txt", "ShiftMgmt-1.0.5-win-x64/../../escape.txt", "ShiftMgmt-1.0.5-win-x64/dir/../escape.txt", "other-root/file.txt", "ShiftMgmt-1.0.5-win-x64/CON.txt", "ShiftMgmt-1.0.5-win-x64\\..\\..\\escape.txt"];
   let archiveRoot: string;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     archiveRoot = mkdtempSync(path.join(os.tmpdir(), "shiftmgmt-zip-test-"));
-    // Prepare the same inputs in one native process. Each case independently calls the real extractor.
+    // Construct only the input bytes in process. The actual Windows extractor is still exercised.
     const entries = unsafeMembers.map(name => ({ name, contents: "unsafe" }));
     entries.push({ name: expectedPackage + "/VERSION", contents: "1.0.5" });
-    const script = String.raw`$ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$entries = ConvertFrom-Json -InputObject $env:SM_TEST_ENTRIES
-for ($i = 0; $i -lt $entries.Count; $i++) {
-  $file = Join-Path $env:SM_TEST_ARCHIVE_ROOT ($i.ToString() + '.zip')
-  $zip = [IO.Compression.ZipFile]::Open($file, 'Create')
-  try {
-    $writer = New-Object IO.StreamWriter($zip.CreateEntry($entries[$i].name).Open())
-    try { $writer.Write($entries[$i].contents) } finally { $writer.Dispose() }
-  } finally { $zip.Dispose() }
-}`;
-    const made = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
-      env: { ...process.env, SM_TEST_ARCHIVE_ROOT: archiveRoot, SM_TEST_ENTRIES: JSON.stringify(entries) },
-      windowsHide: true, encoding: "utf8"
-    });
-    expect(made.status, made.stderr).toBe(0);
+    for (const [index,entry] of entries.entries()) {
+      const archive = new JSZip();
+      archive.file(entry.name, entry.contents, { createFolders: false });
+      const bytes = await archive.generateAsync({ type: "nodebuffer", compression: "STORE" });
+      // Verify raw names in both headers. Never let a fixture writer normalize away traversal.
+      const central = bytes.readUInt32LE(bytes.length - 6);
+      expect(bytes.readUInt32LE(central)).toBe(0x02014b50);
+      expect(bytes.readUInt32LE(0)).toBe(0x04034b50);
+      expect(bytes.toString("utf8",30,30+bytes.readUInt16LE(26))).toBe(entry.name);
+      expect(bytes.toString("utf8",central+46,central+46+bytes.readUInt16LE(central+28))).toBe(entry.name);
+      writeFileSync(path.join(archiveRoot,index+".zip"),bytes);
+    }
   });
 
   afterAll(() => {

@@ -203,7 +203,7 @@ function summarize(site: MonthCloseSite) {
   else if (!site.published && !site.returned) issue(site, "schedule", "배포 확인", "엑셀 출력 이력만 있습니다. 근무표를 현장에 전달했는지 확인하세요.");
   if (site.exported && !site.returned) issue(site, "performance", "회신 미접수", "현장에서 받은 엑셀을 승인대기 폴더에 넣고 실적 관리에서 조회하세요.");
   if (site.pending) issue(site, "performance", "실적 승인 대기 " + site.pending + "건", "실적 관리에서 조회를 누른 뒤 근무일·근무자·시간과 시급을 확인하고 승인하세요.", "pending");
-  if (site.rejected) issue(site, "performance", "실적 반려 " + site.rejected + "건", "실적 관리에서 조회를 누르세요. 반려 사유를 보고 수정한 회신을 다시 접수하세요.", "rejected");
+  if (site.rejected) issue(site, "performance", "실적 반려 " + site.rejected + "건", "실적 관리에서 조회를 누르세요. 과거 반려 이력을 보고 수정한 회신을 다시 접수하세요. 새 수정 사항은 실적 상세의 ‘회신 수정 요청 · 이력’에 기록하세요.", "rejected");
   if (site.reapproval) issue(site, "performance", "재승인 미완료", "수정 회신과 승인본을 비교하세요. 변경 건을 재승인한 뒤 파일 확정까지 진행하세요.");
   if (site.reviewPending) issue(site, "review", "수당 검토 대기 " + site.reviewPending + "건", "산출 내역에서 근무시간, 시급과 지급액을 확인하고 검토 승인하세요.", "pending");
   if (site.reviewRejected) issue(site, "review", "수당 반려 " + site.reviewRejected + "건", "수당 관리에서 반려 사유를 확인하고 수정한 뒤 다시 검토하세요.", "rejected");
@@ -310,6 +310,8 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
   for (const group of pending.groups) {
     const site = siteFor(group.siteName);
     site.returned = true;
+    if (group.rows.some(r=>r.correctionPending) && !site.issues.some(i=>i.label==="회신 수정 요청 중"))
+      issue(site,"performance","회신 수정 요청 중","실적 관리에서 조회를 누르고 ‘수정 요청 중’ 또는 ‘재확인 필요’ 행을 선택해 이전 회신과 비교하세요.");
     site.pending += group.rows.filter(row => row.approvalStatus === "pending" && !row.needsReapproval).length;
     site.rejected += group.rejectedCount;
     const payable = group.rows.filter(row => row.approvalStatus !== "non-payable");

@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => {
     settingsSnapshot,
     existsSync: vi.fn(() => true),
     getStoredAppSettingsSnapshot: vi.fn(() => settingsSnapshot),
+    getCorrectionStatus:vi.fn(()=>({events:[]})),
+    recordCorrection:vi.fn(()=>({ok:true,data:{events:[]}})),
     approvePerformanceFile: vi.fn(async () => ({ ok: true, data: { approved: true } })),
     finalizeReapprovedPerformanceFile: vi.fn(async () => ({ ok: true, data: { finalized: true } })),
     getPerformanceApprovalHistory: vi.fn(() => ({ ok: true, data: [] })),
@@ -46,6 +48,7 @@ vi.mock("node:fs", async (importOriginal) => ({
 vi.mock("../../services/app-settings-storage-service", () => ({
   getStoredAppSettingsSnapshot: mocks.getStoredAppSettingsSnapshot,
 }));
+vi.mock("../../services/performance-correction",()=>({getCorrectionStatus:mocks.getCorrectionStatus,recordCorrection:mocks.recordCorrection}));
 vi.mock("../../services/performance-approval-flow-service", () => ({
   approvePerformanceFile: mocks.approvePerformanceFile,
   finalizeReapprovedPerformanceFile: mocks.finalizeReapprovedPerformanceFile,
@@ -153,6 +156,8 @@ type Descriptor = {
 };
 
 const descriptors: Record<string, Descriptor> = {
+  "performance:correction-status":{args:["file-1"],spy:mocks.getCorrectionStatus,expectedArgs:(_e,a)=>[a[0]]},
+  "performance:record-correction":{args:[{fileId:"file-1"}],spy:mocks.recordCorrection,expectedArgs:(_e,a)=>[a[0],adminSession]},
   "performance:list-files": { args: [{ yearMonth: "2026-09" }], spy: mocks.listPerformanceFiles, expectedArgs: (_e, a) => [a[0], mocks.settingsSnapshot] },
   "performance:get-sync-state": { args: [], spy: mocks.getPerformanceFileSyncStateSnapshot, expectedArgs: () => [] },
   "performance:get-startup-recovery-status": { args: [], spy: mocks.getPerformanceStartupRecoveryStatusSnapshot, expectedArgs: () => [] },
@@ -172,6 +177,7 @@ const descriptors: Record<string, Descriptor> = {
 };
 
 const activities = {
+  "performance:record-correction": ["performance-correction","회신 수정 요청 처리 · 실적 상세에서 이력 확인"],
   "performance:approve": ["performance-approve", "실적 승인"],
   "performance:finalize-reapproved-file": ["performance-reapprove", "재승인 파일 확정 · 현재 파일 기준 반영"],
   "performance:return-to-pending": ["performance-return-to-pending", "승인완료 → 승인대기 되돌리기"],
@@ -186,16 +192,16 @@ describe("performance-routes", () => {
     mocks.existsSync.mockReturnValue(true);
   });
 
-  it("registers exactly the 16 performance contracts and manifest flags", () => {
+  it("registers exactly the 18 performance contracts and manifest flags", () => {
     const env = setup();
     expect(env.registry.getRegisteredChannels().sort()).toEqual([...PERFORMANCE_CHANNELS].sort());
-    expect(PERFORMANCE_CHANNELS).toHaveLength(16);
+    expect(PERFORMANCE_CHANNELS).toHaveLength(18);
     expect(Object.keys(descriptors).sort()).toEqual([...PERFORMANCE_CHANNELS].sort());
     const manifestActivities = CHANNEL_CONTRACTS.filter(
       (contract) => contract.group === "performance" && contract.recordsActivity,
     ).map((contract) => contract.channel).sort();
     expect(Object.keys(activities).sort()).toEqual(manifestActivities);
-    expect(manifestActivities).toHaveLength(6);
+    expect(manifestActivities).toHaveLength(7);
     const dataDirChannels = CHANNEL_CONTRACTS.filter(
       (contract) => contract.group === "performance" && contract.usesDataDir,
     ).map((contract) => contract.channel).sort();
@@ -251,7 +257,7 @@ describe("performance-routes", () => {
     expect(call[2].isSessionCurrent()).toBe(false);
   });
 
-  it("dispatches all 16 channels with exact service effects, dataDir, openPath, and activities", async () => {
+  it("dispatches all 18 channels with exact service effects, dataDir, openPath, and activities", async () => {
     for (const channel of PERFORMANCE_CHANNELS) {
       vi.clearAllMocks();
       mocks.existsSync.mockReturnValue(true);
@@ -306,6 +312,9 @@ describe("performance-routes", () => {
 
     vi.clearAllMocks();
     const operator = setup(operatorSession);
+    const correction=await dispatch(operator,"performance:record-correction",[{}]);
+    expect(correction.result.body).toMatchObject({ok:false,errorCode:"AUTH_FORBIDDEN"});
+    expect(mocks.recordCorrection).not.toHaveBeenCalled();
     const forbidden = await dispatch(operator, "performance:approve", [{ fileId: "file-1" }]);
     expect(forbidden.result?.status).toBe(200);
     expect(forbidden.result?.body).toMatchObject({ ok: false, errorCode: "AUTH_FORBIDDEN" });

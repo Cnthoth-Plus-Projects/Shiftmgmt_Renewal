@@ -65,6 +65,7 @@ export const accessLogActionLabels = {
   "performance-open-file": "원본 파일 열기",
   "allowance-calculate": "수당 계산",
   "allowance-approve": "수당 승인",
+  "performance-correction": "회신 수정 요청 처리",
   "work-warning-confirm": "정상 근무 확인",
   "work-warning-cancel": "정상 근무 확인 취소",
   "allowance-reject": "수당 반려",

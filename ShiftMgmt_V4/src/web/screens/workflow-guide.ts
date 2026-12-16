@@ -15,10 +15,19 @@ export type WorkflowTarget =
   | { menu: "sites"; target: ScheduleTarget; issue: PreparationIssue }
   | { menu: "proposal-export"; month?: string; proposalId?: string; fileNotice?: string; reprintFormat?: import("../../shared/domain/allowance-document").AllowanceDocumentExportFormat }
   | { menu: "operations"; setting: WorkflowFolderSetting }
-  | { menu: "performance-intake"; month: string; siteName?: string; employeeCode?: string; status?: "pending" | "rejected"; fromHome?: boolean; fromAllowance?: boolean; fromProposal?: boolean }
+  | { menu: "performance-intake"; month: string; approvedSource?: boolean; siteName?: string; employeeCode?: string; status?: "pending" | "rejected"; fromHome?: boolean; fromAllowance?: boolean; fromProposal?: boolean }
   | { menu: "allowance-calc"; month: string; siteName?: string; employeeCode?: string; status: "all" | "pending" | "approved" | "rejected"; fromHome?: boolean };
 
-export type OpenWorkflow = (target: WorkflowTarget) => void;
+// Kept by the session's return button only. Never write the payroll file to app settings.
+export type CloseToolState =
+  | {tool:"payroll";date:string;file:File;query:string;only:boolean;sort:number;dir:number;code:string;scroll:number}
+  | {tool:"history";kind:string;query:string;expanded:string[];scroll:number};
+export interface CloseReturn {
+  tool?:CloseToolState;
+  month:string; only:boolean; expanded:string[]; scroll:number;
+  issue?:string; site?:string; index:number;
+}
+export type OpenWorkflow = (target: WorkflowTarget, resume?:CloseReturn) => void;
 
 export function guideButton(label: string, onClick: () => void): HTMLButtonElement {
   const button = document.createElement("button");

@@ -86,9 +86,13 @@ async function verifyFile(root, item) {
   checkDigest(item, length, hash.digest("hex"));
 }
 
-export async function verifyInstalledPackage(root, onProgress) {
+export function verifyInstalledPackage(root, onProgress) {
+  return verifyPackageParallel(root, { installed:true, onProgress });
+}
+
+export async function verifyPackageParallel(root, { installed = false, onProgress } = {}) {
   root = path.resolve(root);
-  const verified = readPackageList(root, true);
+  const verified = readPackageList(root, installed);
   const { files } = verified.manifest;
   // Start streaming large files early and keep the other slots busy while Windows opens files.
   const ordered = [

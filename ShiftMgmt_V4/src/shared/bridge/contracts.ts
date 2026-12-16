@@ -1348,6 +1348,10 @@ export interface AllowanceBridge {
     input: AllowanceApprovedCalculationInput
   ) => Promise<BridgeResult<AllowanceCalculationResultRecord>>;
   listCalculationResults: () => Promise<BridgeResult<AllowanceCalculationResultRecord[]>>;
+  payrollReview: (input: import("../domain/payroll-review").PayrollInput) => Promise<BridgeResult<import("../domain/payroll-review").PayrollReview>>;
+  historicalReview: () => Promise<BridgeResult<import("../domain/month-close").HistoricalCheck>>;
+  getCorrectionStatus: (fileId:string) => Promise<BridgeResult<import("../domain/performance-correction").CorrectionView>>;
+  recordCorrection: (input:import("../domain/performance-correction").CorrectionDecision) => Promise<BridgeResult<import("../domain/performance-correction").CorrectionView>>;
   getMonthCloseCheck: (month: string) => Promise<BridgeResult<import("../domain/month-close").MonthCloseCheck>>;
   inspectPrintedDocuments: (exportId: string) => Promise<BridgeResult<import("../domain/month-close").CloseIssue[]>>;
   confirmWorkWarning: (input: {month:string;key:string}) => Promise<BridgeResult<import("../domain/performance-file").WorkConfirmation>>;

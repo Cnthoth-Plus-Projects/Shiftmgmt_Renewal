@@ -1,3 +1,6 @@
+import { payrollReview } from "../../services/payroll-review-service";
+import { historicalReview } from "../../services/historical-review";
+import { runIpcAction } from "../../ipc/ipc-handler-helpers";
 import type {
   AllowanceApprovedCalculationInput,
   AllowanceDocumentExportInput,
@@ -78,6 +81,13 @@ export const registerAllowanceRoutes = (
   registry.register("allowance:list-results", () =>
     createIpcSuccess(listApprovedAllowanceCalculationResults()),
   );
+  registry.register("allowance:payroll-review", args=>runIpcAction({
+    action:()=>payrollReview(args[0] as Parameters<typeof payrollReview>[0]),
+    errorCode:"PAYROLL_REVIEW_FAILED",
+    getErrorMessage:error=>error instanceof Error && /[가-힣]/.test(error.message) ? error.message :
+      "급여를 대조할 수 없습니다. 입력 양식과 급여일을 확인하세요."
+  }));
+  registry.register("allowance:historical-review",()=>createIpcSuccess(historicalReview()));
   registry.register("allowance:month-close-check", async (args, context) =>
     createIpcSuccess(await getMonthCloseCheck(args[0], context.dataDir))
   );

@@ -4,7 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { sha256, verifyPackage } from "../verify-windows-package.mjs";
+import { sha256, verifyPackage, verifyPackageParallel } from "../verify-windows-package.mjs";
 
 export const releaseRepository = "Cnthoth-Plus-Projects/Shiftmgmt_Renewal";
 export const latestReleaseUrl = `https://api.github.com/repos/${releaseRepository}/releases/latest`;
@@ -207,9 +207,11 @@ try {
     $member=$name.TrimEnd('/')
     if ($name -match '[\x00-\x1F<>:"|?*]' -or
         -not ($name.StartsWith($env:SM_UPDATE_NAME+'/') -or $name -eq $env:SM_UPDATE_NAME+'/') -or
-        ($member.Split('/') | Where-Object { $_ -eq '' -or $_ -eq '.' -or $_ -eq '..' -or $_.EndsWith('.') -or $_.EndsWith(' ') -or $_ -match '^(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$' }) -or
         -not $seen.Add($member) -or (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000 -or
         ($entry.ExternalAttributes -band 0x400) -ne 0) { throw 'Unsafe archive member' }
+    foreach ($part in $member.Split('/')) {
+      if ($part -eq '' -or $part -eq '.' -or $part -eq '..' -or $part.EndsWith('.') -or $part.EndsWith(' ') -or $part -match '^(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$') { throw 'Unsafe archive member' }
+    }
     $total += $entry.Length
     if ($total -gt 838860800) { throw 'Archive too large' }
   }
@@ -293,16 +295,26 @@ export async function resolveInstalledUpdate({ root, config, manifest, verifiedC
     notify("extract");
     await unpack(zip, unpacked, expectedName);
     notify("verify");
-    const packageRoot = path.join(unpacked, expectedName), next = verifyPackage(packageRoot, { onProgress: countProgress(notify, "verify") });
+    const packageRoot = path.join(unpacked, expectedName);
+    const verifyProgress = countProgress(notify, "verify");
+    const first = await verifyPackageParallel(packageRoot, { onProgress: (done,total) => {
+      if (done === 1) verifyProgress(0,total);
+      verifyProgress(done,total);
+    } });
+    const next = first.manifest;
     if (next.version !== candidate.version || next.sourceCommit !== candidate.sourceCommit ||
       next.autoUpdate?.protocolVersion !== 1 || next.autoUpdate.dataCompatibility !== manifest.autoUpdate.dataCompatibility ||
       !next.files.some(file => file.path === "scripts/lib/installed-update.mjs") ||
       next.files.some(file => /^(data|imports|exports|backups|src|\.git)\//i.test(file.path) || /(^|\/)bootstrap-credentials\.json$|\.(sqlite|db)(-|$)/i.test(file.path))) throw new Error("자동 적용할 수 없는 업데이트입니다.");
     notify("finalize");
     writeFileSync(path.join(packageRoot, "installation.json"), JSON.stringify({ version: next.version, dataRoot: path.resolve(config.dataRoot) }), { flag: "wx" });
-    verifyPackage(packageRoot, { installed: true });
+    const installed = await verifyPackageParallel(packageRoot, { installed: true });
+    if (installed.manifestHash !== first.manifestHash) throw new Error("설치 중 파일 목록이 변경되었습니다.");
     renameSync(packageRoot, destination);
-    const descriptor = packageDescriptor(paths, next.version, sha256(readFileSync(path.join(destination, "PACKAGE_MANIFEST.json"))), config.dataRoot, manifest.autoUpdate.dataCompatibility);
+    // Re-read all files after the move. Reuse only this exact root and the initially checked manifest.
+    const moved = await verifyPackageParallel(destination, { installed: true });
+    if (moved.manifestHash !== first.manifestHash) throw new Error("이동 후 파일 목록이 변경되었습니다.");
+    const descriptor = packageDescriptor(paths, next.version, first.manifestHash, config.dataRoot, manifest.autoUpdate.dataCompatibility, moved);
     if (!descriptor) throw new Error("업데이트 사본 검증에 실패했습니다.");
     return { ...descriptor, zipHash: candidate.sha256, fallback };
   } catch (error) {

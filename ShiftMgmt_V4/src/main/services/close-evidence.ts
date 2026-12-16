@@ -1,3 +1,4 @@
+import { isCorrectionEvidence, validateCorrectionEvidence } from "./performance-correction";
 import { createHash } from "node:crypto";
 import type { AllowanceDocumentExportRecord } from "../../shared/domain/allowance-document";
 import type { WorkConfirmation } from "../../shared/domain/performance-file";
@@ -13,9 +14,10 @@ const validTime = (value: unknown) => typeof value === "string" && Number.isFini
   new Date(value).toISOString() === value;
 const archivedKey = (entry: WorkConfirmation) =>
   workPrefix + "cancelled:" + digest([entry.key, entry.confirmationId ?? entry.confirmedAt]);
-export const isCloseEvidence = (key: string) => key.startsWith(filesPrefix) || key.startsWith(workPrefix);
+export const isCloseEvidence = (key: string) => isCorrectionEvidence(key) || key.startsWith(filesPrefix) || key.startsWith(workPrefix);
 
 export function validateCloseEvidence(key: string, value: string) {
+  if (isCorrectionEvidence(key)) { validateCorrectionEvidence(key,value); return; }
   const data = JSON.parse(value);
   if (key.startsWith(filesPrefix)) {
     if (/^[a-f0-9-]{36}$/.test(key.slice(filesPrefix.length)) && Array.isArray(data) && data.length === 4 &&

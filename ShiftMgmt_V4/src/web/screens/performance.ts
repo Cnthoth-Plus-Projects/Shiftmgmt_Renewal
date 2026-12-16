@@ -125,6 +125,7 @@ export class PerformanceScreen {
     this.proposalEntryPending = Boolean(this.guide?.fromProposal);
     this.openWorkflow = options.onOpenWorkflow;
     if (this.guide) this.filter.scheduleMonth = this.guide.month;
+    if (this.guide?.approvedSource) this.filter.approvalScope="approved";
     if (this.guide?.siteName) this.filter.siteName = this.guide.siteName;
     if (this.guide?.employeeCode) this.filter.searchQuery = this.guide.employeeCode;
     if (this.guide?.status) this.filter.statusFilter = this.guide.status;
@@ -189,6 +190,10 @@ export class PerformanceScreen {
         this.applyFilterAndRender(true);
         this.container.querySelector<HTMLElement>("#perf-work-checks summary")?.focus();
       },
+      onCorrectionChanged: (fileId,pending)=>{
+        for (const row of this.fileRows) if (row.fileId===fileId) {row.correctionPending=pending;row.correctionRevised=false;}
+        this.applyFilterAndRender(true);
+      },
       onOpenGuide: row => this.writingGuide.open(row.entry.section === "legal-holiday" ? "holiday" : row.entry.section),
       onApprove: row => this.handleApprove(row),
       onCompare: row => this.handleCompare(row),
@@ -201,6 +206,7 @@ export class PerformanceScreen {
     });
 
     this.detailPanel.setData(null, null, false);
+    if (this.guide?.approvedSource) this.renderGuide();
 
     if (this.guide?.fromHome && this.openWorkflow) {
       kpiEl.before(guideButton("홈의 할 일로 돌아가기", () => this.openWorkflow?.({menu: "home"})));
@@ -558,7 +564,11 @@ export class PerformanceScreen {
     const tableTop = oldViewport?.scrollTop ?? 0;
     const previousViewportWidth = oldViewport?.offsetWidth ?? 0;
     // 필터링 적용 (D08: scheduleMonth 필터링 포함)
-    this.filteredRows = this.allRows.filter(row => matchPerformanceRow(row, this.filter));
+    const exact=this.guide?.approvedSource && this.filter.approvalScope==="approved" &&
+      this.filter.searchQuery===this.guide.employeeCode ? this.guide.employeeCode.trim().toUpperCase() : "";
+    this.filteredRows = this.allRows.filter(row => matchPerformanceRow(row, this.filter) &&
+      (!exact || row.entry.employeeCode.trim().toUpperCase()===exact));
+    this.container.querySelector("#perf-screen-root")?.classList.toggle("perf-source-match",!!exact && this.filteredRows.length>0);
 
     // KPI 갱신 (전체 조회 행 기준 통계)
     const kpi = calculatePerformanceKpi(this.filteredRows);
@@ -615,6 +625,10 @@ export class PerformanceScreen {
     const mount = this.container.querySelector("#perf-workflow-guide");
     if (!mount) return;
     mount.replaceChildren();
+    if(this.guide?.approvedSource && !this.dataReady){
+      guidePanel(mount,"승인 완료와 근무월·사번을 선택해 두었습니다. ‘조회’를 눌러 원본 실적을 확인하세요.");
+      return;
+    }
     if (this.dataReady && this.filter.approvalScope === "pending" && this.approvedCopies.length) {
       for (const copy of this.approvedCopies) {
         guidePanel(mount, `${copy.scheduleMonth} ${copy.siteName} · ‘${copy.fileName}’은 이미 승인한 회신입니다. 기존 승인과 수당이 그대로 유지됩니다.`,

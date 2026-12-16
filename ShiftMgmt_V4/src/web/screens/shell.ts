@@ -1,3 +1,5 @@
+import { MonthCloseDialog } from "./month-close";
+import type { CloseReturn } from "./workflow-guide";
 // 앱 셸 (Shell, Header, Sidebar, Navigation, Content) 관리
 import { PerformanceGuide } from "./performance-guide";
 import type { PresetId } from "../../shared/domain/guide";
@@ -120,7 +122,8 @@ export class ShellScreen {
     button.textContent = (small ? toolsLabel : summaryLabel) + (open ? " 접기" : " 보기");
   }
   private workflow?: WorkflowTarget;
-  private openWorkflow = (target: WorkflowTarget): void => {
+  private resumeClose = new MonthCloseDialog();
+  private openWorkflow = (target: WorkflowTarget, resume?:CloseReturn): void => {
     if (target.menu === "operations" && this.session.role !== "admin") return;
     this.navigateWithDirtyCheck(() => {
       if (target.menu === "home") {
@@ -130,6 +133,19 @@ export class ShellScreen {
         if (nav && home) this.updateActiveNav(nav, home);
       } else {
         this.syncActiveMenu(target.menu);
+      }
+      if (resume) {
+        this.container.querySelector("#resume-month-close")?.remove();
+        const back=guideButton(resume.tool?.tool==="payroll"?"급여 대조로 돌아가기":resume.tool?"전체 기간 점검으로 돌아가기":resume.month+" 마감으로 돌아가기",()=>this.navigateWithDirtyCheck(()=>{
+          if (document.getElementById("month-close")) return;
+          this.resumeClose.open(resume.month,this.openWorkflow,()=>{
+            this.destroy(); (this.onSessionExpired || this.onSignOut)();
+          },this.session.role,resume);
+          back.remove();
+        }));
+        back.id="resume-month-close";
+        back.className="header-workspace-tools";
+        this.container.querySelector(".header-left")?.append(back);
       }
       this.workflow = target;
       this.noticeMessage = "";
@@ -255,6 +271,7 @@ export class ShellScreen {
   }
 
   public destroy(): void {
+    this.resumeClose.close();
     this.guide.close();
     this.exitDialog.close();
     this.narrowViewport.removeEventListener("change", this.syncSidebarSize);

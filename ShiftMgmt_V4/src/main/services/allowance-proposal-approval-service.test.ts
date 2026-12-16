@@ -1,3 +1,5 @@
+import { payrollReview } from "./payroll-review-service";
+import { historicalReview } from "./historical-review";
 import { openAllowanceDocumentFolder } from "./allowance-document-folder-service";
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -179,6 +181,35 @@ describe("allowance-proposal-approval-service", () => {
     resetPerformanceFileStorageForTest();
     resetSqliteStorageForTest();
     resetPreparedReturnedScheduleRoot(testRoot);
+  });
+
+  it("급여 대조는 결재한 인원과 금액을 그대로 출력하고 자료가 바뀌면 출력을 막는다", async () => {
+    const { fixture, calculatedIds } = await prepareApprovedAllowanceProposalFixture();
+    expect((await approveAllowanceProposal({calculationIds:calculatedIds,outputFormat:"xlsx"},
+      testAdminSession,{userDataPath:fixture.userDataPath})).ok).toBe(true);
+    const approved=listAllowanceProposalApprovalHistory();
+    const totals=new Map<string,number>();
+    for (const row of approved[0].previewSnapshot.rows)
+      totals.set(row.employeeCode,(totals.get(row.employeeCode)??0)+row.totalAllowanceAmount);
+    const date="2026-04-25";
+    const book=new ExcelJS.Workbook();
+    const sheet=book.addWorksheet("급여");
+    sheet.addRow(["사번","지급일","수당액"]);
+    for (const [code,amount] of totals) sheet.addRow([code,date,amount]);
+    const encode=async()=>Buffer.from(await book.xlsx.writeBuffer()).toString("base64");
+    const file=await encode();
+    const result=await payrollReview({date,format:"review",file});
+    expect(result.lines).toHaveLength(totals.size);
+    expect(result.lines.every(l=>l.status==="일치" && l.sources[0].proposalId===approved[0].id)).toBe(true);
+    expect(result.expected).toBe(approved[0].totalAllowanceAmount);
+    const requested={date,format:"xlsx" as const,file,fingerprint:result.fingerprint};
+    const output=await payrollReview(requested);
+    const reopened=new ExcelJS.Workbook();
+    await reopened.xlsx.load(Buffer.from(output.download!,"base64"));
+    expect(reopened.worksheets[0].lastRow!.getCell(8).value).toBe(result.expected);
+    sheet.getCell("C2").value=Number(sheet.getCell("C2").value)+1;
+    await expect(payrollReview({...requested,file:await encode()})).rejects.toThrow("다시 대조");
+    expect(listAllowanceProposalApprovalHistory()).toEqual(approved);
   });
 
   it("지급일 일괄 조정 실패는 전부 보존하고, 변경 전 미리보기 및 마감 후 재결재를 거부한다", async () => {
@@ -431,6 +462,7 @@ describe("allowance-proposal-approval-service", () => {
     expect(path.resolve(file.filePath).startsWith(testRoot+path.sep)).toBe(true);
     unlinkSync(file.filePath);
     const check = async (label:string) => {
+      expect(historicalReview().issues.map(i=>i.label)).toContain(label);
       const before = listPerformanceApprovalHistory();
       const result = previewAllowanceProposalApproval({calculationIds:calculatedIds});
       if (!result.ok) throw new Error(result.message);

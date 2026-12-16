@@ -13,7 +13,7 @@ describe("app-bridge", () => {
     expect(original).toEqual([1, undefined, "a", undefined, undefined]);
   });
 
-  it("exposes exactly 129 methods mapped to their contract channels (R8)", async () => {
+  it("exposes exactly 133 methods mapped to their contract channels (R8)", async () => {
     const calledUrls: string[] = [];
     const fakeFetch = vi.fn(async (url: string | URL | Request) => {
       const urlStr = String(url);
@@ -26,7 +26,7 @@ describe("app-bridge", () => {
 
     const bridge = createBrowserAppBridge(fakeFetch);
 
-    expect(Object.keys(bridge)).toHaveLength(129);
+    expect(Object.keys(bridge)).toHaveLength(133);
     expect(typeof bridge.listLegacyIdentities).toBe("function");
     expect(typeof bridge.resolveLegacyIdentity).toBe("function");
 
@@ -56,7 +56,7 @@ describe("app-bridge", () => {
       expect(calledUrls).toContain(`/api/${contract.channel}`);
     }
 
-    expect(calledUrls).toHaveLength(129);
+    expect(calledUrls).toHaveLength(133);
     expect(calledUrls).toContain("/api/operations:list-legacy-identities");
     expect(calledUrls).toContain("/api/operations:select-legacy-employee-number-file");
     expect(calledUrls).toContain("/api/operations:resolve-legacy-identity");
