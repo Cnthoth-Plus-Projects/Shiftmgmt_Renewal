@@ -13,10 +13,10 @@ export type WorkflowTarget =
   | { menu: "home"; scheduleSelection?: Pick<ScheduleTarget, "siteId" | "month"> }
   | { menu: "schedule-create"; target: ScheduleTarget }
   | { menu: "sites"; target: ScheduleTarget; issue: PreparationIssue }
-  | { menu: "proposal-export"; month?: string }
+  | { menu: "proposal-export"; month?: string; proposalId?: string; fileNotice?: string; reprintFormat?: import("../../shared/domain/allowance-document").AllowanceDocumentExportFormat }
   | { menu: "operations"; setting: WorkflowFolderSetting }
-  | { menu: "performance-intake"; month: string; siteName?: string; status?: "pending" | "rejected"; fromHome?: boolean; fromAllowance?: boolean; fromProposal?: boolean }
-  | { menu: "allowance-calc"; month: string; siteName?: string; status: "all" | "pending" | "approved" | "rejected"; fromHome?: boolean };
+  | { menu: "performance-intake"; month: string; siteName?: string; employeeCode?: string; status?: "pending" | "rejected"; fromHome?: boolean; fromAllowance?: boolean; fromProposal?: boolean }
+  | { menu: "allowance-calc"; month: string; siteName?: string; employeeCode?: string; status: "all" | "pending" | "approved" | "rejected"; fromHome?: boolean };
 
 export type OpenWorkflow = (target: WorkflowTarget) => void;
 

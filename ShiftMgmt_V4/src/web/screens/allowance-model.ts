@@ -1,4 +1,5 @@
 import type { PageRange } from "../pagination";
+import { validPreviewPayouts } from "../../shared/domain/allowance-payout";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
 import type {
   AllowanceCalculationStatus,
@@ -466,6 +467,7 @@ export function createPreviewBinding(
   const rowTotalSum = preview.rows.reduce((s, r) => s + r.totalAllowanceAmount, 0);
   const isPreviewConsistent =
     matchesSelectedIds &&
+    validPreviewPayouts(preview) &&
     preview.rows.length === calculationIds.length &&
     preview.calculationCount === preview.rows.length &&
     preview.regularTotalAllowanceAmount + preview.earlyPayoutTotalAllowanceAmount ===

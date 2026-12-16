@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { overtimeSelectionError } from "./overtime-overlap-service";
 
 import type { BridgeResult } from "../../shared/bridge/contracts";
 import type { AuthSession } from "../../shared/domain/model";
@@ -370,6 +371,11 @@ export const reviewAllowanceCalculations = async (
       errorCode: "ALLOWANCE_REVIEW_ALREADY_CLOSED",
       message: "이미 품의 승인으로 마감된 수당은 상태를 변경할 수 없습니다."
     };
+  }
+
+  if (input.decision === "approved") {
+    const message = overtimeSelectionError(calculations);
+    if (message) return {ok:false, errorCode:"ALLOWANCE_REVIEW_OVERTIME_CONFLICT", message};
   }
 
   if (

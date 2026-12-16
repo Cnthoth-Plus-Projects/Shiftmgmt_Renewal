@@ -16,7 +16,7 @@ import {
 import { exportAllowanceDocuments } from "../../services/allowance-document-export-service";
 import { listStoredAllowanceDocumentExports } from "../../services/allowance-document-export-history-service";
 import { openAllowanceDocumentFolder } from "../../services/allowance-document-folder-service";
-import { getMonthCloseCheck } from "../../services/month-close-service";
+import { cancelWorkConfirmation, confirmWorkWarning, getMonthCloseCheck, inspectPrintedDocuments } from "../../services/month-close-service";
 import { previewAllowanceCalculation } from "../../services/allowance-preview-service";
 import {
   approveAllowanceProposal,
@@ -81,6 +81,22 @@ export const registerAllowanceRoutes = (
   registry.register("allowance:month-close-check", async (args, context) =>
     createIpcSuccess(await getMonthCloseCheck(args[0], context.dataDir))
   );
+  registry.register("allowance:inspect-printed-documents",async args=>createIpcSuccess(await inspectPrintedDocuments(args[0])));
+  registry.register("allowance:confirm-work-warning", (args,context) => runIpcResultAction({
+    action:()=>confirmWorkWarning(args[0],context.session!,context.dataDir),
+    activity:trackSuccess(context,sessionManager,{
+      actionType:"work-warning-confirm",routeKey:"allowance",routeLabel:"수당 관리",
+      details:"정상 근무 확인 · 월 마감 점검에서 확인 이력 보기"
+    })
+  }));
+
+  registry.register("allowance:cancel-work-confirmation", (args,context) => runIpcResultAction({
+    action:()=>Promise.resolve(cancelWorkConfirmation(args[0],context.session!)),
+    activity:trackSuccess(context,sessionManager,{
+      actionType:"work-warning-cancel",routeKey:"allowance",routeLabel:"수당 관리",
+      details:"정상 근무 확인 취소 · 월 마감 점검에서 확인 이력 보기"
+    })
+  }));
 
   // 3. allowance:list-history
   registry.register("allowance:list-history", () =>

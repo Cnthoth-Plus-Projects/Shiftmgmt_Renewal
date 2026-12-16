@@ -1,5 +1,5 @@
 import { PayoutDialog } from "./allowance-payout";
-import { payday, regularPayday, payoutGroups } from "../../shared/domain/allowance-payout";
+import { payday, regularPayday, payoutGroups, payoutDiscrepancy } from "../../shared/domain/allowance-payout";
 import type { AuthSession } from "../../shared/domain/model";
 import { canPerformAction } from "../../shared/domain/authorization";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
@@ -34,6 +34,9 @@ import { MonthCloseDialog } from "./month-close";
 
 export interface AllowanceScreenOptions {
   documentMonth?: string;
+  proposalId?: string;
+  fileNotice?: string;
+  reprintFormat?: import("../../shared/domain/allowance-document").AllowanceDocumentExportFormat;
   guide?: Extract<WorkflowTarget, {menu: "allowance-calc"}>;
   onOpenWorkflow?: OpenWorkflow;
   container: HTMLElement;
@@ -110,8 +113,12 @@ export class AllowanceScreen {
     );
     this.fromHome = Boolean(options.guide?.fromHome);
     this.documentMonth = options.documentMonth;
+    this.historyView.focusProposalId = options.proposalId;
+    this.historyView.fileNotice = options.fileNotice;
+    this.historyView.reprintFormat = options.reprintFormat;
     if (options.guide) {
       this.filter.siteName = options.guide.siteName ?? "all";
+      this.filter.searchQuery = options.guide.employeeCode ?? "";
       this.filter.workMonth = this.filter.scheduleMonth = options.guide.month;
       this.filter.status = this.filter.statusFilter = options.guide.status;
       this.initialMonthResolved = true;
@@ -149,8 +156,8 @@ export class AllowanceScreen {
     });
 
     this.actionManager = new AllowanceActionManager(this.bridge);
-    this.proposalManager = new AllowanceProposalManager(this.bridge);
-    this.historyView.onReprint = record => void this.reprintProposal(record);
+    this.proposalManager = new AllowanceProposalManager(this.bridge,canPerformAction(this.session.role,"allowance-approval"));
+    this.historyView.onReprint = (record,format) => void this.reprintProposal(record,format);
     this.historyView.setOnNavigateCalculation(calcId => this.handleNavigateToCalculation(calcId));
   }
 
@@ -449,7 +456,7 @@ export class AllowanceScreen {
         if (this.isBusy() || !this.openWorkflow) return;
         const month = this.activeTab === "exports" || this.activeTab === "proposals"
           ? this.documentMonth ?? this.filter.workMonth : this.filter.workMonth;
-        this.monthClose.open(month, this.openWorkflow, this.onSessionExpired);
+        this.monthClose.open(month, this.openWorkflow, this.onSessionExpired,this.session.role);
       },
       onOpenPayout: () => void this.openPayout(),
       retirementCount: new Set(this.allRows.filter(r => r.status === "approved" && r.retirementDue &&
@@ -941,11 +948,11 @@ export class AllowanceScreen {
     await this.previewPayout(checkedRows);
   }
 
-  private async reprintProposal(record: AllowanceProposalApprovalRecord): Promise<void> {
+  private async reprintProposal(record: AllowanceProposalApprovalRecord, format: AllowanceProposalApprovalRecord["outputFormat"]): Promise<void> {
     if (this.isDestroyed || this.isBusy()) return;
     const selected = new Map(record.previewSnapshot?.rows?.map(row => [row.calculationId, row]));
     const targets = this.allRows.filter(row => selected.has(row.id));
-    if (!targets.length || targets.length !== record.calculationCount ||
+    if (!targets.length || targets.length !== record.calculationCount || payoutDiscrepancy(record,targets) ||
         record.calculationIds.some(id => !selected.has(id)) || targets.some(row => {
           const original = selected.get(row.id)!;
           return row.status !== "proposal-approved" || original.earlyPayoutDate !== row.earlyPayoutDate ||
@@ -958,7 +965,7 @@ export class AllowanceScreen {
     await this.actionManager.promptExportDocuments(targets, async exported => {
       this.historyView.recordExportWarnings(exported.id, exported.rankMissingEmployeeNames);
       await this.loadData(true);
-    });
+    }, format);
   }
 
   private async openPayout(initialDate?: string): Promise<void> {
@@ -994,11 +1001,16 @@ export class AllowanceScreen {
       initialTargets: checkedRows,
       latestAllRowsProvider: () => this.allRows,
       canReview: canPerformAction(this.session.role, "allowance-approval"),
-      onProposalApproved: async () => {
+      onProposalApproved: async approval => {
         this.checkedRowIds.clear();
         await this.loadData(true);
+        if (this.isDestroyed) return;
         this.activeTab = "exports";
         this.updateScreen();
+        const output = this.exportHistory.find(record=>record.id === approval.exportRecordId);
+        if (output) this.actionManager.showPrintResult(output,true);
+        else await this.actionManager.promptNotice("결재 완료 · 문서 확인 필요",
+          "결재가 완료됐지만 출력 이력을 불러오지 못했습니다. 다시 결재하지 마세요. 품의·문서 출력에서 새로고침하고 문서 상세를 확인하세요.");
       },
     });
   }

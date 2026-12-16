@@ -34,6 +34,10 @@ import { listStoredMonthlySchedules } from "./monthly-schedule-storage-service";
 import { pendingDistributionComparisons } from "./performance-distribution-service";
 import { listHiddenApprovedPerformanceRows } from "./performance-approved-row-visibility-service";
 import { paidOvertimeConflict, resolvePerformanceEntryApprovalState } from "./performance-approval-resolution-service";
+import { checkSettledOvertime } from "./overtime-overlap-service";
+import { approvedWork, comparisonSources, reviewWork } from "./work-check-service";
+import { workConfirmations } from "./close-evidence";
+import { describeOvertimeConflict } from "../../shared/domain/overtime-overlap";
 import {
   getLatestPerformanceApprovalByLogicalKey,
   getLatestPerformanceApprovalByEntryId,
@@ -447,6 +451,7 @@ const buildOverviewRow = (
   entry: PerformanceFileDetail["entries"][number],
   options?: {
     isReapprovalFile?: boolean;
+    findOverlap?: ReturnType<typeof checkSettledOvertime>;
     latestApproval?: ReturnType<typeof getLatestPerformanceApprovalByLogicalKey> | null;
     sourceFileExists?: boolean;
     employee?: EmployeeRecord;
@@ -496,6 +501,9 @@ const buildOverviewRow = (
   const conflict = isChangeLocked && detail.directoryType === "pending"
     ? paidOvertimeConflict(entry, resolvedApproval) : undefined;
   if (conflict) displayAlerts.push({ severity: "error", message: conflict });
+  const overlaps = detail.directoryType === "pending" && (!isChangeLocked || conflict)
+    ? options?.findOverlap?.(entry) ?? [] : [];
+  for (const match of overlaps) displayAlerts.push({severity:"error", message:describeOvertimeConflict(match)});
   if (detail.scheduleMonth !== entry.scheduleMonth || entry.workDate.slice(0, 7) !== entry.scheduleMonth) {
     displayAlerts.push({severity: "error", message: "파일 근무월과 실제 근무일이 다릅니다. 기존 승인 이력은 보존되므로 원본과 이력을 확인해 주세요."});
   }
@@ -512,8 +520,10 @@ const buildOverviewRow = (
     sourceDirectoryType: detail.directoryType,
     sourceReceivedAt: detail.receivedAt,
     entry: {...displayEntry, alerts: displayAlerts},
+    overtimeConflicts: overlaps.length ? overlaps : undefined,
     approvalStatus,
     canApprove:
+      !overlaps.length &&
       !isNonPayable &&
       !outsideEmployment &&
       !isChangeLocked &&
@@ -523,6 +533,7 @@ const buildOverviewRow = (
       !resolvedApproval.needsReapproval &&
       !hasBlockingApprovalIssue(entry),
     needsReapproval:
+      !overlaps.length &&
       !isNonPayable &&
       !isChangeLocked &&
       detail.directoryType === "pending" &&
@@ -554,6 +565,7 @@ const buildOverviewRow = (
 
 const buildReapprovalFileSummaries = (
   details: PerformanceFileDetail[],
+  findOverlap: ReturnType<typeof checkSettledOvertime>,
   latestApprovals: Map<string, ReturnType<typeof listLatestPerformanceApprovalsByLogicalKey>[number]>
 ): PerformanceReapprovalFileSummary[] =>
   details
@@ -582,6 +594,7 @@ const buildReapprovalFileSummaries = (
       const reapprovalCompletedCount = entryStates.filter(
         (item) =>
           !item.isChangeLocked &&
+          !findOverlap(item.entry).length &&
           isCompletedInCurrentReapprovalCycle(detail, item.latestApproval)
       ).length;
       const conflicts = entryStates.filter(item => item.isChangeLocked && paidOvertimeConflict(item.entry, item.resolved)).length;
@@ -748,6 +761,7 @@ export const listPerformanceOverview = async (
         ).filter((detail) => isExistingPendingFile(detail, settings?.pendingDir))
       : visibleDetails.filter((detail) => isExistingPendingFile(detail, settings?.pendingDir));
   const sourceFileExistsByPath = new Map<string, boolean>();
+  const findOverlap = checkSettledOvertime(reapprovalCandidateDetails.flatMap(detail => detail.entries));
   const resolveTeamLabel = createOverviewTeamLabelResolver();
   const employeesByCode = new Map(listStoredEmployees({includeDeleted:true}).map(employee => [employee.employeeCode, employee]));
 
@@ -780,9 +794,10 @@ export const listPerformanceOverview = async (
         },
         {
           isReapprovalFile,
+          findOverlap,
           latestApproval,
-          sourceFileExists
-          ,employee: employeesByCode.get(entry.employeeCode ?? "")
+          sourceFileExists,
+          employee: employeesByCode.get(entry.employeeCode ?? "")
         }
       );
 
@@ -818,8 +833,25 @@ export const listPerformanceOverview = async (
     });
   });
 
+  // Only decorate the display copy. Keep raw workbook entries and approval signatures unchanged.
+  const reviewRows = [...rowByLogicalKey.values()].filter(row => row.approvalStatus !== "rejected" && row.approvalStatus !== "non-payable");
+  if (reviewRows.length) {
+    const targets = reviewRows.map(row => row.entry);
+    const saved = approvedWork(latestApprovals.values(), targets.map(entry => entry.workDate.slice(0,7)));
+    const warnings = reviewWork(targets,saved.values(),employeesByCode.values(),latestApprovals.values(),workConfirmations(),
+      comparisonSources(saved,latestApprovals.values(),reviewRows));
+    for (const row of reviewRows) {
+      const checks = warnings.get(row.entry);
+      if (checks?.length) {
+        row.workChecks = checks;
+        for (const check of checks) if (!check.confirmed) row.entry.alerts.push({severity:"warning",message:check.guide});
+      }
+    }
+  }
+
   const reapprovalFiles = buildReapprovalFileSummaries(
     reapprovalCandidateDetails,
+    findOverlap,
     latestApprovals
   );
 

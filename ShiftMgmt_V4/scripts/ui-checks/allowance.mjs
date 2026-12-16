@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import net from "node:net";
 import crypto from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
@@ -390,6 +391,15 @@ async function run() {
     const neg = (id, evidence) => {
       expectedRejections[id] = true;
       negativeEvidence[id] = evidence;
+    };
+    const checkApprovalFiles = async format => {
+      const result = page.locator("#allowance-notice-dialog");
+      await result.getByText(/결재 완료 ·/).waitFor({timeout:10000});
+      await result.getByText(/3\/3개 확인/).waitFor({timeout:10000});
+      assert.ok((await result.locator(".print-result strong").innerText()).startsWith(format+" 문서"));
+      assert.equal(await result.locator(".print-files > div button").count(),3);
+      await result.locator("#btn-notice-confirm").click();
+      await result.waitFor({state:"detached"});
     };
     const step = async (id, fn) => {
       if (focusIDs.size && !focusIDs.has(id)) return;
@@ -1157,6 +1167,7 @@ async function run() {
         .waitFor({ state: "detached", timeout: 25000 });
       await ready();
 
+      await checkApprovalFiles("PDF");
       const exportsAfter = take(await api("listAllowanceDocumentExports"));
       const proposalsAfter = take(await api("listAllowanceProposalApprovals"));
       assert.equal(exportsAfter.length, exportsBefore + 1, "No duplicate export after proposal approve");
@@ -1234,6 +1245,7 @@ async function run() {
         .waitFor({ state: "detached", timeout: 25000 });
       await ready();
 
+      await checkApprovalFiles("엑셀");
       const proposalsAfter = take(await api("listAllowanceProposalApprovals"));
       const exportsAfter = take(await api("listAllowanceDocumentExports"));
       const propRec = proposalsAfter[0];
@@ -1294,6 +1306,7 @@ async function run() {
       await page.locator("#btn-export-confirm").click();
 
       await page.locator("#allowance-notice-dialog").waitFor({ state: "visible", timeout: 15000 });
+      await page.locator("#allowance-notice-dialog").getByText(/엑셀 문서 3\/3개 확인/).waitFor({timeout:8000});
       const warnText = await page.locator("#allowance-notice-message").innerText();
       assert.ok(warnText.includes(fixtureResult.rankMissingEmployeeName));
       const sawRankWarningModal = true;
@@ -1308,6 +1321,7 @@ async function run() {
       await page.locator("#sel-export-format").selectOption("pdf");
       await page.locator("#btn-export-confirm").click();
       await page.locator("#allowance-notice-dialog").waitFor({ state: "visible", timeout: 25000 });
+      await page.locator("#allowance-notice-dialog").getByText(/PDF 문서 3\/3개 확인/).waitFor({timeout:8000});
       await page.locator("#btn-notice-confirm").click();
       await page.locator("#allowance-notice-dialog").waitFor({ state: "detached" });
       await ready();
@@ -1975,12 +1989,97 @@ async function run() {
       await page.locator("#home-month-close").click({timeout:10000});
       await waitForReport();
       await pick("2026-05");
+      // Simulate a restored 24-hour duty in this run's throwaway DB only.
+      const dbFile = fs.realpathSync(path.join(userDataDir,"data","shiftmgmt.sqlite"));
+      const relative = path.relative(fs.realpathSync(userDataDir),dbFile);
+      assert.ok(underTemp(dbFile) && relative && !relative.startsWith("..") && !path.isAbsolute(relative));
+      const db=new DatabaseSync(dbFile);
+      const sample=may.find(r=>r.status==="approved" && r.snapshot.performanceApprovalId);
+      assert.ok(sample);
+      const approvalId=sample.snapshot.performanceApprovalId;
+      const current=db.prepare("SELECT snapshot_json FROM performance_approvals WHERE id=?").get(approvalId).snapshot_json;
+      const update=db.prepare("UPDATE performance_approvals SET snapshot_json=? WHERE id=?");
+      try {
+        const copy=JSON.parse(current);
+        Object.assign(copy.entry,{startTime:"06:12",endTime:"06:12",totalWorkMinutes:1380,breakMinutes:60});
+        update.run(JSON.stringify(copy),approvalId);
+        await pick("2026-05");
+        const item=dialog.locator(".close-check-step").filter({hasText:"06:12~06:12"}).first();
+        await item.waitFor({state:"attached",timeout:8000});
+        await item.evaluate(el=>{el.closest("details").open=true;});
+        await item.getByRole("button",{name:"조치하기"}).click();
+        const chart=item.locator(".work-compare");
+        assert.ok(await chart.isVisible());
+        assert.equal(await chart.locator(".work-line.is-current").count(),1);
+        const activeLine=chart.locator(".work-line.is-current");
+        assert.ok((await activeLine.innerText()).includes(sample.snapshot.totalAllowanceAmount.toLocaleString("ko-KR")+"원"));
+        assert.ok((await activeLine.innerText()).includes("다음 날 06:12"));
+        await chart.getByRole("button",{name:"원본 실적 확인"}).click();
+        assert.ok((await chart.locator(".work-sources").innerText()).includes("휴게 1시간"));
+        await chart.screenshot({path:path.join(capturesDir,"work-clock.png")});
+        await chart.getByRole("button",{name:"원본 실적 접기"}).click();
+        await item.getByRole("button",{name:"정상 근무로 확인"}).click();
+        await item.getByRole("button",{name:"취소"}).click();
+        await item.getByRole("button",{name:"정상 근무로 확인"}).click();
+        await page.screenshot({path:path.join(capturesDir,"confirm-work.png")});
+        await item.getByRole("button",{name:"확인 기록 저장"}).click();
+        await item.waitFor({state:"detached",timeout:8000});
+        const again=take(await api("getMonthCloseCheck","2026-05"));
+        assert.equal(again.sites.flatMap(s=>s.issues).filter(i=>i.guide.includes("06:12~06:12")).length,0);
+        const savedReview=again.reviewHistory.find(i=>i.guide.includes("06:12~06:12"));
+        assert.ok(savedReview?.reviewer && Date.parse(savedReview.confirmedAt)>0);
+        await dialog.locator("#close-history").click();
+        assert.ok((await dialog.locator(".close-check-list").innerText()).includes(savedReview.reviewer));
+        await page.screenshot({path:path.join(capturesDir,"confirm-history.png")});
+        const historyCard = dialog.locator(".close-check-step").filter({hasText:"06:12~06:12"}).first();
+        const cancelReview = historyCard.getByRole("button",{name:"확인 취소",exact:true});
+        await cancelReview.click();
+        await historyCard.getByRole("button",{name:"돌아가기"}).click();
+        assert.equal(take(await api("getMonthCloseCheck","2026-05")).reviewHistory.find(e=>e.key===savedReview.key).cancelled,undefined);
+        await cancelReview.click();
+        await page.screenshot({path:path.join(capturesDir,"cancel-prompt.png")});
+        await historyCard.getByRole("button",{name:"확인 취소 확정"}).click();
+        await dialog.locator(".close-review-feedback").filter({hasText:"확인을 취소했습니다"}).waitFor({timeout:8000});
+        await dialog.locator(`[data-review-key="${savedReview.key}"]`).first().waitFor({state:"visible",timeout:8000});
+        const cancelledReport = take(await api("getMonthCloseCheck","2026-05"));
+        const cancelled = cancelledReport.reviewHistory.find(e=>e.key===savedReview.key);
+        assert.ok(cancelled.cancelled?.reviewer && Date.parse(cancelled.cancelled.at)>=Date.parse(savedReview.confirmedAt));
+        assert.deepEqual([cancelled.reviewer,cancelled.confirmedAt],[savedReview.reviewer,savedReview.confirmedAt]);
+        assert.ok(cancelledReport.sites.flatMap(s=>s.issues).some(i=>i.reviewKey===savedReview.key));
+        await dialog.locator("#close-history").click();
+        await historyCard.locator(".work-cancelled").waitFor({state:"visible"});
+        assert.ok(await dialog.locator(".close-review-feedback").isHidden());
+        assert.equal(await cancelReview.count(),0);
+        await page.screenshot({path:path.join(capturesDir,"cancel-history.png")});
+        await dialog.locator("#close-history").click();
+        await item.evaluate(el=>{el.closest("details").open=true;});
+        await item.getByRole("button",{name:"조치하기"}).click();
+        await item.getByRole("button",{name:"정상 근무로 확인"}).click();
+        await item.getByRole("button",{name:"확인 기록 저장"}).click();
+        await item.waitFor({state:"detached",timeout:8000});
+        const savedAgain=take(await api("getMonthCloseCheck","2026-05")).reviewHistory.filter(e=>e.key===savedReview.key);
+        assert.equal(savedAgain.length,2);
+        assert.equal(savedAgain.filter(e=>!!e.cancelled).length,1);
+        assert.equal((await api("cancelWorkConfirmation",{month:"2026-05",key:savedReview.key,confirmationId:savedReview.confirmationId})).ok,false);
+        copy.entry.breakMinutes=90;
+        copy.entry.totalWorkMinutes=1350;
+        update.run(JSON.stringify(copy),approvalId);
+        await pick("2026-05");
+        await item.waitFor({state:"attached",timeout:8000});
+        assert.ok((await item.textContent()).includes("90분"));
+        assert.equal((await api("confirmWorkWarning",{month:"2026-05",key:savedReview.key})).ok,false);
+      } finally {
+        update.run(current,approvalId);
+        db.close();
+      }
       await dialog.locator("#close-dismiss").click();
       const after=take(await api("listCalculationResults")).map(row=>[row.id,row.status,row.snapshot.totalAllowanceAmount]);
       assert.deepEqual(after,saved);
       await page.setViewportSize({width:1707,height:825});
       return {sites:report.sites.length,records:may.length,amount:sum("amount"),pending:sum("reviewPending"),
-        rejected:sum("reviewRejected"),readyForProposal:sum("awaitingProposal"),errorRecovery:true,unchanged:true};
+        rejected:sum("reviewRejected"),readyForProposal:sum("awaitingProposal"),errorRecovery:true,unchanged:true,
+        workReview:{cancelled:true,saved:true,history:true,reopenedAfterEdit:true,undoRestoredWarning:true,
+          undoHistory:true,reconfirmed:true,staleUndoRejected:true}};
     });
 
     await step("S22", async () => {
@@ -1988,16 +2087,19 @@ async function run() {
       const all = () => api("listCalculationResults").then(take);
       const before = await all();
       const people = take(await api("listEmployees"));
+      // The same employee may have a recorded rank in May but no rank in April.
+      // Include the actual April calculation in the reprint instead of guessing by name.
+      const regular = before.find(r => r.id === fixtureResult.rankMissingCalcId);
+      assert.ok(regular && regular.status === "approved" && !regular.earlyPayoutDate &&
+        regular.workDate.startsWith("2026-04") && !regular.employeeRank);
       const choices = before.filter(r => r.status === "approved" && r.workDate.startsWith("2026-05") &&
-        !r.earlyPayoutDate && people.some(e => e.employeeCode === r.employeeCode && e.status === "active"));
+        r.employeeCode !== regular.employeeCode && !r.earlyPayoutDate &&
+        people.some(e => e.employeeCode === r.employeeCode && e.status === "active"));
       const candidate = choices.find(r => choices.filter(t => t.employeeCode === r.employeeCode).length >= 2 &&
         before.some(t => t.employeeCode === r.employeeCode && t.status === "pending" && t.workDate.startsWith("2026-05")) &&
         !before.some(t => t.employeeCode === r.employeeCode && t.status === "proposal-approved" && t.workDate.startsWith("2026-05")));
       assert.ok(candidate);
       const employee = people.find(e => e.employeeCode === candidate.employeeCode);
-      const regular = before.find(r => r.status === "approved" && !r.earlyPayoutDate &&
-        r.workDate.startsWith("2026-04") && r.employeeCode !== candidate.employeeCode);
-      assert.ok(regular);
       const totals = rows => rows.reduce((s, r) => s + r.snapshot.totalAllowanceAmount, 0);
       const targets = before.filter(r => r.status === "approved" && r.workDate.startsWith("2026-05") &&
         r.employeeCode === candidate.employeeCode);
@@ -2077,6 +2179,7 @@ async function run() {
       await page.locator("#btn-prop-approve").click();
       await preview.waitFor({state:"detached",timeout:25000});
       await ready();
+      await checkApprovalFiles("엑셀");
       const record=take(await api("listAllowanceProposalApprovals"))[0];
       assert.deepEqual(record.calculationIds.slice().sort(),ids);
       assert.equal(record.previewSnapshot.payoutDate,"2026-05-25");
@@ -2096,27 +2199,210 @@ async function run() {
       await page.getByText("지급 예정 내역",{exact:true}).waitFor({timeout:8000});
       await page.screenshot({path:path.join(capturesDir,"payout-history.png")});
       const countBefore = take(await api("listAllowanceProposalApprovals")).length;
-      await page.locator("#btn-pay-reprint").click();
-      await page.locator("#sel-export-format").selectOption("pdf");
-      await page.locator("#btn-export-confirm").click();
-      await page.locator("#allowance-export-dialog").waitFor({state:"detached",timeout:25000});
-      await ready();
-      const pdf = take(await api("listAllowanceDocumentExports")).find(e => e.outputFormat === "pdf" &&
-        JSON.stringify(e.calculationIds.slice().sort()) === JSON.stringify(ids));
-      assert.ok(pdf && fs.statSync(pdf.proposalPath).size>0);
-      const rankNotice = page.locator("#allowance-notice-dialog");
-      const printedNames = new Set([...targets,...aprilTargets].map(r => r.employeeName));
-      if (printedNames.has(fixtureResult.rankMissingEmployeeName) || await rankNotice.isVisible()) {
-        await rankNotice.waitFor({state:"visible"});
-        assert.match(await rankNotice.innerText(),/직급 미확인 인원 경고/);
-        const message = await page.locator("#allowance-notice-message").innerText();
-        assert.match(message,/문서 3종 출력은 완료/);
-        const names = message.split(": ").at(-1).split(", ");
-        assert.ok(names.length && names.every(name => printedNames.has(name)));
-        if (printedNames.has(fixtureResult.rankMissingEmployeeName)) assert.ok(names.includes(fixtureResult.rankMissingEmployeeName));
-        await page.locator("#btn-notice-confirm").click();
-        await rankNotice.waitFor({state:"detached"});
+      await page.locator("#btn-history-detail-close").click();
+      // Only damage an isolated test file, restore its exact bytes even if an assertion fails.
+      const checkedPath = fs.realpathSync(output.attachment2Path);
+      const child = path.relative(fs.realpathSync(userDataDir),checkedPath);
+      assert.ok(underTemp(checkedPath) && child && !child.startsWith("..") && !path.isAbsolute(child));
+      const originalBytes = fs.readFileSync(checkedPath);
+      let pdf;
+      try {
+        const dbFile=fs.realpathSync(path.join(userDataDir,"data","shiftmgmt.sqlite"));
+        const dbChild=path.relative(fs.realpathSync(userDataDir),dbFile);
+        assert.ok(underTemp(dbFile) && dbChild && !dbChild.startsWith("..") && !path.isAbsolute(dbChild));
+        const db=new DatabaseSync(dbFile);
+        const changePath=db.prepare("UPDATE allowance_document_exports SET attachment2_path=? WHERE id=?");
+        try {
+          const missing=path.join(userDataDir,output.attachment2FileName);
+          assert.ok(!fs.existsSync(missing));
+          changePath.run(missing,output.id);
+          const issues=take(await api("inspectPrintedDocuments",output.id));
+          assert.deepEqual(issues.map(i=>[i.documentKind,i.documentProblem]),[["attachment2","missing"]]);
+          changePath.run(path.join(userDataDir,"missing-folder",output.attachment2FileName),output.id);
+          await page.locator("#btn-allowance-close-check").click();
+          const folderDialog=page.locator("#month-close");
+          await folderDialog.locator("#close-month").evaluate(el=>{
+            el.value="2026-05"; el.dispatchEvent(new Event("change",{bubbles:true}));
+          });
+          const folder=folderDialog.locator('[data-document-problem="folder"]').filter({hasText:output.attachment2FileName}).first();
+          await folder.waitFor({state:"attached",timeout:8000});
+          await folder.evaluate(el=>{el.closest("details").open=true;});
+          await folder.getByRole("button",{name:"조치하기"}).click();
+          await folder.getByRole("button",{name:"저장 폴더 설정"}).click();
+          await page.locator("#input-allowanceAttachment2ExportDir").waitFor({state:"visible",timeout:8000});
+          await page.screenshot({path:path.join(capturesDir,"close-folder-setting.png")});
+        } finally {
+          changePath.run(output.attachment2Path,output.id);
+          db.close();
+        }
+        await openExports();
+        const modified=new ExcelJS.Workbook();
+        await modified.xlsx.readFile(checkedPath);
+        modified.worksheets[0].getCell("A1").value="다른 내용으로 저장한 문서";
+        await modified.xlsx.writeFile(checkedPath);
+        assert.ok(!originalBytes.equals(fs.readFileSync(checkedPath)));
+        await page.locator(`[data-history-detail="export:${output.id}"]`).click({timeout:8000});
+        const detail=page.locator("#allowance-history-detail-modal");
+        await detail.locator('[data-print-kind="attachment2"][data-check="changed"]').waitFor({timeout:8000});
+        assert.equal(await detail.locator('[data-check="verified"]').count(),2);
+        assert.ok(await detail.locator("#btn-pay-reprint").isVisible());
+        await page.screenshot({path:path.join(capturesDir,"file-state.png")});
+        await detail.locator("#btn-history-detail-close").click();
+        await page.locator("#btn-allowance-close-check").click();
+        const edited=page.locator("#month-close");
+        await edited.locator("#close-month").evaluate(el=>{
+          el.value="2026-05"; el.dispatchEvent(new Event("change",{bubbles:true}));
+        });
+        const altered=edited.locator('[data-document-problem="changed"]').filter({hasText:output.attachment2FileName}).first();
+        await altered.waitFor({state:"attached",timeout:8000});
+        await altered.evaluate(el=>{el.closest("details").open=true;});
+        await altered.getByRole("button",{name:"조치하기"}).click();
+        await altered.getByRole("button",{name:/변경 확인 및 다시 출력/}).scrollIntoViewIfNeeded();
+        await page.screenshot({path:path.join(capturesDir,"close-edited.png")});
+        await edited.locator("#close-dismiss").click();
+        fs.writeFileSync(checkedPath,Buffer.from("unreadable file with a non-zero size"));
+        await page.locator("#btn-allowance-close-check").click();
+        const close = page.locator("#month-close");
+        await close.locator("#close-month").evaluate(el=>{
+          el.value="2026-05";
+          el.dispatchEvent(new Event("change",{bubbles:true}));
+        });
+        const damage = close.locator(".close-check-step").filter({hasText:"별첨 2 확인"}).first();
+        await damage.waitFor({state:"attached",timeout:8000});
+        assert.equal(await damage.getAttribute("data-document-problem"),"damaged");
+        await damage.evaluate(el=>{ el.closest("details").open=true; });
+        await damage.getByRole("button",{name:"조치하기"}).click();
+        assert.equal(await damage.locator("ol li").count(),3);
+        const toggle = damage.getByRole("button",{name:"안내 접기"});
+        await toggle.hover();
+        const contrasts = await toggle.evaluate(async button=>{
+          const root=document.documentElement, old=root.getAttribute("data-theme");
+          const lightness=rgb=>rgb.match(/[0-9.]+/g).slice(0,3).reduce((v,c,i)=>{
+            const s=Number(c)/255;
+            return v+[0.2126,0.7152,0.0722][i]*(s<=0.04045?s/12.92:((s+0.055)/1.055)**2.4);
+          },0);
+          const values=[];
+          try {
+            for (const theme of ["light","dark"]) {
+              root.setAttribute("data-theme",theme);
+              await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+              const style=getComputedStyle(button);
+              const [a,b]=[style.color,style.backgroundColor].map(lightness).sort((x,y)=>x-y);
+              values.push((b+0.05)/(a+0.05));
+            }
+          } finally {
+            if(old===null) root.removeAttribute("data-theme"); else root.setAttribute("data-theme",old);
+          }
+          return values;
+        });
+        assert.ok(contrasts.every(value=>value>=4.5),JSON.stringify(contrasts));
+        process.stdout.write("Close guide hover contrast " + JSON.stringify(contrasts) + "\n");
+        await page.screenshot({path:path.join(capturesDir,"close-damaged-attachment.png")});
+        await damage.getByRole("button",{name:"해당 품의 열기"}).click();
+        await page.locator("#btn-pay-reprint").waitFor({timeout:8000});
+        assert.ok((await page.locator("#allowance-history-detail-modal").innerText()).includes(output.attachment2FileName));
+        assert.ok((await page.locator("#allowance-history-detail-modal").innerText()).includes(record.backupSummary.backupSha256));
+        await page.locator("#btn-pay-reprint").click();
+        assert.equal(await page.locator("#sel-export-format").inputValue(),"xlsx");
+        assert.equal(await page.locator("#btn-export-confirm").innerText(),"엑셀 3종 다시 만들기");
+        await page.locator("#sel-export-format").selectOption("pdf");
+        assert.equal(await page.locator("#btn-export-confirm").innerText(),"PDF 3종 다시 만들기");
+        await page.locator("#btn-export-confirm").click();
+        await page.locator("#allowance-export-dialog").waitFor({state:"detached",timeout:25000});
+        await ready();
+        pdf = take(await api("listAllowanceDocumentExports")).find(e => e.outputFormat === "pdf" &&
+          JSON.stringify(e.calculationIds.slice().sort()) === JSON.stringify(ids));
+        assert.ok(pdf && fs.statSync(pdf.proposalPath).size>0);
+        const rankNotice = page.locator("#allowance-notice-dialog");
+        const printedNames = new Set([...targets,...aprilTargets].map(r => r.employeeName));
+        assert.ok(ids.includes(fixtureResult.rankMissingCalcId) && printedNames.has(fixtureResult.rankMissingEmployeeName));
+        {
+          await rankNotice.waitFor({state:"visible"});
+          assert.match(await rankNotice.innerText(),/직급 미확인 인원 경고/);
+          await rankNotice.getByText(/PDF 문서 3\/3개 확인/).waitFor({timeout:8000});
+          assert.equal(await rankNotice.getByText("생성된 문서 열기",{exact:true}).count(),1);
+          const files=rankNotice.locator(".print-files");
+          assert.equal(await files.locator("div button").count(),3);
+          await rankNotice.locator(".workforce-modal-box").screenshot({path:path.join(capturesDir,"print-complete.png")});
+          // A move after verification must prevent opening, without launching Office or a PDF viewer.
+          const checkedPdf=fs.realpathSync(pdf.attachment2Path);
+          assert.ok(underTemp(checkedPdf) && path.relative(fs.realpathSync(userDataDir),checkedPdf).split(path.sep)[0]!=="..");
+          const held=checkedPdf+".temporarily-moved";
+          assert.ok(!fs.existsSync(held));
+          fs.renameSync(checkedPdf,held);
+          try {
+            await files.getByRole("button",{name:"별첨 2 열기"}).click();
+            await files.getByText(/파일을 찾거나 열 수 없습니다/).waitFor({timeout:6500});
+            await files.getByRole("button",{name:"파일 다시 확인"}).click();
+            await rankNotice.getByText(/2\/3개 확인/).waitFor({timeout:6500});
+            assert.equal(await files.locator("div button").count(),2);
+            await rankNotice.locator(".workforce-modal-box").screenshot({path:path.join(capturesDir,"print-missing.png")});
+          } finally { fs.renameSync(held,checkedPdf); }
+          await files.getByRole("button",{name:"파일 다시 확인"}).click();
+          await rankNotice.getByText(/3\/3개 확인/).waitFor({timeout:6500});
+          assert.equal(await files.locator("div button").count(),3);
+          const message = await page.locator("#allowance-notice-message").innerText();
+          assert.match(message,/문서 3종 출력은 완료/);
+          const names = message.split(": ").at(-1).split(", ");
+          assert.ok(names.length && names.every(name => printedNames.has(name)));
+          assert.ok(names.includes(fixtureResult.rankMissingEmployeeName));
+          await page.locator("#btn-notice-confirm").click();
+          await rankNotice.waitFor({state:"detached"});
+        }
+        assert.equal(take(await api("listAllowanceProposalApprovals")).length,countBefore);
+        for (const month of calc.workMonths) {
+          const checked=take(await api("getMonthCloseCheck",month));
+          assert.equal(checked.sites.flatMap(s=>s.issues).filter(i=>i.proposalId===record.id).length,0);
+          assert.equal(checked.sites.reduce((n,s)=>n+s.documented,0),
+            (await all()).filter(r=>r.workDate.startsWith(month) && r.status==="proposal-approved").length);
+        }
+      } finally {
+        fs.writeFileSync(checkedPath,originalBytes);
       }
+      // The Excel original is intact. Simulate only the newer PDF attachment folder being unavailable.
+      const dbForReprint=fs.realpathSync(path.join(userDataDir,"data","shiftmgmt.sqlite"));
+      const relativeDb=path.relative(fs.realpathSync(userDataDir),dbForReprint);
+      assert.ok(underTemp(dbForReprint) && relativeDb && !relativeDb.startsWith("..") && !path.isAbsolute(relativeDb));
+      const reprintDb=new DatabaseSync(dbForReprint);
+      const moveAttachment=reprintDb.prepare("UPDATE allowance_document_exports SET attachment2_path=? WHERE id=?");
+      try {
+        const absent=path.join(userDataDir,"missing-pdf-folder",pdf.attachment2FileName);
+        assert.ok(!fs.existsSync(path.dirname(absent)));
+        assert.equal(moveAttachment.run(absent,pdf.id).changes,1);
+        for(const month of calc.workMonths) {
+          const report=take(await api("getMonthCloseCheck",month));
+          const issues=report.sites.flatMap(s=>s.issues).filter(i=>i.proposalId===record.id);
+          assert.ok(issues.length && issues.every(i=>i.printRole==="latest" && i.documentKind==="attachment2" &&
+            i.documentProblem==="folder" && i.fileName===pdf.attachment2FileName));
+        }
+        await page.locator("#btn-allowance-close-check").click();
+        const dialog=page.locator("#month-close");
+        await dialog.locator("#close-month").evaluate(el=>{
+          el.value="2026-05"; el.dispatchEvent(new Event("change",{bubbles:true}));
+        });
+        const missing=dialog.locator('[data-print-role="latest"][data-document-problem="folder"]').filter({hasText:pdf.attachment2FileName}).first();
+        await missing.waitFor({state:"attached",timeout:8000});
+        await missing.evaluate(el=>{el.closest("details").open=true;});
+        const comparison=missing.locator("xpath=..").locator(".close-print-checks");
+        await comparison.locator("summary").click();
+        assert.ok((await comparison.locator('[data-copy="original"]').innerText()).includes("모두 출력 당시와 일치"));
+        assert.ok((await comparison.locator('[data-copy="latest"]').innerText()).includes(pdf.attachment2FileName));
+        await comparison.scrollIntoViewIfNeeded();
+        await page.screenshot({path:path.join(capturesDir,"latest-reprint.png")});
+        await missing.getByRole("button",{name:"조치하기"}).click();
+        await missing.getByRole("button",{name:/해당 품의 열기/}).click();
+        await page.locator("#btn-pay-reprint").click({timeout:8000});
+        assert.equal(await page.locator("#sel-export-format").inputValue(),"pdf");
+        assert.equal(await page.locator("#btn-export-confirm").innerText(),"PDF 3종 다시 만들기");
+        await page.locator("#allowance-export-dialog .workforce-modal-box").screenshot({path:path.join(capturesDir,"pdf-selected.png")});
+        await page.locator("#btn-export-cancel").click();
+        await page.locator("#allowance-export-dialog").waitFor({state:"detached"});
+      } finally {
+        moveAttachment.run(pdf.attachment2Path,pdf.id);
+        reprintDb.close();
+      }
+      const restored = take(await api("getMonthCloseCheck","2026-05"));
+      assert.equal(restored.sites.flatMap(s=>s.issues).filter(i=>i.proposalId===record.id).length,0);
       assert.equal(take(await api("listAllowanceProposalApprovals")).length,countBefore);
       const later = (await all()).find(r => r.employeeCode === current.employeeCode &&
         r.status === "pending" && r.workDate.startsWith("2026-05"));
@@ -2148,6 +2434,7 @@ async function run() {
       await page.locator("#btn-prop-approve").click();
       await preview.waitFor({state:"detached",timeout:25000});
       await ready();
+      await checkApprovalFiles("엑셀");
       const last=take(await api("listAllowanceProposalApprovals"))[0];
       assert.deepEqual(last.calculationIds,[later.id]);
       assert.equal(last.totalAllowanceAmount,later.snapshot.totalAllowanceAmount);
@@ -2157,7 +2444,7 @@ async function run() {
       assert.equal(settled.status,"proposal-approved");
       assert.equal(settled.supplemental,true);
       await page.setViewportSize({width:1707,height:825});
-      return {supplement:last.totalAllowanceAmount,reprintedPdf:pdf.proposalPath,regular:totals(aprilTargets),early:totals(targets),count:ids.length,record:record.id,
+      return {checkedDocuments:["missing","folder","changed","damaged","verified"],latestReprintChecked:true,supplement:last.totalAllowanceAmount,reprintedPdf:pdf.proposalPath,regular:totals(aprilTargets),early:totals(targets),count:ids.length,record:record.id,
         closedMonths:calc.workMonths,day:record.previewSnapshot.payoutDate,files:[output.proposalPath,output.attachment1Path,output.attachment2Path]};
     });
 

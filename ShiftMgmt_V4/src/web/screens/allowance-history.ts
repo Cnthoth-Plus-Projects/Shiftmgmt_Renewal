@@ -57,7 +57,10 @@ export interface AllowanceHistoryState {
 }
 
 export class AllowanceHistoryView {
-  public onReprint?: (record: AllowanceProposalApprovalRecord) => void;
+  public onReprint?: (record: AllowanceProposalApprovalRecord, format: AllowanceDocumentExportRecord["outputFormat"]) => void;
+  public reprintFormat?: AllowanceDocumentExportRecord["outputFormat"];
+  public focusProposalId?: string;
+  public fileNotice?: string;
   private onNavigateCalculation?: (calculationId: string) => void;
   private pageSizes = { calc: 1, review: 1, proposal: 1, export: 1 };
   private resizeObserver: ResizeObserver | null = null;
@@ -478,6 +481,8 @@ export class AllowanceHistoryView {
     const approvals = this.state.proposalHistory.filter(row => !month || proposalMonths(row).includes(month));
     const outputs = this.state.exportHistory.filter(row => !month || outputMonths(row).includes(month));
     const propTotal = approvals.length;
+    const focusIndex = this.focusProposalId ? approvals.findIndex(p => p.id === this.focusProposalId) : -1;
+    if (focusIndex >= 0) this.state.proposalPage = 1 + Math.floor(focusIndex / this.pageSizes.proposal);
     const propPages = Math.max(1, Math.ceil(propTotal / this.pageSizes.proposal));
     if (this.state.proposalPage > propPages) this.state.proposalPage = propPages;
     const propRows = approvals.slice(
@@ -553,6 +558,7 @@ export class AllowanceHistoryView {
                   f =>
                     `<div class="allowance-file-item">
                       <span class="allowance-badge badge-locked">${f.label}</span><strong>${esc(f.name)}</strong>
+                      <div class="printed-file-state" data-print-kind="${f.kind}" role="status">출력 당시 파일과 비교하는 중입니다.</div>
                       <div class="allowance-document-path"><span>출력 당시 경로</span><code class="allowance-path-code">${esc(f.path)}</code></div>
                       <button type="button" class="allowance-btn secondary btn-open-document-folder" data-export-id="${esc(e.id)}" data-document-kind="${f.kind}" aria-label="${f.label} 출력 당시 폴더 열기"><span class="material-symbols-outlined" aria-hidden="true">folder_open</span>폴더 열기</button>
                       <button type="button" class="allowance-btn secondary btn-copy-path" data-copy-path="${esc(f.path)}" title="출력 당시 파일 경로 복사">경로 복사</button>
@@ -632,22 +638,78 @@ export class AllowanceHistoryView {
         this.bindCopyButtons(content);
         this.bindFolderButtons(content);
         this.bindJumpButtons(content);
-        const record = propRows.find(row => "proposal:" + row.id === button.dataset.historyDetail);
+        const output = expRows.find(row => "export:" + row.id === button.dataset.historyDetail);
+        const record = output ? this.linkedApproval(output) :
+          propRows.find(row => "proposal:" + row.id === button.dataset.historyDetail);
+        const format = output?.outputFormat ?? (record?.id === this.focusProposalId ? this.reprintFormat : undefined) ?? record?.outputFormat;
+        if (record && this.fileNotice && record.id===this.focusProposalId) {
+          const alert=document.createElement("div");
+          alert.className="allowance-alert warning";
+          alert.textContent=this.fileNotice+" 대상자와 금액을 대조한 뒤 아래 ‘이 품의서와 별첨 다시 출력’을 누르세요. 기존 파일과 결재 기록은 그대로 유지됩니다.";
+          content.prepend(alert);
+          this.fileNotice=undefined;
+        }
         const overlay = this.detailDialog.open({
           id: "allowance-history-detail-modal", title: detail.title, content,
           triggerElement: button,
           buttons: [
             ...(record && this.onReprint ? [{id:"btn-pay-reprint",label:"이 품의서와 별첨 다시 출력",onClick:() => {
               this.detailDialog.close();
-              this.onReprint?.(record);
+              this.onReprint?.(record,format ?? record.outputFormat);
             }}] : []),
             { id: "btn-history-detail-close", label: "닫기", onClick: () => this.detailDialog.close() }
           ],
         });
         overlay.classList.add("allowance-history-detail-overlay");
+        if (output) void this.showFileChecks(content,output,!!record);
       });
     });
+    if (focusIndex >= 0) {
+      const key = "proposal:" + this.focusProposalId;
+      Array.from(targetEl.querySelectorAll<HTMLButtonElement>("[data-history-detail]"))
+        .find(button => button.dataset.historyDetail === key)?.click();
+      this.focusProposalId = undefined;
+      this.reprintFormat = undefined;
+      this.fileNotice = undefined;
+    }
     this.fitPages(targetEl, () => this.renderExportsTab(targetEl, month));
+  }
+
+  private linkedApproval(output: AllowanceDocumentExportRecord) {
+    const ids=new Set(output.calculationIds);
+    if (!ids.size || ids.size!==output.calculationCount || ids.size!==output.calculationIds.length) return;
+    const matching=this.state.proposalHistory.filter(item=>item.calculationCount===ids.size &&
+      item.totalAllowanceAmount===output.totalAllowanceAmount && item.calculationIds.length===ids.size &&
+      item.calculationIds.every(id=>ids.has(id)) && new Set(item.calculationIds).size===ids.size);
+    if (matching.length!==1) return;
+    const approval=matching[0];
+    if (approval.exportRecordId===output.id || approval.approvedAt<=output.exportedAt) return approval;
+  }
+
+  private async showFileChecks(content: HTMLElement,output: AllowanceDocumentExportRecord,canReprint:boolean) {
+    const labels=Array.from(content.querySelectorAll<HTMLElement>("[data-print-kind]"));
+    try {
+      const result=await window.appBridge!.inspectPrintedDocuments(output.id);
+      if (!content.isConnected) return;
+      if (!result.ok) throw new Error();
+      for (const label of labels) {
+        const issue=result.data.find(item=>item.documentKind===label.dataset.printKind);
+        label.dataset.check=issue?.documentProblem ?? "verified";
+        if (!issue) {
+          label.textContent="출력 당시 파일과 일치합니다.";
+          continue;
+        }
+        label.textContent=issue.guide.split(" · ")[0]+" "+(issue.steps?.[0] ?? "");
+        if (issue.folderSetting && !this.configureDocumentFolder) label.append(" 저장 위치 변경은 관리자에게 요청하세요.");
+        if (canReprint) label.append(" 아래 ‘이 품의서와 별첨 다시 출력’을 누르면 기존 파일을 보존합니다.");
+        else label.append(" 연결된 결재 내역이 확인되지 않습니다. 품의 이력에서 대상과 금액을 먼저 확인하세요.");
+      }
+    } catch {
+      labels.forEach(label=>{
+        label.dataset.check="error";
+        label.textContent="비교를 마치지 못했습니다. 문서 목록을 새로고침하고 상세를 다시 여세요.";
+      });
+    }
   }
 
   private bindFolderButtons(targetEl: HTMLElement): void {

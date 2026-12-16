@@ -10,6 +10,12 @@
   .perf-notice-title, .perf-issue-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .perf-notice-title { justify-content: space-between; }
   .perf-entry-notice ul { padding-left: 18px; margin: 6px 0 0; }
+  .perf-overlap p { margin: 6px 0 0; }
+  .perf-paid-match { display: grid; gap: 2px; margin-top: 8px; padding-left: 10px; border-left: 3px solid #e6a041; font-variant-numeric: tabular-nums; }
+  .perf-overlap .perf-btn-primary { flex: none; }
+  .perf-overlap ol { padding: 8px 0 0 20px; margin: 10px 0 0; border-top: 1px solid currentColor; }
+  .perf-overlap li + li { margin-top: 8px; }
+  .perf-overlap li button { display: flex; margin-top: 6px; width: 100%; }
   .perf-detail-card:has(.perf-entry-notice) .perf-detail-actions { padding: 8px 12px; gap: 6px; }
   .perf-detail-card:has(.perf-entry-notice) .perf-detail-body { padding: 10px 12px; }
   .perf-intake-issues li { overflow-wrap: anywhere; }

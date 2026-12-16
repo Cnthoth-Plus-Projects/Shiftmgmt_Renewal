@@ -1,4 +1,5 @@
-import { constants, copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { constants, copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 
 interface PendingDocument {
@@ -18,6 +19,14 @@ export class DocumentOutputBatch {
     const temporary = path.join(directory, path.basename(target) + ".partial");
     this.files.push({ directory, temporary, target, copied: false });
     return temporary;
+  }
+
+  stagedHashes(targets: string[]): string[] {
+    return targets.map(target => {
+      const file = this.files.find(item => item.target === target);
+      if (!file) throw new Error("저장할 문서가 준비되지 않았습니다.");
+      return createHash("sha256").update(readFileSync(file.temporary)).digest("hex");
+    });
   }
 
   save<T>(recordHistory: () => T): T {

@@ -59,7 +59,7 @@ export const listStoredAllowanceDocumentExports = (): AllowanceDocumentExportRec
   const rows = database.prepare(`
     SELECT *
     FROM allowance_document_exports
-    ORDER BY exported_at DESC
+    ORDER BY exported_at DESC, rowid DESC
   `).all() as unknown as AllowanceDocumentExportRow[];
 
   return rows.map(toRecord);

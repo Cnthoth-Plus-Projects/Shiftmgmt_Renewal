@@ -1,10 +1,18 @@
+import { linkWorkSteps, showComparison } from "./work-comparison";
 import type { MonthCloseSite, MonthCloseCheck, CloseIssue } from "../../shared/domain/month-close";
 import { getSeoulMonthContext } from "./home-model";
 import { WorkforceDialog } from "./workforce-dialog";
 import { guideButton, type OpenWorkflow, type WorkflowTarget } from "./workflow-guide";
+import { addCancellation, addConfirmationButton, confirmationLine } from "./work-confirmation";
+import type { UserRole } from "../../shared/domain/model";
+import { canPerformAction } from "../../shared/domain/authorization";
 
 const labels = {schedule: "근무표 확인", performance: "실적 확인", review: "수당 확인",
   proposal: "품의 대상 보기", documents: "문서 이력 보기"};
+const printLabels = {latest:"최신 재출력본",original:"결재 원본",previous:"이전 재출력본"};
+const printDate = new Intl.DateTimeFormat("ko-KR", {
+  timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"
+});
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, value = "", className = "") {
   const el = document.createElement(tag);
@@ -16,10 +24,11 @@ function destination(issue: CloseIssue, month: string, site?: MonthCloseSite): W
   const siteName = site?.name;
   switch (issue.action) {
     case "schedule": return {menu:"schedule-create",target:{siteId:site?.siteId ?? "",month,scheduleId:site?.scheduleId}};
-    case "performance": return {menu:"performance-intake",month,siteName,status:issue.status};
-    case "review": return {menu:"allowance-calc",month,siteName,status:issue.status ?? "all"};
+    case "performance": return {menu:"performance-intake",month,siteName,status:issue.status,employeeCode:issue.employeeCode};
+    case "review": return {menu:"allowance-calc",month,siteName,status:issue.status ?? "all",employeeCode:issue.employeeCode};
     case "proposal": return {menu:"allowance-calc",month,siteName,status:"approved"};
-    case "documents": return {menu:"proposal-export",month};
+    case "documents": return {menu:"proposal-export",month,proposalId:issue.proposalId,
+      reprintFormat:issue.outputFormat,fileNotice:issue.documentProblem ? issue.guide : undefined};
   }
 }
 
@@ -27,7 +36,7 @@ export class MonthCloseDialog {
   private modal = new WorkforceDialog();
   close() { this.modal.close(); }
 
-  open(selected: string | undefined, navigate: OpenWorkflow, expired?: () => void) {
+  open(selected: string | undefined, navigate: OpenWorkflow, expired?: () => void,role:UserRole="operator") {
     const content = node("div", "", "close-check");
     const controls = node("div", "", "close-check-controls");
     const label = node("label", "근무월");
@@ -43,12 +52,21 @@ export class MonthCloseDialog {
     only.type = "checkbox";
     only.id = "close-issues-only";
     filter.append(only, "확인할 근무지만");
-    controls.append(label,month,retry,filter);
+    let historyOpen = false;
+    const history = guideButton("확인 이력 보기",()=>{
+      historyOpen = !historyOpen;
+      render();
+    });
+    history.id="close-history";
+    controls.append(label,month,retry,history,filter);
     const summary = node("div");
     summary.setAttribute("role","status");
+    const feedback = node("p","","close-review-feedback");
+    feedback.setAttribute("role","status");
+    feedback.hidden = true;
     const list = node("div","","close-check-list");
     const hint = node("p","접수된 자료와 출력 경로를 확인합니다. 승인이나 마감은 자동으로 처리되지 않습니다. 조치 후 다시 점검하세요.","close-check-hint");
-    content.append(controls,summary,list,hint);
+    content.append(controls,summary,feedback,list,hint);
     this.modal.open({id:"month-close",title:"월 마감 점검",width:"1040px",content,initialFocusSelector:"#close-month",
       buttons:[{id:"close-dismiss",label:"닫기",variant:"secondary",onClick:()=>this.close()}]});
     const token = this.modal.captureToken();
@@ -56,21 +74,97 @@ export class MonthCloseDialog {
     let generation = 0;
     const step = (item:CloseIssue, site?:MonthCloseSite) => {
       const row = node("div","","close-check-step");
+      if (item.reviewKey) row.dataset.reviewKey = item.reviewKey;
+      if (item.printRole) row.dataset.printRole = item.printRole;
       const text = node("div");
       text.append(node("strong",item.label),node("p",item.guide));
       const button = item.status === "rejected" ? "반려 내역 보기" : item.status === "pending"
         ? item.action === "review" ? "검토 대기 보기" : "승인 대기 보기" : labels[item.action];
-      const go = guideButton(button, () => {
+      const go = guideButton(item.proposalId ? "해당 품의 열기" : button, () => {
         const target = destination(item,month.value,site);
         this.close();
         navigate(target);
       });
-      row.append(text,go);
+      const problem = item.documentProblem;
+      if (problem) {
+        row.dataset.documentProblem=problem;
+        const action = problem==="changed" ? "변경 확인 및 다시 출력" :
+          problem==="damaged" || problem==="empty" ? "원본 보존 후 다시 출력" :
+          problem==="missing" ? "다시 출력" : "결재 내역 확인";
+        go.textContent="해당 품의 열기 · "+action;
+      }
+      if (item.steps?.length) {
+        const panel = node("div","","close-check-help");
+        if (item.reviewKey || item.comparison) row.dataset.workStep = "true";
+        const steps = node("ol");
+        if (item.action === "performance") steps.append(node("li","‘실적 확인’을 누르면 조건이 채워집니다. 화면에서 ‘조회’를 누르세요."));
+        if (item.action === "review") steps.append(node("li","‘수당 확인’을 누르면 해당 월과 근무지, 사번으로 내역을 좁힙니다."));
+        for (const step of item.steps) steps.append(node("li",step));
+        panel.append(steps);
+        const actions=node("div","","close-help-actions");
+        const setting=item.folderSetting;
+        if (setting) {
+          const settings=guideButton("저장 폴더 설정",()=>{
+            this.close();
+            navigate({menu:"operations",setting});
+          });
+          actions.append(settings);
+          if (role!=="admin") {
+            settings.disabled=true;
+            actions.append(node("span","폴더 설정은 관리자에게 요청하세요."));
+          }
+        }
+        actions.append(go);
+        panel.append(actions);
+        addConfirmationButton(panel,item,canPerformAction(role,"allowance-approval"),entry=>{
+          if (!snapshot || !this.modal.isCurrent(token) || !entry.months.includes(month.value)) return;
+          for (const group of snapshot.sites) group.issues=group.issues.filter(i=>i.reviewKey!==entry.key);
+          (snapshot.reviewHistory??=[]).unshift(entry);
+          render();
+          history.focus();
+        },month.value);
+        panel.hidden = true;
+        const toggle = guideButton("조치하기",() => {
+          panel.hidden = !panel.hidden;
+          if (!panel.hidden) showComparison(panel,item.comparison);
+          toggle.textContent = panel.hidden ? "조치하기" : "안내 접기";
+          toggle.setAttribute("aria-expanded",String(!panel.hidden));
+        });
+        toggle.setAttribute("aria-expanded","false");
+        toggle.dataset.workToggle = "true";
+        text.append(panel);
+        row.append(text,toggle);
+      } else row.append(text,go);
       return row;
     };
     const render = () => {
       if (!snapshot) return;
+      feedback.hidden = true;
       const {sites, notices} = snapshot;
+      const records=snapshot.reviewHistory??[];
+      history.disabled=false;
+      history.setAttribute("aria-pressed",String(historyOpen));
+      history.textContent=historyOpen ? "점검 목록 보기" : "확인 이력 보기 · "+records.length+"건";
+      only.disabled=historyOpen;
+      if (historyOpen) {
+        const cancelledCount = records.filter(entry=>entry.cancelled).length;
+        summary.replaceChildren(node("p",month.value+" 정상 근무 확인 이력 · 총 "+records.length+
+          "건 중 취소 "+cancelledCount+"건. 확인을 취소하거나 실적을 수정해도 이전 기록은 남습니다.","close-check-summary"));
+        list.replaceChildren();
+        if (!records.length) list.append(node("p","아직 확인한 근무가 없습니다. 점검 목록에서 근무시간 경고의 ‘조치하기’를 누르세요."));
+        for (const entry of records) {
+          const item=node("div","","close-check-step");
+          const text=node("div");
+          text.append(node("strong",confirmationLine(entry)),node("p",entry.label+" · "+entry.guide));
+          addCancellation(text,entry,canPerformAction(role,"allowance-approval"),saved=>{
+            if (this.modal.isCurrent(token) && saved.months.includes(month.value)) void load(saved.key);
+          },month.value);
+          item.append(text);
+          list.append(item);
+        }
+        list.scrollTop=0;
+        return;
+      }
       const remaining = sites.filter(site => site.issues.length > 0);
       const total = sites.reduce((sum,site) => sum + site.amount,0);
       const finalized = sites.reduce((sum,site) => sum + site.finalizedAmount,0);
@@ -102,13 +196,35 @@ export class MonthCloseDialog {
           site.returned ? "회신 확인" : "회신 미확인", "승인 " + site.approved + "건",
           "품의 결재 " + site.finalized + "건", "문서 확인 " + site.documented + "건"].map(text => node("span",text)));
         card.append(top,state,...site.issues.map(item => step(item,site)));
+        for (const note of site.replacementNotes??[]) card.append(node("p",note,"close-replacement"));
+        if (site.printChecks?.length) {
+          const details = node("details","","close-print-checks");
+          details.append(node("summary","원본과 재출력본 비교 · " + site.printChecks.length + "세트"));
+          for (const print of site.printChecks) {
+            const group = node("div","","close-print-set");
+            group.dataset.copy = print.role;
+            const date = Date.parse(print.printedAt);
+            const when = Number.isFinite(date) ? printDate.format(date) : "출력 시각 미확인";
+            group.append(node("strong",printLabels[print.role] + " · " + print.format + " · " + when),
+              node("p",print.proposalName));
+            if (!print.problems.length) group.append(node("p","품의서와 별첨 2개가 모두 출력 당시와 일치합니다.","print-matched"));
+            for (const problem of print.problems) group.append(node("p",problem,"print-problem"));
+            details.append(group);
+          }
+          card.append(details);
+        }
         list.append(card);
       }
+      linkWorkSteps(list);
       list.scrollTop = 0;
     };
-    const load = async () => {
+    const load = async (cancelledKey?: string) => {
       const request = ++generation;
+      feedback.hidden = true;
       snapshot = undefined;
+      historyOpen=false;
+      history.disabled=true;
+      history.textContent="확인 이력 보기";
       list.replaceChildren();
       only.disabled = true;
       retry.disabled = true;
@@ -131,6 +247,19 @@ export class MonthCloseDialog {
         snapshot = result.data;
         only.disabled = false;
         render();
+        if (cancelledKey) {
+          const restored = Array.from(list.querySelectorAll<HTMLElement>("[data-review-key]"))
+            .find(row => row.dataset.reviewKey === cancelledKey);
+          feedback.textContent = restored ? "확인을 취소했습니다. 아래 근무시간을 다시 확인하세요." :
+            "확인을 취소했습니다. 이 달의 현재 실적에는 같은 경고가 없습니다.";
+          feedback.hidden = false;
+          const card = restored?.closest("details");
+          if (card) card.open = true;
+          if (restored) {
+            restored.scrollIntoView({block:"nearest"});
+            restored.querySelector("button")?.focus({preventScroll:true});
+          } else history.focus();
+        }
       } catch {
         if (current()) summary.textContent = "점검을 끝내지 못했습니다. 폴더와 연결 상태를 확인하고 ‘다시 점검’을 누르세요.";
       } finally {

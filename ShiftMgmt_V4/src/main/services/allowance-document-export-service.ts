@@ -34,7 +34,7 @@ import {
   type ResolvedAllowanceExportRow
 } from "./allowance-document-export-data";
 import { getStoredAppSettingsSnapshot } from "./app-settings-storage-service";
-import { pendingProposalKey, proposalInputHash, reusableProposalExport, savePendingProposalExport } from "./pending-proposal-documents";
+import { pendingProposalKey, proposalInputHash, reusableProposalExport, saveVerifiedExport } from "./pending-proposal-documents";
 import { findStoredAllowanceDocumentExport, saveStoredAllowanceDocumentExport } from "./allowance-document-export-history-service";
 import { writeAllowancePdfDocuments } from "./allowance-document-pdf-service";
 import { fitWorksheetBrandLogoToRange } from "./document-brand-logo-service";
@@ -2278,7 +2278,8 @@ export const exportAllowanceDocuments = async (
       attachment2Path,
       exportedAt: new Date().toISOString()
     });
-    const record = batch.save(() => pendingKey ? savePendingProposalExport(pendingKey, fingerprint, saveRecord) : saveRecord());
+    const hashes = batch.stagedHashes([proposalPath,attachment1Path,attachment2Path]);
+    const record = batch.save(() => saveVerifiedExport(pendingKey, fingerprint, hashes, saveRecord));
     return {
       ok: true,
       data: {

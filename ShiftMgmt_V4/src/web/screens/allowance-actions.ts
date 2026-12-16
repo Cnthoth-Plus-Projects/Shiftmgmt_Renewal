@@ -1,6 +1,7 @@
 import { payoutDates, workMonthsOf } from "../../shared/domain/allowance-payout";
 import type { AllowanceBridge } from "../../shared/bridge/contracts";
-import type { AllowanceDocumentExportRecord } from "../../shared/domain/allowance-document";
+import { guideButton } from "./workflow-guide";
+import type { AllowanceDocumentExportRecord, AllowanceDocumentExportFormat } from "../../shared/domain/allowance-document";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
 import { WorkforceDialog, type ModalButtonConfig } from "./workforce-dialog";
 import {
@@ -555,7 +556,8 @@ export class AllowanceActionManager {
   /** 수당 산출 문서 3종 재출력 모달 (R13, S14, S20, UI06-D02, UI06-D05) */
   public async promptExportDocuments(
     targets: AllowanceCalculationResultRecord[],
-    onSuccess: (exportedRecord: AllowanceDocumentExportRecord) => Promise<void>
+    onSuccess: (exportedRecord: AllowanceDocumentExportRecord) => Promise<void>,
+    reprintFormat?: AllowanceDocumentExportFormat
   ): Promise<void> {
     if (this.isBusy || this.isDestroyed || targets.length === 0) return;
 
@@ -585,16 +587,17 @@ export class AllowanceActionManager {
       const { overlay, token } = mountAllowanceDialog({
         dialog: this.dialog,
         id: "allowance-export-dialog",
-        title: "수당 산출 문서 3종 출력",
+        title: reprintFormat ? "품의서와 별첨 다시 만들기" : "수당 산출 문서 3종 출력",
         closeButtonId: "btn-export-close",
         initialFocusSelector: "#sel-export-format",
         onClose: finish,
         contentHtml: `
           <p>선택한 <strong>${uniqueTargets.length}건</strong> (${escapeHtml(workMonth)} 근무분 · 지급 ${escapeHtml(dates.join(", "))} · 총 ${formatCurrency(totalAmt)})에 대해 <strong>품의서 · 별첨1 · 별첨2</strong> 3개 파일을 출력합니다.</p>
+          ${reprintFormat ? "<p>기존 문서와 결재 내역은 그대로 유지됩니다. 다른 형식이 필요하면 아래에서 바꾸세요.</p>" : ""}
           <div class="allowance-control-stack">
             <label for="sel-export-format" class="allowance-control-label">출력 파일 형식 선택</label>
             <select id="sel-export-format" class="allowance-select w-full">
-              <option value="xlsx" selected>Excel 통합문서 (.xlsx 3종)</option>
+              <option value="xlsx">Excel 통합문서 (.xlsx 3종)</option>
               <option value="pdf">PDF 문서 (.pdf 3종)</option>
             </select>
           </div>
@@ -604,12 +607,12 @@ export class AllowanceActionManager {
           { id: "btn-export-cancel", label: "취소", variant: "secondary", onClick: closeSafe },
           {
             id: "btn-export-confirm",
-            label: "문서 출력",
+            label: "엑셀 3종 만들기",
             variant: "primary",
             onClick: async () => {
               if (this.isBusy || !this.isAlive(token)) return;
               const errorDiv = overlay.querySelector<HTMLElement>("#allowance-export-error");
-              const selFormat = overlay.querySelector<HTMLSelectElement>("#sel-export-format");
+              const format = formatSelect.value === "pdf" ? "pdf" : "xlsx";
               if (errorDiv) errorDiv.hidden = true;
 
               this.isBusy = true;
@@ -651,7 +654,7 @@ export class AllowanceActionManager {
 
                 const res = await this.bridge.exportAllowanceDocuments({
                   calculationIds: uniqueTargets.map(t => t.id),
-                  outputFormat: (selFormat?.value || "xlsx") as "xlsx" | "pdf",
+                  outputFormat: format,
                 });
 
                 if (!this.isAlive(token)) return;
@@ -670,15 +673,7 @@ export class AllowanceActionManager {
                 this.dialog.close();
                 if (!this.isDestroyed) {
                   await onSuccess(exportedRecord);
-                  if (
-                    exportedRecord.rankMissingEmployeeNames &&
-                    exportedRecord.rankMissingEmployeeNames.length > 0
-                  ) {
-                    await this.promptNotice(
-                      "직급 미확인 인원 경고",
-                      `문서 3종 출력은 완료되었으나 다음 인원의 직급 정보가 확인되지 않았습니다: ${exportedRecord.rankMissingEmployeeNames.join(", ")}`
-                    );
-                  }
+                  if (!this.isDestroyed) this.showPrintResult(exportedRecord);
                 }
                 finish();
               } catch (e: unknown) {
@@ -695,7 +690,84 @@ export class AllowanceActionManager {
           },
         ],
       });
+      const formatSelect = overlay.querySelector<HTMLSelectElement>("#sel-export-format")!;
+      const submit = overlay.querySelector<HTMLButtonElement>("#btn-export-confirm")!;
+      formatSelect.value = reprintFormat === "pdf" ? "pdf" : "xlsx";
+      const updateLabel = () => {
+        submit.textContent = (formatSelect.value === "pdf" ? "PDF" : "엑셀") +
+          (reprintFormat ? " 3종 다시 만들기" : " 3종 만들기");
+      };
+      formatSelect.addEventListener("change",updateLabel);
+      updateLabel();
     });
+  }
+
+  public showPrintResult(record: AllowanceDocumentExportRecord, approved = false) {
+    const names = record.rankMissingEmployeeNames ?? [];
+    const format = record.outputFormat === "pdf" ? "PDF" : "엑셀";
+    const {overlay,token} = mountAllowanceDialog({
+      dialog:this.dialog, id:"allowance-notice-dialog", closeButtonId:"btn-notice-close",
+      title:(approved ? "결재 완료 · " : "") + format + " 문서 확인" + (names.length ? " · 직급 미확인 인원 경고" : ""),
+      initialFocusSelector:"#btn-notice-confirm",
+      contentHtml:'<div class="print-result"><strong role="status"></strong><div class="print-files"></div>' +
+        '<p id="allowance-notice-message"></p></div>',
+      buttons:[{id:"btn-notice-confirm",label:"확인",variant:"primary",onClick:()=>this.dialog.close()}],
+    });
+    const title = overlay.querySelector<HTMLElement>(".print-result strong")!;
+    const list = overlay.querySelector<HTMLElement>(".print-files")!;
+    const note = overlay.querySelector<HTMLElement>("#allowance-notice-message")!;
+    const check = async () => {
+      list.replaceChildren();
+      title.textContent = "저장된 품의서와 별첨 두 개를 확인하고 있습니다…";
+      note.textContent = names.length ? "직급 미확인 인원: " + names.join(", ") : "";
+      try {
+        const result = await this.bridge.inspectPrintedDocuments(record.id);
+        if (!this.isAlive(token)) return;
+        if (!result.ok) throw new Error();
+        const labels = {proposal:"품의서",attachment1:"별첨 1",attachment2:"별첨 2"};
+        let verified = 0;
+        for (const kind of ["proposal","attachment1","attachment2"] as const) {
+          const row = document.createElement("div");
+          const name = document.createElement("b");
+          const info = document.createElement("span");
+          const problem = result.data.find(issue=>issue.documentKind === kind);
+          name.textContent = labels[kind];
+          info.textContent = record[`${kind}FileName`];
+          info.title = record[`${kind}Path`];
+          const feedback = document.createElement("small");
+          feedback.setAttribute("role","status");
+          row.append(name,info);
+          if (problem) {
+            feedback.textContent = problem.guide.split(" · ")[0] + " " + (problem.steps?.[0] ?? "");
+          } else {
+            verified++;
+            const open = guideButton(kind === "proposal" ? "생성된 문서 열기" : labels[kind]+" 열기", async () => {
+              open.disabled = true;
+              feedback.textContent = "문서를 여는 중…";
+              try {
+                const opened = await this.bridge.openAllowanceDocumentFolder({exportId:record.id,documentKind:kind,target:"file"});
+                if (!this.isAlive(token) || !open.isConnected) return;
+                feedback.textContent = opened.ok ? "" : opened.message;
+                if (!opened.ok) title.textContent = "문서를 열지 못했습니다. 파일을 다시 확인하세요.";
+              } catch {
+                feedback.textContent = "연결을 확인하고 다시 열어 주세요.";
+              } finally { open.disabled = false; }
+            });
+            row.append(open);
+          }
+          row.append(feedback);
+          list.append(row);
+        }
+        title.textContent = format + " 문서 " + verified + "/3개 확인" +
+          (verified === 3 ? " · 모두 출력 당시와 일치합니다." : " · 아래 안내를 확인하세요.");
+        if (names.length && verified === 3) note.textContent = "문서 3종 출력은 완료되었으나 다음 인원의 직급 정보가 확인되지 않았습니다: " + names.join(", ");
+      } catch {
+        if (!this.isAlive(token)) return;
+        title.textContent = "파일 확인을 마치지 못했습니다. 저장 위치를 확인한 뒤 다시 확인하세요.";
+      }
+      list.append(guideButton("파일 다시 확인",()=>void check()));
+    };
+    void check();
   }
 
   /** 안내/차단 모달 (alert 완전 대체, WorkforceDialog 수명 연동) */

@@ -131,7 +131,28 @@ describe("performance-model", () => {
       expect(getPerformancePageSelection([], { start: 0, end: 0 }, rows[0].rowId, new Set())).toBeNull();
     });
   });
+  it("중복 수정 후 기존 품의 행을 보존하고 유일한 수정 행만 선택한다", () => {
+    const entry = {...createMockRow().entry, workType:"overtime" as const, section:"overtime" as const, sourceRowNumber:35};
+    const previous = createMockRow({entry,logicalKey:"overtime:35",overtimeConflicts:[{
+      siteName:entry.siteName, workDate:entry.workDate, amount:22500, sourceRow:34, startTime:"09:00", endTime:"18:00"
+    }]});
+    const paid = createMockRow({entry:{...entry,sourceRowNumber:34},isChangeLocked:true,logicalKey:"overtime:34"});
+    const fixed = createMockRow({entry:{...entry,startTime:"18:00",endTime:"19:00"},logicalKey:"overtime:35"});
+    const other = {...fixed,logicalKey:"overtime:36"};
+    expect(deriveRowBadges(previous).some(b => b.label === "중복 확인")).toBe(true);
+    expect(findRereadPerformanceRow(previous,[previous],[paid,fixed])).toBe(fixed);
+    expect(findRereadPerformanceRow(previous,[previous],[paid])).toBe(paid);
+    expect(findRereadPerformanceRow(previous,[previous],[paid,other])).toBeUndefined();
+    expect(findRereadPerformanceRow(previous,[previous],[paid,fixed,other])).toBeUndefined();
+  });
+
   describe("deriveRowBadges (8가지 상태 배지 파생)", () => {
+    it("근무 확인 배지는 승인 상태나 기존 차단을 바꾸지 않는다", () => {
+      const row=createMockRow({workChecks:[{label:"24시간 근무 확인",guide:"원본 확인",steps:["회신표를 확인하세요."]}]});
+      const before=structuredClone(row);
+      expect(deriveRowBadges(row)).toContainEqual(expect.objectContaining({type:"work-check",label:"확인 필요"}));
+      expect(row).toEqual(before);
+    });
     it("법정휴일 근로는 legal-holiday 배지가 부여된다", () => {
       const row = createMockRow({
         entry: {

@@ -1,5 +1,7 @@
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
-import type { PerformanceOverviewRow } from "../../shared/domain/performance-file";
+import type { PerformanceOverviewRow, WorkConfirmation } from "../../shared/domain/performance-file";
+import { renderWorkChecks } from "./work-confirmation";
+import { describeOvertimeConflict, overlapTimeText } from "../../shared/domain/overtime-overlap";
 import {
   deriveRowBadges,
   formatCurrencyOrUnsaved,
@@ -11,6 +13,7 @@ import {
 import { escapeHtml } from "./performance-view";
 
 export interface PerformanceDetailCallbacks {
+  onWorkConfirmed?: (entry: WorkConfirmation) => void;
   onOpenGuide: (row: PerformanceOverviewRow) => void;
   onApprove: (row: PerformanceOverviewRow) => void;
   onCompare: (row: PerformanceOverviewRow) => void;
@@ -20,6 +23,41 @@ export interface PerformanceDetailCallbacks {
   onOpenSourceFile: (row: PerformanceOverviewRow) => void;
   onFinalizeFile: (fileId: string) => void;
   onReturnToPending: (fileId: string) => void;
+}
+
+function overlapNotice(row: PerformanceOverviewRow) {
+  const conflicts = row.overtimeConflicts ?? [];
+  const known = conflicts.every(item => item.overlapMinutes !== undefined);
+  const messages = conflicts.map(describeOvertimeConflict);
+  const others = row.entry.alerts.filter(alert => !messages.includes(alert.message) && !row.workChecks?.some(c=>c.guide===alert.message));
+  return `<section class="perf-entry-notice perf-overlap">
+    <div class="perf-notice-title">
+      <strong>${known ? "이미 품의한 시간과 겹칩니다" : "기존 품의의 근무시간을 확인하세요"}</strong>
+      <button type="button" id="btn-perf-resolve" class="perf-btn-primary"
+        aria-controls="perf-resolve-steps" aria-expanded="false">조치하기</button>
+    </div>
+    <p>이번 회신 · ${escapeHtml(row.entry.employeeName)} · ${row.entry.sourceRowNumber}행 · ${escapeHtml(row.entry.workDate)}
+      ${escapeHtml(row.entry.startTime ?? "")}~${escapeHtml(row.entry.endTime ?? "")}</p>
+    ${conflicts.map(item => `<div class="perf-paid-match">
+      <div>기존 품의 · ${escapeHtml(item.siteName)} ${item.sourceRow ? item.sourceRow + "행" : ""}</div>
+      <div>${escapeHtml(item.workDate)} · ${escapeHtml(item.startTime ?? "?")}~${escapeHtml(item.endTime ?? "?")}${item.startTime && item.endTime && item.endTime <= item.startTime ? " (다음 날)" : ""}</div>
+      <div>지급일 ${escapeHtml(item.payoutDate ?? "확인 필요")} · <b>${item.amount.toLocaleString("ko-KR")}원</b></div>
+      <strong>겹친 시간 · ${escapeHtml(overlapTimeText(item))}</strong>
+    </div>`).join("")}
+    <div id="perf-resolve-steps" hidden>
+      <ol>
+        <li>회신 엑셀을 열고 연장근무 표의 <b>${row.entry.sourceRowNumber}행</b>을 확인하세요.
+          <button type="button" id="btn-perf-open-file" class="perf-btn-secondary">원본 엑셀 열기</button></li>
+        <li>${known
+          ? "같은 근무를 옮겼다면 기존 품의 행을 원래대로 돌려놓으세요. 복사한 경우 새로 중복 입력한 칸만 비우세요. 추가로 일한 시간은 확인 후 겹치지 않는 시간만 빈 행에 적으세요."
+          : "기존 품의서와 원본을 대조하세요. 시간이 불분명하면 임의로 바꾸지 말고 급여 담당자에게 확인하세요."}</li>
+        <li>수정한 파일을 저장하고 엑셀을 닫은 뒤 아래 버튼을 누르세요.
+          <button type="button" class="perf-btn-primary" id="btn-perf-read-corrected">수정한 실적 다시 읽기</button></li>
+      </ol>
+      <p>이미 결재한 금액은 바뀌지 않습니다. 중복된 근무는 다시 승인할 필요가 없습니다.</p>
+    </div>
+    ${others.length ? `<ul>${others.map(alert => `<li>${escapeHtml(alert.message)}</li>`).join("")}</ul>` : ""}
+  </section>`;
 }
 
 export class PerformanceDetailPanel {
@@ -102,7 +140,10 @@ export class PerformanceDetailPanel {
       entry.startTime && entry.endTime ? `${entry.startTime} ~ ${entry.endTime}` : "-";
 
     // 권한 비활성화 이유
-    const actionDisabledReason = !this.canPerformAction
+    const overlap = Boolean(row.overtimeConflicts?.length);
+    const actionDisabledReason = overlap
+      ? "중복 확인이 필요합니다. 실적 상세에서 조치하기를 누르세요."
+      : !this.canPerformAction
       ? "승인 담당 또는 관리자 권한이 필요합니다"
       : row.isChangeLocked
       ? row.changeLockedReason || "품의 완료 또는 잠금 상태입니다"
@@ -129,12 +170,13 @@ export class PerformanceDetailPanel {
       </div>
 
       <div class="perf-detail-body">
-        ${entry.alerts.length ? `<section class="perf-entry-notice">
+        ${row.workChecks?.length ? '<section class="perf-entry-notice" id="perf-work-checks" role="status"></section>' : ""}
+        ${overlap ? overlapNotice(row) : entry.alerts.some(alert=>!row.workChecks?.some(c=>c.guide===alert.message)) ? `<section class="perf-entry-notice">
           <div class="perf-notice-title">
             <strong>${entry.alerts.some(alert => alert.severity === "error") ? "승인 전 수정이 필요합니다" : "확인할 내용"}</strong>
             <button type="button" class="perf-btn-secondary" id="btn-entry-guide" aria-haspopup="dialog">작성 예시 보기</button>
           </div>
-          <ul>${entry.alerts.map(alert=>`<li>${escapeHtml(alert.message)}</li>`).join("")}</ul>
+          <ul>${entry.alerts.filter(alert=>!row.workChecks?.some(c=>c.guide===alert.message)).map(alert=>`<li>${escapeHtml(alert.message)}</li>`).join("")}</ul>
         </section>` : ""}
         <!-- 기본 정보 -->
         <div class="perf-detail-section">
@@ -270,7 +312,7 @@ export class PerformanceDetailPanel {
         <!-- 실적은 원본 엑셀에서 수정하고 다시 읽은 뒤 승인한다. -->
         <div class="perf-action-btn-row">
           <button type="button" class="perf-btn-primary" id="btn-perf-approve" ${
-            !(row.canApprove || row.reapprovalStatus === "pending") || !this.canPerformAction || row.isChangeLocked ? "disabled" : ""
+            overlap || !(row.canApprove || row.reapprovalStatus === "pending") || !this.canPerformAction || row.isChangeLocked ? "disabled" : ""
           } title="${escapeHtml(actionDisabledReason || "실적을 승인합니다")}">
             <span class="material-symbols-outlined icon-18" aria-hidden="true">check_circle</span>
             <span>${row.needsReapproval ? "재승인" : "승인"}</span>
@@ -278,7 +320,7 @@ export class PerformanceDetailPanel {
 
         </div>
 
-        ${(row.canApprove || row.approvalStatus === "pending" || row.reapprovalStatus === "pending") && !row.isChangeLocked ? `
+        ${!overlap && (row.canApprove || row.approvalStatus === "pending" || row.reapprovalStatus === "pending") && !row.isChangeLocked ? `
           ${entry.alerts.length ? "" : `<p class="perf-correction-help" id="perf-correction-help">아래 ‘원본 열기’를 누르세요. 원본 엑셀에서 해당 직원의 날짜와 근무시간을 고쳐 저장한 뒤 여기로 돌아오세요. ‘수정한 실적 다시 읽기’를 누르고 시간과 금액을 확인한 후 승인하세요.</p>`}
           <button type="button" class="perf-btn-secondary" id="btn-perf-read-corrected">수정한 실적 다시 읽기</button>
         ` : ""}
@@ -298,10 +340,10 @@ export class PerformanceDetailPanel {
 
         <!-- 원본 열기 및 행 숨김 (D07: 품의잠금 시 숨김 불가) -->
         <div class="perf-action-btn-row">
-          <button type="button" class="perf-btn-secondary perf-btn-flex" id="btn-perf-open-file" title="원본 엑셀 파일 열기">
+          ${overlap ? "" : `<button type="button" class="perf-btn-secondary perf-btn-flex" id="btn-perf-open-file" title="원본 엑셀 파일 열기">
             <span class="material-symbols-outlined icon-18" aria-hidden="true">description</span>
             <span>원본 열기</span>
-          </button>
+          </button>`}
 
           ${
             row.approvalStatus === "approved"
@@ -324,7 +366,7 @@ export class PerformanceDetailPanel {
         <!-- 파일 단위 액션: 재승인본 확정 및 승인대기로 되돌리기 (D02) -->
         <div class="perf-action-btn-row perf-action-file-row">
           ${
-            this.fileCanFinalize
+            this.fileCanFinalize && !overlap
               ? `
             <button type="button" class="perf-btn-primary perf-btn-flex" id="btn-perf-finalize-file" ${
               !this.canPerformAction ? "disabled" : ""
@@ -356,7 +398,17 @@ export class PerformanceDetailPanel {
       </div>
     `;
 
+    const workPanel = this.container.querySelector<HTMLElement>("#perf-work-checks");
+    if (workPanel && row.workChecks) renderWorkChecks(workPanel,row.workChecks,this.canPerformAction,this.callbacks.onWorkConfirmed);
     // 이벤트 리스너 연결
+    const toggle = this.container.querySelector<HTMLButtonElement>("#btn-perf-resolve");
+    const steps = this.container.querySelector<HTMLElement>("#perf-resolve-steps");
+    if (toggle && steps) toggle.addEventListener("click", () => {
+      steps.hidden = !steps.hidden;
+      toggle.setAttribute("aria-expanded", String(!steps.hidden));
+      toggle.textContent = steps.hidden ? "조치하기" : "안내 접기";
+      if (!steps.hidden) steps.querySelector("button")?.scrollIntoView({block:"nearest"});
+    });
     this.container.querySelector("#btn-entry-guide")?.addEventListener("click", () => this.callbacks.onOpenGuide(row));
     this.container.querySelector("#btn-perf-approve")?.addEventListener("click", () => {
       this.callbacks.onApprove(row);

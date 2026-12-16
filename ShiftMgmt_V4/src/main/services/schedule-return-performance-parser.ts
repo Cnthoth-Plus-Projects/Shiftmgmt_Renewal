@@ -1,3 +1,4 @@
+import { createEntryRange } from "../../shared/domain/overtime-overlap";
 import { resolveWageRateForDate } from "../../shared/domain/wage-rate";
 import { assignmentEmploymentBounds, isManagedEmployeeEmployedOnDate } from "../../shared/domain/employee-employment";
 import path from "node:path";
@@ -6,7 +7,6 @@ import ExcelJS from "exceljs";
 import {
   calculateAutomaticBreakMinutes,
   calculateWorkBreakdown,
-  parseTimeToMinutes,
   type TimeRange
 } from "../../shared/domain/calculation";
 import {
@@ -1800,45 +1800,6 @@ const buildOvertimeEntries = (
   }
 
   return entries;
-};
-
-const toDateOrdinal = (workDate: string) => {
-  const matched = workDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-
-  if (!matched) {
-    return null;
-  }
-
-  return Math.floor(
-    Date.UTC(Number(matched[1]), Number(matched[2]) - 1, Number(matched[3])) / 86400000
-  );
-};
-
-const createEntryRange = (entry: PerformanceEntryRecord) => {
-  if (!entry.startTime || !entry.endTime) {
-    return null;
-  }
-
-  const dateOrdinal = toDateOrdinal(entry.workDate);
-
-  if (dateOrdinal === null) {
-    return null;
-  }
-
-  try {
-    const startMinutes = parseTimeToMinutes(entry.startTime);
-    const endMinutes = parseTimeToMinutes(entry.endTime);
-    const dayStartMinutes = dateOrdinal * 24 * 60;
-    const normalizedEndMinutes =
-      endMinutes <= startMinutes ? endMinutes + 24 * 60 : endMinutes;
-
-    return {
-      start: dayStartMinutes + startMinutes,
-      end: dayStartMinutes + normalizedEndMinutes
-    };
-  } catch {
-    return null;
-  }
 };
 
 const appendConflictAlert = (entry: PerformanceEntryRecord, message: string) => {

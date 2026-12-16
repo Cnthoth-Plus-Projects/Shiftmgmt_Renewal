@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { PATTERN_PRESETS_SETTING_KEY, parsePatternPresetRecords } from "../../shared/bridge/pattern-presets";
+import { isCloseEvidence, validateCloseEvidence } from "./close-evidence";
 import { parseHolidayPatternPolicy } from "../../shared/domain/holiday-pattern";
 import {
   LEGACY_IDENTITY_SETTING_KEY,
@@ -1310,7 +1311,11 @@ export const parseAndValidateBackupJson = (
 
     const legacyReparseSetting = schemaVersion === 1 && LEGACY_REPARSE_SETTING_KEYS.has(key);
     if (legacyReparseSetting) legacyReparseRequested = true;
-    if (!KNOWN_SETTING_KEYS.has(key) && !legacyReparseSetting) {
+    if (isCloseEvidence(key)) {
+      try { validateCloseEvidence(key,String(row.value)); }
+      catch { throw Object.assign(new Error("문서 출력 또는 근무 확인 이력의 형식이 잘못되었습니다."),{code:"CHECK_FAILED"}); }
+      row.setting_key = key;
+    } else if (!KNOWN_SETTING_KEYS.has(key) && !legacyReparseSetting) {
       const err = new Error(`알 수 없는 설정 키가 백업에 포함되어 있습니다: ${key}`);
       (err as unknown as { code: string }).code = "CHECK_FAILED";
       throw err;

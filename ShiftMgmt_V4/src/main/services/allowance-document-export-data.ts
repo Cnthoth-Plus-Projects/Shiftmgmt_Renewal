@@ -1,4 +1,5 @@
 import { payday, workMonthsOf } from "../../shared/domain/allowance-payout";
+import { overtimeSelectionError } from "./overtime-overlap-service";
 import type { AllowanceDocumentExportInput } from "../../shared/bridge/contracts";
 import { allowanceRateVersionFixtures } from "../../shared/domain/allowance-rate-fixtures";
 import {
@@ -669,6 +670,8 @@ export const buildResolvedAllowanceDocumentContext = (
   options?: ResolveAllowanceDocumentOptions
 ): ResolvedAllowanceDocumentContext => {
   const { workMonth, results, retirementsToCheck } = resolveExportResults(input, options);
+  const conflict = overtimeSelectionError(results);
+  if (conflict) throw new Error(conflict);
   const exportRows = resolveExportRows(results);
   const proposalSections = splitProposalExportSections(exportRows);
 

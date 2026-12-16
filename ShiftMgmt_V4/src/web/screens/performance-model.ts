@@ -74,6 +74,8 @@ export interface PerformanceFilterState {
 }
 
 export type PerformanceBadgeType =
+  | "work-check"
+  | "overtime-conflict"
   | "approved"
   | "pending"
   | "rejected"
@@ -111,9 +113,18 @@ export interface PerformanceKpiSummary {
   approvableCount: number;
 }
 
-/** 8가지 상태 배지 파생 (상호배타가 아니며 복수 병기 가능) */
+/** 한 실적에 여러 상태를 함께 표시할 수 있다. */
 export function deriveRowBadges(row: PerformanceOverviewRow): PerformanceBadgeInfo[] {
   const badges: PerformanceBadgeInfo[] = [];
+  const openChecks = row.workChecks?.filter(check=>!check.confirmed);
+  if (openChecks?.length) {
+    badges.push({type:"work-check",label:"확인 필요",className:"badge-pending",
+      description:[...new Set(openChecks.map(check=>check.label))].join(" · ") + " — 실적 상세에서 조치하기를 누르세요."});
+  }
+  if (row.overtimeConflicts?.length) {
+    badges.push({type:"overtime-conflict", label:"중복 확인", className:"badge-rejected",
+      description:"이미 품의한 연장근무와 비교가 필요합니다. 실적 상세에서 조치하기를 누르세요."});
+  }
 
   // 1. 법정휴일
   if (row.entry.section === "legal-holiday") {
@@ -206,11 +217,21 @@ export function findRereadPerformanceRow(
       : !next.employeeCode && Boolean(old.employeeName) && next.employeeName === old.employeeName;
     return personMatches && next.siteName === old.siteName && next.workDate === old.workDate && next.section === old.section;
   };
-  if (before.filter(row => row.fileId === previous.fileId && sameWork(row)).length !== 1) return undefined;
   const sameFile = after.filter(row => row.fileId === previous.fileId);
   const candidates = sameFile.length ? sameFile : after.filter(row =>
     row.sourceFileName === previous.sourceFileName && row.sourceDirectoryType === previous.sourceDirectoryType);
   const matches = candidates.filter(sameWork);
+  if (previous.overtimeConflicts?.length && previous.entry.employeeCode) {
+    // A correction can restore the paid row and leave one new interval for review.
+    // Never select a different new row just because the original row was removed.
+    const open = matches.filter(row => !row.isChangeLocked);
+    if (open.length === 1 && open[0].logicalKey === previous.logicalKey) return open[0];
+    if (open.length === 0 && matches.length === 1 && !matches[0].overtimeConflicts?.length &&
+      previous.overtimeConflicts.some(conflict => conflict.sourceRow === matches[0].entry.sourceRowNumber &&
+        conflict.startTime === matches[0].entry.startTime && conflict.endTime === matches[0].entry.endTime)) return matches[0];
+    return undefined;
+  }
+  if (before.filter(row => row.fileId === previous.fileId && sameWork(row)).length !== 1) return undefined;
   if (matches.length !== 1) return undefined;
   // Legacy rows without an employee number also need the same entry in the original sheet.
   if (!previous.entry.employeeCode && matches[0].logicalKey !== previous.logicalKey) return undefined;

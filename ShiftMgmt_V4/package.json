@@ -38,6 +38,8 @@
   "dependencies": {
     "chokidar": "^5.0.0",
     "exceljs": "^4.4.0",
+    "jszip": "3.10.2",
+    "pdf-lib": "1.17.1",
     "playwright": "^1.58"
   },
   "overrides": {

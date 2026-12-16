@@ -631,7 +631,7 @@ export class HomeScreen {
     const navigate = this.openWorkflow;
     if (navigate) {
       const check = guideButton("월 마감 점검", () =>
-        this.monthClose.open(this.monthContext?.yearMonth, navigate, this.onSessionExpired));
+        this.monthClose.open(this.monthContext?.yearMonth, navigate, this.onSessionExpired,this.session.role));
       check.id = "home-month-close";
       settleCard.querySelector(".progress-card-header")?.append(check);
     }

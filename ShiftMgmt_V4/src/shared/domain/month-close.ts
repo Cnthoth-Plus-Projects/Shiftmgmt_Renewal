@@ -1,7 +1,22 @@
+import type { WorkConfirmation } from "./performance-file";
+import type { AllowanceDocumentFolderSetting, AllowanceDocumentKind } from "./allowance-document";
+
 export type CloseAction = "schedule" | "performance" | "review" | "proposal" | "documents";
 
 export interface CloseIssue {
+  comparison?: import("./performance-file").WorkComparison;
   action: CloseAction;
+  proposalId?: string;
+  reviewKey?: string;
+  reviewMonths?: string[];
+  folderSetting?: AllowanceDocumentFolderSetting;
+  documentProblem?: "folder" | "missing" | "access" | "empty" | "damaged" | "changed" | "legacy" | "limit" | "path";
+  fileName?: string;
+  outputFormat?: import("./allowance-document").AllowanceDocumentExportFormat;
+  documentKind?: AllowanceDocumentKind;
+  printRole?: "original" | "latest";
+  employeeCode?: string;
+  steps?: string[];
   status?: "pending" | "rejected";
   label: string;
   guide: string;
@@ -24,6 +39,14 @@ export interface MonthCloseSite {
   awaitingProposal: number;
   finalized: number;
   documented: number;
+  replacementNotes?: string[];
+  printChecks?: Array<{
+    role: "original" | "latest" | "previous";
+    format: string;
+    printedAt: string;
+    proposalName: string;
+    problems: string[];
+  }>;
   amount: number;
   finalizedAmount: number;
   issues: CloseIssue[];
@@ -34,4 +57,5 @@ export interface MonthCloseCheck {
   checkedAt: string;
   sites: MonthCloseSite[];
   notices: CloseIssue[];
+  reviewHistory?: WorkConfirmation[];
 }

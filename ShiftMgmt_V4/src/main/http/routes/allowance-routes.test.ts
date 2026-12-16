@@ -9,7 +9,10 @@ import { registerAllowanceRoutes } from "./allowance-routes";
 import { ALLOWANCE_CHANNELS } from "./index";
 
 const mocks = vi.hoisted(() => ({
+  cancelWorkConfirmation: vi.fn(() => ({ok:true,data:{reviewer:"검토자",cancelled:{reviewer:"관리자"}}})),
+  confirmWorkWarning: vi.fn(async () => ({ok:true,data:{reviewer:"검토자"}})),
   getMonthCloseCheck: vi.fn(async () => ({sites: [], notices: []})),
+  inspectPrintedDocuments: vi.fn(async () => []),
   openAllowanceDocumentFolder: vi.fn(async () => ({ ok: true, data: null })),
   listAllowanceApprovalHistory: vi.fn(() => []),
   reviewAllowanceCalculations: vi.fn(async () => ({ ok: true, data: { reviewed: true } })),
@@ -26,7 +29,8 @@ const mocks = vi.hoisted(() => ({
   setAllowanceCalculationEarlyPayout: vi.fn(() => ({ ok: true, data: { updated: true } })),
 }));
 
-vi.mock("../../services/month-close-service", () => ({ getMonthCloseCheck: mocks.getMonthCloseCheck }));
+vi.mock("../../services/month-close-service", () => ({ getMonthCloseCheck: mocks.getMonthCloseCheck, confirmWorkWarning:mocks.confirmWorkWarning, cancelWorkConfirmation:mocks.cancelWorkConfirmation,
+  inspectPrintedDocuments:mocks.inspectPrintedDocuments }));
 vi.mock("../../services/allowance-approval-service", () => ({
   listAllowanceApprovalHistory: mocks.listAllowanceApprovalHistory,
   reviewAllowanceCalculations: mocks.reviewAllowanceCalculations,
@@ -121,6 +125,9 @@ type Descriptor = {
 
 const descriptors: Record<string, Descriptor> = {
   "allowance:month-close-check": { args: ["2026-03"], spy: mocks.getMonthCloseCheck, expectedArgs: (env, args) => [args[0], env.dataDir] },
+  "allowance:inspect-printed-documents": { args:["print-1"],spy:mocks.inspectPrintedDocuments,expectedArgs:(_env,args)=>[args[0]] },
+  "allowance:cancel-work-confirmation": { args: [{month:"2026-03",key:"0".repeat(64),confirmationId:"active"}],spy:mocks.cancelWorkConfirmation,expectedArgs:(_env,args)=>[args[0],adminSession] },
+  "allowance:confirm-work-warning": { args: [{month:"2026-03",key:"0".repeat(64)}],spy:mocks.confirmWorkWarning,expectedArgs:(env,args)=>[args[0],adminSession,env.dataDir] },
   "allowance:open-document-folder": { args: [{ exportId: "export-1", documentKind: "proposal" }], spy: mocks.openAllowanceDocumentFolder, expectedArgs: (_e, a) => [a[0], expect.any(Function)] },
   "allowance:run-approved-calculation": { args: [{ performanceFileIds: ["file-1"] }], spy: mocks.runApprovedAllowanceCalculation, expectedArgs: (_e, a) => [a[0]] },
   "allowance:list-results": { args: [], spy: mocks.listApprovedAllowanceCalculationResults, expectedArgs: () => [] },
@@ -139,6 +146,8 @@ const descriptors: Record<string, Descriptor> = {
 
 const activities = {
   "allowance:run-approved-calculation": ["allowance-calculate", "승인 실적 기반 수당 계산"],
+  "allowance:cancel-work-confirmation": ["work-warning-cancel","정상 근무 확인 취소 · 월 마감 점검에서 확인 이력 보기"],
+  "allowance:confirm-work-warning": ["work-warning-confirm","정상 근무 확인 · 월 마감 점검에서 확인 이력 보기"],
   "allowance:set-early-payout": ["allowance-early-payout", "지급일 조정 1건 · 2026-09-25"],
   "allowance:review-calculations": ["allowance-approve", "수당 승인 2건"],
   "allowance:export-documents": ["allowance-export", "품의서/별첨 출력 · Excel"],
@@ -149,28 +158,29 @@ const activities = {
 describe("allowance-routes", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("registers exactly the 15 allowance contracts and manifest flags", () => {
+  it("registers exactly the 18 allowance contracts and manifest flags", () => {
     const env = setup();
     expect(env.registry.getRegisteredChannels().sort()).toEqual([...ALLOWANCE_CHANNELS].sort());
-    expect(ALLOWANCE_CHANNELS).toHaveLength(15);
+    expect(ALLOWANCE_CHANNELS).toHaveLength(18);
     expect(Object.keys(descriptors).sort()).toEqual([...ALLOWANCE_CHANNELS].sort());
     const manifestActivities = CHANNEL_CONTRACTS.filter(
       (contract) => contract.group === "allowance" && contract.recordsActivity,
     ).map((contract) => contract.channel).sort();
     expect(Object.keys(activities).sort()).toEqual(manifestActivities);
-    expect(manifestActivities).toHaveLength(6);
+    expect(manifestActivities).toHaveLength(8);
     const dataDirChannels = CHANNEL_CONTRACTS.filter(
       (contract) => contract.group === "allowance" && contract.usesDataDir,
     ).map((contract) => contract.channel).sort();
     expect(dataDirChannels).toEqual([
       "allowance:approve-proposal",
+      "allowance:confirm-work-warning",
       "allowance:export-documents",
       "allowance:month-close-check",
       "allowance:review-calculations",
     ]);
   });
 
-  it("dispatches all 15 channels with exact service effects, dataDir, and activities", async () => {
+  it("dispatches all 18 channels with exact service effects, dataDir, and activities", async () => {
     for (const channel of ALLOWANCE_CHANNELS) {
       vi.clearAllMocks();
       const env = setup();
@@ -219,6 +229,12 @@ describe("allowance-routes", () => {
     expect(forbidden?.status).toBe(200);
     expect(forbidden?.body).toMatchObject({ ok: false, errorCode: "AUTH_FORBIDDEN" });
     expect(mocks.reviewAllowanceCalculations).not.toHaveBeenCalled();
+    const denied = await dispatch(operator,"allowance:confirm-work-warning",[{month:"2026-03",key:"0".repeat(64)}]);
+    expect(denied?.body).toMatchObject({ok:false,errorCode:"AUTH_FORBIDDEN"});
+    expect(mocks.confirmWorkWarning).not.toHaveBeenCalled();
+    const deniedCancel = await dispatch(operator,"allowance:cancel-work-confirmation",[{month:"2026-03",key:"0".repeat(64),confirmationId:"active"}]);
+    expect(deniedCancel?.body).toMatchObject({ok:false,errorCode:"AUTH_FORBIDDEN"});
+    expect(mocks.cancelWorkConfirmation).not.toHaveBeenCalled();
     expect(operator.accessLogSpy).not.toHaveBeenCalled();
   });
 

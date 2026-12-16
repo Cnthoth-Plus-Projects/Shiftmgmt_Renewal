@@ -58,6 +58,7 @@ export interface AllowanceProposalPreviewSiteSummary {
 }
 
 export interface AllowanceProposalPreview {
+  workChecks?: import("./performance-file").WorkCheck[];
   payoutDate?: string;
   workMonths?: string[];
   payoutFingerprint?: string;

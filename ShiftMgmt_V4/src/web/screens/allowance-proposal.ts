@@ -1,8 +1,9 @@
 import { payoutDates, payoutLabel, workMonthsOf } from "../../shared/domain/allowance-payout";
 import type { AllowanceBridge } from "../../shared/bridge/contracts";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
-import type { AllowanceProposalPreview } from "../../shared/domain/allowance-workflow";
+import type { AllowanceProposalApprovalRecord, AllowanceProposalPreview } from "../../shared/domain/allowance-workflow";
 import { WorkforceDialog } from "./workforce-dialog";
+import { renderWorkChecks } from "./work-confirmation";
 import { mountAllowanceDialog } from "./allowance-actions";
 import {
   createPreviewBinding,
@@ -29,7 +30,7 @@ export class AllowanceProposalManager {
   private isLoadingPreview = false;
   private isSubmitting = false;
 
-  constructor(bridge: AllowanceBridge) {
+  constructor(bridge: AllowanceBridge, private readonly canConfirmWork=false) {
     this.bridge = bridge;
   }
 
@@ -88,7 +89,7 @@ export class AllowanceProposalManager {
     workMonth: string;
     initialTargets: AllowanceCalculationResultRecord[];
     latestAllRowsProvider: () => AllowanceCalculationResultRecord[];
-    onProposalApproved: () => Promise<void>;
+    onProposalApproved: (approval:AllowanceProposalApprovalRecord) => Promise<void>;
     canReview?: boolean;
     payoutDate?: string;
     onAdjust?: () => void;
@@ -107,7 +108,7 @@ export class AllowanceProposalManager {
   public async openProposalModal(
     initialTargets: AllowanceCalculationResultRecord[],
     _getCurrentRows: () => AllowanceCalculationResultRecord[],
-    onSuccess: () => Promise<void>,
+    onSuccess: (approval:AllowanceProposalApprovalRecord) => Promise<void>,
     canReview = true,
     payoutDate?: string,
     onAdjust?: () => void
@@ -155,7 +156,7 @@ export class AllowanceProposalManager {
   private async showProposalDialog(
     preview: AllowanceProposalPreview,
     sourceRows: AllowanceCalculationResultRecord[],
-    onSuccess: () => Promise<void>,
+    onSuccess: (approval:AllowanceProposalApprovalRecord) => Promise<void>,
     canReview: boolean,
     onAdjust?: () => void
   ): Promise<void> {
@@ -243,6 +244,7 @@ export class AllowanceProposalManager {
         contentHtml: `
           <div class="pay-preview"><strong>지급 예정일 ${escapeHtml(payoutDates(preview.rows).join(" · "))}</strong>
           ${onAdjust ? '<button type="button" id="btn-prop-adjust" class="allowance-btn secondary">지급일 조정</button>' : ""}</div>
+          ${preview.workChecks?.length ? '<div class="allowance-alert warning" role="status" id="proposal-work-checks"></div>' : ""}
           ${needsCheck ? `<div class="allowance-alert warning" role="alert">
             <strong>퇴사 예정자의 지급일을 확인하세요</strong>
             ${verifyRetirement.length ? `<p>정규 지급으로 선택된 직원 · ${escapeHtml(verifyRetirement.join(", "))}</p>` : ""}
@@ -271,7 +273,8 @@ export class AllowanceProposalManager {
 
           ${
             !isConsistent
-              ? `<div class="allowance-alert error" role="alert">선택한 계산 ID 수와 미리보기 응답 행 수 또는 합계가 일치하지 않아 결재 승인이 차단되었습니다.</div>`
+              ? `<div class="allowance-alert error" role="alert">대상·금액 또는 정규·조기 지급일이 일치하지 않아 결재할 수 없습니다.
+                <details class="work-review-help"><summary>조치하기</summary><p>취소 후 수당 관리에서 대상을 다시 선택하세요. 지급일 조정에서 개인별 날짜를 확인하고 미리보기를 다시 여세요.</p></details></div>`
               : ""
           }
           ${
@@ -427,7 +430,7 @@ export class AllowanceProposalManager {
                 this.isSubmitting = false;
                 this.dialog.close();
                 if (!this.isDestroyed) {
-                  await onSuccess();
+                  await onSuccess(res.data);
                 }
                 finish();
               } catch (err: unknown) {
@@ -451,6 +454,8 @@ export class AllowanceProposalManager {
         ],
       });
 
+      const workPanel = overlay.querySelector<HTMLElement>("#proposal-work-checks");
+      if (workPanel && preview.workChecks) renderWorkChecks(workPanel,preview.workChecks,this.canConfirmWork);
       overlay.querySelector("#btn-prop-adjust")?.addEventListener("click", () => {
         if (this.isSubmitting) return;
         closeSafe();

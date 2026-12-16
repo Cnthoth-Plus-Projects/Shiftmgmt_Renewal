@@ -333,6 +333,16 @@ describe("allowance-model", () => {
       earlyPayoutSiteSummaries: [],
     };
 
+    it("총액은 같아도 정규·조기 배분이나 지급일이 다르면 미리보기에서 결재할 수 없다", () => {
+      expect(createPreviewBinding({...mockPreview,regularTotalAllowanceAmount:30000,
+        earlyPayoutTotalAllowanceAmount:20000},"xlsx").isPreviewConsistent).toBe(false);
+      expect(createPreviewBinding({...mockPreview,payoutDate:"2026-05-25"},"pdf").isPreviewConsistent).toBe(false);
+      const invalidDate=structuredClone(mockPreview);
+      invalidDate.rows[1].earlyPayoutDate="2026-05-32";
+      expect(createPreviewBinding(invalidDate,"pdf").isPreviewConsistent).toBe(false);
+      expect(createPreviewBinding(mockPreview,"xlsx").isPreviewConsistent).toBe(true);
+    });
+
     it("서명이 비어 있어도 선택하지 않은 동일 건수의 미리보기 ID로 대체할 수 없다", () => {
       const selected = mockPreview.rows.map(row => makeMockRecord({
         id: `selected-${row.calculationId}`, signature: "", status: "approved"

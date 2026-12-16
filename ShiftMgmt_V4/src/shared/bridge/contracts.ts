@@ -1336,7 +1336,7 @@ export interface OperationsBridge {
 }
 
 
-export interface AllowanceDocumentFolderInput { exportId: string; documentKind: AllowanceDocumentKind }
+export interface AllowanceDocumentFolderInput { exportId: string; documentKind: AllowanceDocumentKind; target?: "file" }
 
 export interface AllowanceBridge {
   openAllowanceDocumentFolder: (input: AllowanceDocumentFolderInput) => Promise<BridgeResult<null>>;
@@ -1349,6 +1349,9 @@ export interface AllowanceBridge {
   ) => Promise<BridgeResult<AllowanceCalculationResultRecord>>;
   listCalculationResults: () => Promise<BridgeResult<AllowanceCalculationResultRecord[]>>;
   getMonthCloseCheck: (month: string) => Promise<BridgeResult<import("../domain/month-close").MonthCloseCheck>>;
+  inspectPrintedDocuments: (exportId: string) => Promise<BridgeResult<import("../domain/month-close").CloseIssue[]>>;
+  confirmWorkWarning: (input: {month:string;key:string}) => Promise<BridgeResult<import("../domain/performance-file").WorkConfirmation>>;
+  cancelWorkConfirmation: (input: {month:string;key:string;confirmationId:string}) => Promise<BridgeResult<import("../domain/performance-file").WorkConfirmation>>;
   listCalculationHistory: () => Promise<BridgeResult<AllowanceCalculationResultRecord[]>>;
   setCalculationEarlyPayout: (
     input: AllowanceEarlyPayoutInput

@@ -8,6 +8,7 @@ import type {
   AllowanceProposalPreview
 } from "../../shared/domain/allowance-workflow";
 import { isLegacyUnknownCode } from "../../shared/domain/legacy-identity";
+import { validPreviewPayouts } from "../../shared/domain/allowance-payout";
 import {
   approvalsInProgress,
   listAllowanceCalculationsByIds,
@@ -21,6 +22,11 @@ import { runDatabaseBackupNow } from "./database-backup-service";
 import { getSqliteDatabase, isSqliteStorageReady } from "./sqlite-storage-service";
 
 import { pendingProposalKey } from "./pending-proposal-documents";
+import { overtimeSelectionError } from "./overtime-overlap-service";
+import { approvedWork, comparisonSources, reviewWork } from "./work-check-service";
+import { workConfirmations } from "./close-evidence";
+import { listLatestPerformanceApprovalsByLogicalKey } from "./performance-approval-service";
+import { listStoredEmployees } from "./employee-storage-service";
 
 
 
@@ -93,7 +99,8 @@ export const previewAllowanceProposalApproval = (input: {
 }): BridgeResult<AllowanceProposalPreview> => {
   try {
     const calculationIds = [...new Set(input.calculationIds)];
-    const unresolvedLegacy = listAllowanceCalculationsByIds(calculationIds).some((record) =>
+    const calculations = listAllowanceCalculationsByIds(calculationIds);
+    const unresolvedLegacy = calculations.some((record) =>
       isLegacyUnknownCode(record.employeeCode)
     );
     if (unresolvedLegacy) {
@@ -104,10 +111,14 @@ export const previewAllowanceProposalApproval = (input: {
           "실제 사번이 연결되지 않은 과거 임시 번호(LEGACY-UNKNOWN-...)가 포함되어 있어 품의 승인을 미리 볼 수 없습니다. 관리 > 과거 사번 연결에서 실제 사번을 연결해 주세요."
       };
     }
-    return {
-      ok: true,
-      data: buildAllowanceProposalPreview(input)
-    };
+    const data = buildAllowanceProposalPreview(input);
+    const latest = listLatestPerformanceApprovalsByLogicalKey();
+    const entries = approvedWork(latest,data.workMonths ?? [data.workMonth]);
+    const selected = calculations.flatMap(row => entries.get(row.snapshot.performanceApprovalId) ?? []);
+    const checks = reviewWork(selected,entries.values(),listStoredEmployees({includeDeleted:true}),latest,workConfirmations(),comparisonSources(entries,latest));
+    const workChecks = [...new Set([...checks.values()].flat())];
+    if (workChecks.length) data.workChecks = workChecks;
+    return {ok:true, data};
   } catch (error) {
     return {
       ok: false,
@@ -213,9 +224,14 @@ const persistProposalApprovalResult = (input: {
   const database = getSqliteDatabase();
 
   if (database && isSqliteStorageReady()) {
-    database.exec("BEGIN");
+    database.exec("BEGIN IMMEDIATE");
 
     try {
+      // A second request may have settled another calculation for these hours during output.
+      const conflict = overtimeSelectionError(input.record.previewSnapshot.rows.map(row => ({
+        id:row.calculationId, workDate:row.workDate, workType:row.workType, status:"approved"
+      })));
+      if (conflict) throw new Error(conflict);
       insertProposalApprovalRecord(database, input.record);
       updateProposalApprovedStatusesInDatabase(database, input.calculationIds);
       database.prepare("DELETE FROM app_setting_entries WHERE setting_key = ?").run(pendingProposalKey(input.calculationIds));
@@ -276,6 +292,7 @@ export const approveAllowanceProposal = async (
   if (calculationIds.some(id => approvalsInProgress.has(id))) {
     return { ok: false, errorCode: "ALLOWANCE_PROPOSAL_APPROVAL_FAILED", message: "선택한 수당의 품의를 처리하고 있습니다. 완료 후 이력을 확인해 주세요." };
   }
+  const concurrent = [...approvalsInProgress];
   calculationIds.forEach(id => approvalsInProgress.add(id));
   try {
     if (calculationIds.length === 0) {
@@ -299,6 +316,13 @@ export const approveAllowanceProposal = async (
     }
 
     const previewSnapshot = buildAllowanceProposalPreview({ calculationIds, payoutDate: input.payoutDate });
+    if (!validPreviewPayouts(previewSnapshot)) {
+      throw new Error("정규·조기 지급액 또는 지급일이 다릅니다. 지급일 조정에서 날짜를 확인한 뒤 다시 미리보기 하세요.");
+    }
+    if (concurrent.length) {
+      const conflict = overtimeSelectionError(listAllowanceCalculationsByIds([...concurrent, ...calculationIds]));
+      if (conflict) throw new Error("다른 품의가 진행 중입니다. 완료 후 이력을 확인하세요. " + conflict);
+    }
     if ((input.payoutDate || input.payoutFingerprint) && input.payoutFingerprint !== previewSnapshot.payoutFingerprint) {
       throw new Error("지급일 또는 품의 대상이 변경되었습니다. 다시 미리보기 하세요.");
     }

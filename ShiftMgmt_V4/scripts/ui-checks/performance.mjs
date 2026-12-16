@@ -618,7 +618,65 @@ async function run() {
     const reapproved=[...await rows(),...await rows('approved')].find(row=>row.fileId===id&&row.entryId===r.entryId);assert.ok(reapproved);await select(reapproved);await page.locator('#btn-perf-history').click();await page.locator('.perf-cancel-event').waitFor();assert.ok((await page.locator('.perf-cancellation-history').innerText()).includes('현재 유효한 계산:'));await page.screenshot({path:path.join(capturesDir,'cancellation-after-reapproval.png')});await page.keyboard.press('Escape');
     return {file:id,explicitWholeFileReturn:true,w07:{oldRate:rawOriginal.hourlyRate,newRate,workDate:rawOriginal.workDate,result:returned.wageReapplication,cancelPreserved:true,duplicatePostsBlocked:true,sourceFieldsPreserved:true,onlyOwnActiveHistoryRemoved:true,cancellationArchivePreserved:true,historyReadRetry:true,closedHistoryIgnoresLateResponse:true,noAutomaticApproval:true,reapprovalUsesCurrentRate:true}};
   });
-  await step('S16',async()=>{const all=[...await rows(),...await rows('approved')],locked=all.find(r=>r.isChangeLocked);assert.ok(locked);const n=await count();for(const [method,input]of [['approvePendingFile',{fileId:locked.fileId,entryId:locked.entryId}],['returnApprovedFileToPending',{fileId:locked.fileId,reason:'품의 잠금 검증'}],['hideApprovedRow',{approvalId:locked.latestApprovalId}]]){const res=await api(method,input);assert.equal(res.ok,false);negativeEvidence[method]=res.errorCode;}assert.equal(await count(),n);neg('N07',{lockedOperationsBlocked:true});const r=(await rows('approved')).find(r=>r.approvalStatus==='approved'&&!r.isChangeLocked);assert.ok(r);await select(r);const detail=take(await api('getPerformanceFileDetail',{fileId:r.fileId}));assert.ok(underTemp(detail.filePath));const away=detail.filePath+'.ui05-test-away';fs.renameSync(detail.filePath,away);try{await page.locator('#btn-perf-open-file').click();await page.locator('#btn-notice-confirm').waitFor();assert.ok((await page.locator('.perf-dialog-content').innerText()).includes('파일'));await page.locator('#btn-notice-confirm').click();neg('N10',{missingSourceReported:true});}finally{fs.renameSync(away,detail.filePath);}const calcBefore=await count();assert.ok(await page.locator('#btn-perf-hide-row').isDisabled());const denied=await api('hideApprovedRow',{approvalId:r.latestApprovalId});assert.equal(denied.errorCode,'PERFORMANCE_ALLOWANCE_HISTORY_EXISTS');assert.equal(await count(),calcBefore);assert.ok(fs.existsSync(detail.filePath));return {blocked:'Existing API blocks hiding calculated approvals.',code:denied.errorCode};});
+  await step('S16',async()=>{
+    const pending=await rows(), archived=await rows('approved');
+    const locked=[...pending,...archived].find(row=>row.isChangeLocked);
+    assert.ok(locked?.latestApprovalId && locked.entry.appliedPolicies?.fingerprint,'S16 needs a settled approval with current policies');
+    const calculations=async()=>take(await api('listCalculationResults'));
+    const before=await calculations();
+    assert.ok(before.some(c=>c.snapshot.performanceApprovalId===locked.latestApprovalId && c.status==='proposal-approved'));
+    const history=take(await api('listApprovalHistory'));
+    const expectDenied=async(method,input,code,reason)=>{
+      const result=await api(method,input);
+      assert.equal(result.ok,false,method);
+      assert.equal(result.errorCode,code,method);
+      assert.match(result.message,reason,method);
+      negativeEvidence[method]=result.errorCode;
+    };
+    await expectDenied('approvePendingFile',{
+      fileId:locked.fileId,entryId:locked.entryId,expectedPolicyFingerprint:locked.entry.appliedPolicies.fingerprint
+    },'PERFORMANCE_APPROVAL_BLOCKED',/품의/);
+    // A partially approved file still in the inbox hits the archive guard first.
+    const inArchive=locked.sourceDirectoryType==='approved';
+    await expectDenied('returnApprovedFileToPending',{fileId:locked.fileId,reason:'품의 잠금 검증'},
+      'PERFORMANCE_RETURN_TO_PENDING_BLOCKED',inArchive ? /품의/ : /승인완료 상태/);
+    await expectDenied('hideApprovedRow',{approvalId:locked.latestApprovalId},
+      inArchive ? 'PERFORMANCE_ALLOWANCE_HISTORY_EXISTS' : 'PERFORMANCE_APPROVED_ARCHIVE_REQUIRED',
+      inArchive ? /품의/ : /보관본/);
+    assert.deepEqual(await calculations(),before);
+    neg('N07',{lockedOperationsBlocked:true,sourceDirectoryType:locked.sourceDirectoryType});
+
+    const r=archived.find(row=>row.approvalStatus==='approved' && !row.isChangeLocked &&
+      before.some(c=>c.snapshot.performanceApprovalId===row.latestApprovalId));
+    assert.ok(r,'S16 needs a calculated row in an approved archive');
+    await select(r);
+    const detail=take(await api('getPerformanceFileDetail',{fileId:r.fileId}));
+    const away=detail.filePath+'.ui05-test-away';
+    assert.ok(underTemp(fs.realpathSync(detail.filePath)) && !fs.existsSync(away));
+    const fileHash=()=>crypto.createHash('sha256').update(fs.readFileSync(detail.filePath)).digest('hex');
+    const original=fileHash();
+    fs.renameSync(detail.filePath,away);
+    try{
+      await page.locator('#btn-perf-open-file').click();
+      await page.locator('#btn-notice-confirm').waitFor();
+      assert.ok((await page.locator('.perf-dialog-content').innerText()).includes('파일'));
+      await page.locator('#btn-notice-confirm').click();
+      neg('N10',{missingSourceReported:true});
+    }finally{
+      fs.renameSync(away,detail.filePath);
+    }
+    const hide=page.locator('#btn-perf-hide-row');
+    assert.ok(await hide.isVisible() && await hide.isDisabled());
+    const denied=await api('hideApprovedRow',{approvalId:r.latestApprovalId});
+    assert.equal(denied.ok,false);
+    assert.equal(denied.errorCode,'PERFORMANCE_ALLOWANCE_HISTORY_EXISTS');
+    assert.ok((await rows('approved')).some(row=>row.latestApprovalId===r.latestApprovalId && row.approvalStatus==='approved'));
+    assert.deepEqual(await calculations(),before);
+    assert.deepEqual(take(await api('listApprovalHistory')),history);
+    assert.equal(fileHash(),original);
+    return {verified:true,expectedRejection:true,code:denied.errorCode,
+      originalRestored:true,calculationsUnchanged:true,approvalHistoryUnchanged:true};
+  });
   await step('S17',async()=>{const r=(await rows()).find(r=>r.canApprove);assert.ok(r);const results=[];for(const role of ['operator','planner']){const password='Ui05!'+crypto.randomUUID()+'a7',loginId='ui05-'+role;take(await api('saveOperationUser',{loginId,displayName:'시험 '+role,role,status:'active',password}));take(await api('signOut'));await performLogin(loginId,password);await open();await page.locator("#btn-perf-intake-status").click();await page.getByRole("button",{name:"폴더 위치 요청문 복사"}).click();assert.equal(await page.getByLabel("실적 대기 폴더 경로").count(),0);await page.locator("#btn-intake-ok").click();await select(r);assert.ok(await page.locator('#btn-perf-approve').isDisabled());const before=await count(),res=await api('approvePendingFile',{fileId:r.fileId,entryId:r.entryId});assert.equal(res.errorCode,'AUTH_FORBIDDEN');assert.equal(await count(),before);results.push({role,code:res.errorCode});take(await api('signOut'));await performLogin(adminCreds.loginId,adminPassword);await open();}neg('N01',results);});
   await step('S18',async()=>{const r=(await rows()).find(r=>r.canApprove);await select(r);await page.locator('#btn-perf-approve').click();await page.evaluate(()=>document.querySelector('button[data-id="workforce"]').click());await page.locator('#workforce-root').waitFor();assert.equal(await page.locator('.perf-modal-backdrop').count(),0);await open();await select(r);await page.evaluate(()=>{const fn=window.appBridge.getPerformanceComparison.bind(window.appBridge);window.appBridge.getPerformanceComparison=async p=>{const result=await fn(p);await new Promise(resolve=>window.__releaseCompare=resolve);return result;};});await page.locator('#btn-perf-compare').click();await page.waitForFunction(()=>typeof window.__releaseCompare==='function');await page.evaluate(()=>document.querySelector('button[data-id="workforce"]').click());await page.evaluate(()=>window.__releaseCompare());await page.locator('#workforce-root').waitFor();assert.equal(await page.locator('.perf-modal-backdrop').count(),0);await page.reload();await page.locator('.btn-logout').waitFor();await open();take(await api('signOut'));await page.locator('#btn-perf-query').click();await page.locator('#login-id').waitFor();await performLogin(adminCreds.loginId,adminPassword);await open();neg('N11',{actionClosed:true,lateComparisonIgnored:true,expiredSessionLoggedOut:true});});
   await step('S19',async()=>{await page.locator('#btn-perf-intake-status').click();for(let i=0;i<5;i++)await page.keyboard.press('Tab');await page.keyboard.press('Escape');assert.equal(await page.locator('.perf-modal-backdrop').count(),0);const pool=(await rows()).find(r=>r.approvalStatus==='non-payable');assert.ok(pool);const before=await count(),res=await api('approvePendingFile',{fileId:pool.fileId,entryId:pool.entryId});assert.equal(res.ok,false);assert.equal(await count(),before);neg('N08',{excludedPoolCode:res.errorCode});const settings=take(await api('getAppSettings')),bad=path.join(settings.pendingDir,'2026_05_잘못된원본.xlsx');assert.ok(underTemp(bad));fs.writeFileSync(bad,'not an Excel workbook');const snapshot=take(await api('listPerformanceOverview',{scheduleMonth:'2026-05',forceReparse:true}));assert.ok(snapshot.syncIssues.some(i=>i.fileName==='2026_05_잘못된원본.xlsx'));const signatures=take(await api('listCalculationResults')).map(c=>c.signature);assert.equal(new Set(signatures).size,signatures.length);await refresh();await page.locator('#btn-perf-intake-status').click();assert.ok((await page.locator('.perf-intake-issues').innerText()).includes('2026_05_잘못된원본.xlsx'));await page.keyboard.press('Escape');neg('N09',{invalidWorkbookReported:true,uniquePaidSignatures:signatures.length});const f=fixtureResult.createdExcelFiles.find(f=>fs.existsSync(f.filePath));assert.ok(f&&underTemp(f.filePath));const book=new ExcelJS.Workbook();await book.xlsx.readFile(f.filePath);book.worksheets[0].getCell('BH35').value='<img src=x onerror="window.__ui05Xss=1">';await book.xlsx.writeFile(f.filePath);await refresh();await page.locator('#perf-filter-search').fill('<img');await refresh();const text=await page.locator('#perf-table-container').innerText();assert.ok(text.includes('<img'));assert.equal(await page.locator('#perf-table-container img').count(),0);assert.equal(await page.evaluate(()=>window.__ui05Xss),undefined);neg('N12',{literalMarkup:true,execution:false});await clear();});

@@ -29,6 +29,8 @@ import {
   listPerformanceApprovalHistory
 } from "./performance-approval-service";
 import { paidOvertimeConflict, resolvePerformanceEntryApprovalState } from "./performance-approval-resolution-service";
+import { checkSettledOvertime } from "./overtime-overlap-service";
+import { describeOvertimeConflict } from "../../shared/domain/overtime-overlap";
 import { createPerformanceApprovalSnapshot } from "./performance-approval-snapshot-service";
 import {
   archiveApprovedPerformanceFile,
@@ -476,6 +478,9 @@ export const approvePerformanceFile = async (
     );
   }
 
+  const overlap = checkSettledOvertime([entry])(entry)[0];
+  if (overlap) return buildApprovalBlockedResult(describeOvertimeConflict(overlap) + " 실적 상세에서 ‘조치하기’를 누르세요.");
+
   // A failed source refresh can retain an old positive cached/manual wage. An explicit void still
   // blocks a new approval; approved snapshots are never retroactively rewritten by this guard.
   const wageEmployee = listStoredEmployees({ includeDeleted: true, includeHistoricalAssignments: true }).find(e => e.employeeCode === entry.employeeCode);
@@ -647,6 +652,7 @@ export const finalizeReapprovedPerformanceFile = async (
   }
 
   const missingApprovalEntries: string[] = [];
+  const findOverlap = checkSettledOvertime(eligibleEntries);
   for (const entry of eligibleEntries) {
     const latestApproval = getLatestPerformanceApprovalByLogicalKey(entry.logicalKey);
 
@@ -655,6 +661,9 @@ export const finalizeReapprovedPerformanceFile = async (
       if (conflict) return buildFinalizeBlockedResult(conflict);
       continue;
     }
+
+    const overlap = findOverlap(entry)[0];
+    if (overlap) return buildFinalizeBlockedResult(describeOvertimeConflict(overlap));
 
     if (
       latestApproval?.decision === "approved" &&

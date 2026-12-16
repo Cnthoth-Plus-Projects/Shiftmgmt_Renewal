@@ -126,6 +126,7 @@ export class PerformanceScreen {
     this.openWorkflow = options.onOpenWorkflow;
     if (this.guide) this.filter.scheduleMonth = this.guide.month;
     if (this.guide?.siteName) this.filter.siteName = this.guide.siteName;
+    if (this.guide?.employeeCode) this.filter.searchQuery = this.guide.employeeCode;
     if (this.guide?.status) this.filter.statusFilter = this.guide.status;
     this.draftFilter = { ...this.filter };
     this.onQueryStatus = options.onQueryStatus;
@@ -175,6 +176,19 @@ export class PerformanceScreen {
     });
 
     this.detailPanel = new PerformanceDetailPanel(detailEl, {
+      onWorkConfirmed:entry=>{
+        // Refresh both sides of the pair in the current result only. No background search.
+        for (const row of new Set([...this.allRows,...this.fileRows])) {
+          for (const check of row.workChecks ?? []) {
+            if (check.reviewKey!==entry.key) continue;
+            check.confirmed=entry.cancelled ? undefined : entry;
+            row.entry.alerts=row.entry.alerts.filter(a=>a.severity!=="warning" || a.message!==check.guide);
+            if (entry.cancelled) row.entry.alerts.push({severity:"warning",message:check.guide});
+          }
+        }
+        this.applyFilterAndRender(true);
+        this.container.querySelector<HTMLElement>("#perf-work-checks summary")?.focus();
+      },
       onOpenGuide: row => this.writingGuide.open(row.entry.section === "legal-holiday" ? "holiday" : row.entry.section),
       onApprove: row => this.handleApprove(row),
       onCompare: row => this.handleCompare(row),
@@ -720,6 +734,15 @@ export class PerformanceScreen {
     this.selectionMessage = row ? `${row.sourceFileName}에서 ${row.entry.employeeName} · ${row.entry.workDate} 실적을 다시 읽었습니다. 시간과 금액을 확인하세요.`
       : `${previous.sourceFileName}에서 수정 전과 같은 실적을 확인하지 못했습니다. 접수 현황에서 원본 파일을 찾아 이름과 근무일을 확인하세요.`;
     this.unmatchedCorrection = !row;
+    if (previous.overtimeConflicts?.length) {
+      this.selectionMessage = !row
+        ? `${previous.entry.employeeName} · ${previous.entry.workDate} 실적을 다시 읽었습니다. 목록에서 수정한 시간과 행을 직접 선택하세요. 중복 행만 지웠다면 기존 품의는 다시 승인하지 않아도 됩니다.`
+        : row.overtimeConflicts?.length
+        ? "아직 기존 품의와 대조할 시간이 있습니다. 실적 상세의 ‘조치하기’를 확인하세요."
+        : row.isChangeLocked
+        ? "기존 품의 행을 확인했습니다. 이 근무는 다시 승인하지 않아도 됩니다."
+        : `${row.entry.employeeName} · ${row.entry.sourceRowNumber}행은 기존 품의와 겹치지 않습니다. 근무시간을 확인하세요.`;
+    }
     if (row) this.showFileRow(row);
     else { this.selectedRowId = null; this.applyFilterAndRender(true); }
     this.renderGuide();

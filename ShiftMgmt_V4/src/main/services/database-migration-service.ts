@@ -5,6 +5,7 @@ import {
 } from "../../shared/domain/legacy-identity";
 import { buildImportedEmployeeHireDateReview } from "./employee-hire-date-review";
 import { PATTERN_PRESETS_SETTING_KEY } from "../../shared/bridge/pattern-presets";
+import { isCloseEvidence } from "./close-evidence";
 import crypto, { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -457,6 +458,9 @@ const buildFinalAppSettingRows = (input: {
   }
 
   const patternPresets = sourceSettingMap.get(PATTERN_PRESETS_SETTING_KEY);
+  for (const [key,value] of sourceSettingMap) {
+    if (isCloseEvidence(key)) finalRows.push({setting_key:key,value,updated_at:input.nowIso});
+  }
   if (patternPresets !== undefined) finalRows.push({setting_key:PATTERN_PRESETS_SETTING_KEY,value:patternPresets,updated_at:input.nowIso});
   const legacyIdentities = sourceSettingMap.get(LEGACY_IDENTITY_SETTING_KEY);
   if (legacyIdentities !== undefined) finalRows.push({ setting_key: LEGACY_IDENTITY_SETTING_KEY, value: legacyIdentities, updated_at: input.nowIso });

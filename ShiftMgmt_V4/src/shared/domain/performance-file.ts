@@ -1,4 +1,5 @@
 import type { AllowanceCalculationResultRecord } from "./allowance-service";
+import type { OvertimeConflict } from "./overtime-overlap";
 import type { EmployeeRank } from "./employee-rank";
 import type { ApprovalStatus, PerformanceFileStatus, WorkType } from "./model";
 import type { SchedulePlanTemplateVariant } from "./schedule-plan";
@@ -459,7 +460,53 @@ export interface PerformanceFileDetail extends PerformanceFileMetadataRecord {
   latestApproval: PerformanceApprovalRecord | null;
 }
 
+export interface WorkConfirmation {
+  key: string;
+  /** Older backups identify a confirmation by its original timestamp. */
+  confirmationId?: string;
+  months: string[];
+  label: string;
+  guide: string;
+  reviewerId: string;
+  reviewer: string;
+  confirmedAt: string;
+  cancelled?: { reviewerId: string; reviewer: string; at: string };
+}
+
+export interface WorkComparisonLine {
+  workDate: string;
+  site: string;
+  type: string;
+  row: number;
+  start: number; // Absolute calendar minutes, including overnight shifts.
+  end: number;
+  minutes: number;
+  breakMinutes: number;
+  fileId?: string;
+  fileName?: string;
+  amount?: number;
+  selected: boolean;
+}
+
+export interface WorkComparison {
+  day: string;
+  person: string;
+  lines: WorkComparisonLine[];
+}
+
+export interface WorkCheck {
+  comparison?: WorkComparison;
+  reviewKey?: string;
+  reviewMonths?: string[];
+  confirmed?: WorkConfirmation;
+  label: string;
+  guide: string;
+  steps: string[];
+}
+
 export interface PerformanceOverviewRow {
+  workChecks?: WorkCheck[];
+  overtimeConflicts?: OvertimeConflict[];
   rowId: string;
   fileId: string;
   entryId: string;
