@@ -2,7 +2,7 @@ import { createEntryRange } from "../../shared/domain/overtime-overlap";
 import { resolveWageRateForDate } from "../../shared/domain/wage-rate";
 import { assignmentEmploymentBounds, isManagedEmployeeEmployedOnDate } from "../../shared/domain/employee-employment";
 import path from "node:path";
-import { isNumberedNocVacancy } from "../../shared/domain/noc-roster";
+import { isNumberedNocVacancy, isPangyoNoc } from "../../shared/domain/noc-roster";
 import ExcelJS from "exceljs";
 
 import {
@@ -152,6 +152,7 @@ interface ResolvedScheduleContext {
 }
 
 interface RowParseContext {
+  workerMarkers: ReturnType<typeof createWorkerMarkers>;
   fileId: string;
   scheduleMonth: string;
   scheduleKey: string;
@@ -208,15 +209,20 @@ const isEmptyMarker = (value: string | undefined | null) =>
 const isVirtualOriginalWorker = (value: string | undefined | null) =>
   normalizeLookupKey(value) === normalizeLookupKey(VIRTUAL_ORIGINAL_WORKER_NAME);
 
-const isNoneActualWorker = (value: string | undefined | null) =>
-  normalizeLookupKey(value) === NONE_ACTUAL_WORKER_KEY || isNumberedNocVacancy(value);
-
-const isRealEmployeeCell = (value: string | undefined | null) =>
-  normalizeText(value).length > 0 &&
-  !isEmptyMarker(value) &&
-  !isNoneActualWorker(value) &&
-  !isVirtualOriginalWorker(value) &&
-  !isBpDisplayName(value);
+// 판교NOC 전용 양식만 번호 빈자리를 None으로 읽는다. 일반 양식의 과거 근무분은
+// 변경후 우선 정책의 적용일과 기존 사번 누락 경고를 그대로 유지한다.
+const createWorkerMarkers = (numberedVacancies: boolean) => {
+  const isNoneActualWorker = (value: string | undefined | null) =>
+    normalizeLookupKey(value) === NONE_ACTUAL_WORKER_KEY ||
+    (numberedVacancies && isNumberedNocVacancy(value));
+  const isRealEmployeeCell = (value: string | undefined | null) =>
+    normalizeText(value).length > 0 &&
+    !isEmptyMarker(value) &&
+    !isNoneActualWorker(value) &&
+    !isVirtualOriginalWorker(value) &&
+    !isBpDisplayName(value);
+  return { isNoneActualWorker, isRealEmployeeCell };
+};
 
 const isExcludedReturnedPerformanceEmployeeName = (
   value: string | undefined | null,
@@ -641,7 +647,8 @@ const createHolidayCancellations = (
   worksheet: ExcelJS.Worksheet,
   layout: SchedulePlanTemplateLayout,
   sectionLayout: SectionTableLayout,
-  holidays: Set<string>
+  holidays: Set<string>,
+  { isNoneActualWorker, isRealEmployeeCell }: RowParseContext["workerMarkers"]
 ) => {
   const cancellationsByDate = new Map<string, HolidaySlotCancellations>();
 
@@ -1268,7 +1275,8 @@ const buildHolidayEntries = (
   unmatched: Map<string, string>
 ) => {
   const entries: PerformanceEntryRecord[] = [];
-  const cancellations = createHolidayCancellations(worksheet, layout, sectionLayout, holidays);
+  const { isNoneActualWorker, isRealEmployeeCell } = context.workerMarkers;
+  const cancellations = createHolidayCancellations(worksheet, layout, sectionLayout, holidays, context.workerMarkers);
 
   layout.rescheduleDateCells.forEach((dateAddress, rowIndex) => {
     const rowNumber = Number(dateAddress.match(/\d+$/)?.[0] ?? 0);
@@ -1514,6 +1522,7 @@ const buildSubstituteEntries = (
   warnings: string[]
 ) => {
   const entries: PerformanceEntryRecord[] = [];
+  const { isNoneActualWorker } = context.workerMarkers;
 
   for (let rowNumber = sectionLayout.startRow; rowNumber <= sectionLayout.endRow; rowNumber += 1) {
     const workDate = normalizeDateText(
@@ -1698,7 +1707,7 @@ const buildOvertimeEntries = (
     const workDate = dateParts ? `${dateParts[1]}-${dateParts[2].padStart(2, "0")}-${dateParts[3].padStart(2, "0")}` : "";
     const employeeName = getRowText(worksheet, rowNumber, sectionLayout.workerColumns ?? []);
 
-    if (isNoneActualWorker(employeeName)) return;
+    if (context.workerMarkers.isNoneActualWorker(employeeName)) return;
     if (!isValidDateString(workDate) || !employeeName) {
       const hasClock = [sectionLayout.startHourColumn, sectionLayout.endHourColumn]
         .some(column => column && normalizeCellText(row.getCell(column).value) !== "");
@@ -2038,6 +2047,7 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
   const resolvedSiteName = scheduleContext.schedule?.siteName ?? identity.siteName;
   const scheduleKey = `${identity.scheduleMonth}:${normalizeLookupKey(resolvedSiteName)}`;
   const context: RowParseContext = {
+    workerMarkers: createWorkerMarkers(layout.variant === "sample2" && isPangyoNoc(resolvedSiteName)),
     fileId: input.fileId,
     scheduleMonth: identity.scheduleMonth,
     scheduleKey,

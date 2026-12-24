@@ -92,6 +92,34 @@ const createAssignedEmployee = (input: {
 };
 
 describe("schedule-plan-export-service", () => {
+  it.each([
+    ["판교NOC", 1],
+    ["일반 근무지", 0]
+  ] as const)("변경후 우선 적용일 전 2번 양식의 번호 빈자리와 변경후 근무자 · %s", async (siteName, expected) => {
+    initializeSqliteStorage({ dbPath: path.resolve(process.cwd(), "artifacts", "tests", "schedule-plan-export.test.sqlite") });
+    const site = listStoredSites().find(row => row.name === "보라매DC")!;
+    const pattern = listStoredShiftPatterns(site.id)[0]!;
+    const worker = createAssignedEmployee({employeeCode:"NUM-01",name:"검증인",siteId:site.id,shiftGroup:"A조"});
+    getSqliteDatabase()!.prepare("UPDATE sites SET name = ? WHERE id = ?").run(siteName,site.id);
+    const workDate = "2026-03-01";
+    const schedule = saveStoredMonthlySchedule({
+      siteId:site.id, patternId:pattern.id, scheduleMonth:"2026-03", generatedBy:"admin",
+      templateVersionId:NOC_TEMPLATE, items:[{employeeCode:worker.employeeCode,teamLabel:"A조",workDate,
+        dutyCode:"D",startTime:"09:00",endTime:"18:00",breakMinutes:60}]
+    });
+    const exported = await exportMonthlySchedulePlan({scheduleId:schedule.id,userDataPath:process.cwd(),outputDir:testOutputDir});
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.readFile(exported!.outputPath);
+    const sheet = book.getWorksheet("교대 근무 계획표")!;
+    sheet.getCell("Z12").value = "None_A3";
+    sheet.getCell("AP12").value = worker.name;
+    sheet.getCell("AA12").value = "None_B2";
+    await book.xlsx.writeFile(exported!.outputPath);
+    const parsed = await parseReturnedSchedulePerformanceFile({filePath:exported!.outputPath,fileId:"numbered-vacancy"});
+    expect(parsed.templateVariant).toBe("sample2");
+    expect(parsed.entries.map(row => row.employeeCode)).toEqual(expected ? [worker.employeeCode] : []);
+    if (expected) expect(parsed.entries[0]).toMatchObject({workDate,totalWorkMinutes:480,section:"legal-holiday"});
+  });
   it.each([3, 10])("기존 판교NOC 주간 %i명은 원래 양식을 유지하고 초과하면 동의한 사본만 2번으로 출력한다", async count => {
     initializeSqliteStorage({ dbPath: path.resolve(process.cwd(), "artifacts", "tests", "schedule-plan-export.test.sqlite") });
     const site = listStoredSites().find(row => row.name === "보라매DC")!;
