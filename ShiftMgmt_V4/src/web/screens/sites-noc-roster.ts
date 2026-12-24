@@ -127,7 +127,10 @@ export class NocRosterEditor {
       const warning = el("p","초기화하고 저장하면 다시 편성하기 전까지 판교NOC의 새 근무표를 만들 수 없습니다. 이미 저장한 근무표는 유지됩니다.","sites-editor-alert");
       warning.hidden = true;
       warning.setAttribute("role","alert");
-      disable.onchange = () => { warning.hidden = !disable.checked; };
+      disable.onchange = () => {
+        warning.hidden = !disable.checked;
+        if (disable.checked) warning.scrollIntoView({ block: "nearest" });
+      };
       content.append(toggle,warning);
     }
     this.dialog.open({id:"sites-noc-dialog",title:"판교NOC 조 편성",width:"1040px",content,buttons:[

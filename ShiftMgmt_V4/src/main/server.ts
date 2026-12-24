@@ -441,6 +441,13 @@ export function startServer(options: StartServerOptions = {}): Server {
 
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
+        // Chrome이 미리 열고 요청을 보내지 않은 연결은 HTTP의 유휴 연결 정리에서 빠진다.
+        // 새 접속을 막은 뒤, 이미 받은 요청과 전송 중인 응답은 끝까지 처리한다.
+        if (signal === "logout") {
+          for (const socket of openSockets) {
+            if (socket.bytesRead === 0) socket.destroy();
+          }
+        }
       });
 
       await runtime.shutdownOnce();

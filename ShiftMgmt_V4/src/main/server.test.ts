@@ -1,6 +1,7 @@
 // 서버 검문 규칙 시험(지시서 §6 1~8).
 // 서버는 port 0 으로 띄우고, Host 허용 목록은 실제로 배정된 포트를 기준으로 만들어진다.
 import http from "node:http";
+import { once } from "node:events";
 import { createConnection } from "node:net";
 import path from "node:path";
 import { readFileSync } from "node:fs";
@@ -9,6 +10,7 @@ import type { Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createServer, startServer } from "./server";
+import { AppRuntime } from "./runtime";
 import type { SessionManager } from "./http/session";
 
 const repoRoot = process.cwd();
@@ -152,6 +154,38 @@ afterAll(async () => {
 });
 
 describe("창구 서버", () => {
+  it("로그아웃 시 브라우저의 빈 사전 연결을 정리하고 진행 중인 응답은 끝까지 전달한다", async () => {
+    const exit = vi.fn();
+    const dataDir = path.join(repoRoot, "artifacts", "tests", "logout-connections");
+    const runtime = new AppRuntime({
+      dataDir, version: versionText,
+      storageServices: {
+        initializeSqliteStorage: vi.fn(), repairStoredOvertimePerformanceData: vi.fn(),
+        restartDatabaseBackupRuntime: vi.fn(), stopDatabaseBackupRuntime: vi.fn(),
+        restartFileWatchRuntime: async () => {}, closeFileWatchRuntime: async () => {},
+        recoverPerformanceDataOnStartup: async () => {}, closeSqliteStorage: vi.fn()
+      }
+    });
+    const app = startServer({ port: 0, dataDir, runtime, exit, log: () => {} });
+    await once(app, "listening");
+    const actualPort = (app.address() as AddressInfo).port;
+    const accepted = once(app, "connection");
+    const idle = createConnection({ host: "127.0.0.1", port: actualPort });
+    try {
+      await Promise.all([accepted, once(idle, "connect")]);
+      app.once("request", () => app.emit("request-local-exit"));
+      const response = await requestBuffer({ path: "/api/health", headers: { Connection: "close" } }, actualPort);
+      expect(response.status).toBe(200);
+      expect(JSON.parse(response.body.toString("utf8")).data.version).toBe(versionText);
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0), { timeout: 2000 });
+      expect(exit).toHaveBeenCalledTimes(1);
+    } finally {
+      idle.destroy();
+      if (app.listening) app.close();
+      await runtime.shutdownOnce();
+    }
+  });
+
   it("1. 127.0.0.1 에만 귀를 연다(운영 경로 startServer 를 실제로 태운다)", async () => {
     // 위쪽 시험용 서버는 이 파일이 직접 listen 한 것이라 **운영 바인딩을 보증하지 못한다**
     // (server.ts 의 listen 을 0.0.0.0 으로 바꿔도 빨간불이 되지 않았다 — Codex ⑥ 지적).
