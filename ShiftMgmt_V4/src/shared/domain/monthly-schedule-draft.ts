@@ -1,3 +1,4 @@
+import { generateNocRoster } from "./noc-roster";
 import { isManagedEmployeeEmployedOnDate } from "./employee-employment";
 import { holidayCategory, resolveHolidayStep, getPatternDutyCodes } from "./holiday-pattern";
 import { resolveDateScheduleExceptions } from "./schedule-exceptions";
@@ -32,6 +33,7 @@ export interface MonthlyScheduleDraftItem
 
 export interface MonthlyScheduleDraftIssue {
   code:
+    | "noc-roster"
     | "empty-pattern"
     | "empty-employee-pool"
     | "missing-shift-group"
@@ -389,9 +391,19 @@ const isEmployeeAvailableOnWorkDate = (employee: EmployeeRecord, workDate: strin
   return true;
 };
 
+function nocDraft(input:MonthlyScheduleDraftInput) {
+  return generateNocRoster(input.pattern.holidayPolicy!.nocRoster!, enumerateMonthDates(input.scheduleMonth),
+    input.employees, input.publicHolidayDates ?? EMPTY_PUBLIC_HOLIDAY_SET,
+    input.pattern.holidayPolicy?.dateExceptions, (person,day) =>
+      (!person.currentAssignmentStartDate || person.currentAssignmentStartDate<=day) &&
+      isEmployeeAvailableOnWorkDate(person,day));
+}
+
 export const getMonthlyScheduleDraftIssues = (
   input: MonthlyScheduleDraftInput
 ): MonthlyScheduleDraftIssue[] => {
+  if (input.pattern.holidayPolicy?.nocRoster)
+    return nocDraft(input).errors.map(message => ({code:"noc-roster",message}));
   const issues: MonthlyScheduleDraftIssue[] = [];
   const cycles = getPatternCycles(input.pattern);
   const teamCycleContextMap = buildTeamCycleContextMap(input.pattern);
@@ -455,6 +467,10 @@ export const getMonthlyScheduleDraftIssues = (
 export const buildMonthlyScheduleDraft = (
   input: MonthlyScheduleDraftInput
 ): MonthlyScheduleDraftItem[] => {
+  if (input.pattern.holidayPolicy?.nocRoster) {
+    const {items,errors} = nocDraft(input);
+    return errors.length ? [] : items;
+  }
   if (getMonthlyScheduleDraftIssues(input).length > 0) {
     return [];
   }

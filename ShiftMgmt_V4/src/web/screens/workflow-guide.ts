@@ -7,14 +7,19 @@ export interface ScheduleTarget {
   fromHome?: boolean;
 }
 
-export type PreparationIssue = "pattern" | "assignments" | "new-site";
+export type PreparationIssue = "pattern" | "assignments" | "new-site" | "noc";
+export interface HolidayImportTarget {
+  year: number;
+  returnTo?: ScheduleTarget;
+}
 export type WorkflowFolderSetting = "scheduleExportDir" | AllowanceDocumentFolderSetting;
 export type WorkflowTarget =
   | { menu: "home"; scheduleSelection?: Pick<ScheduleTarget, "siteId" | "month"> }
   | { menu: "schedule-create"; target: ScheduleTarget }
   | { menu: "sites"; target: ScheduleTarget; issue: PreparationIssue }
   | { menu: "proposal-export"; month?: string; proposalId?: string; fileNotice?: string; reprintFormat?: import("../../shared/domain/allowance-document").AllowanceDocumentExportFormat }
-  | { menu: "operations"; setting: WorkflowFolderSetting }
+  | { menu: "operations"; setting: WorkflowFolderSetting; holiday?: never }
+  | { menu: "operations"; holiday: HolidayImportTarget; setting?: never }
   | { menu: "performance-intake"; month: string; approvedSource?: boolean; siteName?: string; employeeCode?: string; status?: "pending" | "rejected"; fromHome?: boolean; fromAllowance?: boolean; fromProposal?: boolean }
   | { menu: "allowance-calc"; month: string; siteName?: string; employeeCode?: string; status: "all" | "pending" | "approved" | "rejected"; fromHome?: boolean };
 

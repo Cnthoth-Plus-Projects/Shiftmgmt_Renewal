@@ -8,7 +8,7 @@ import type {
 } from "../../shared/domain/model";
 import type { TeamWorkType } from "../../shared/domain/team-work-type";
 import {
-  buildMonthlyScheduleDraft,
+  buildMonthlyScheduleDraft, getMonthlyScheduleDraftIssues,
   type MonthlyScheduleDraftItem
 } from "../../shared/domain/monthly-schedule-draft";
 import type { PatternDraft } from "./sites-pattern-model";
@@ -18,6 +18,7 @@ export interface MonthSimulationResult {
   appliedPattern: ShiftPatternRecord | null;
   isDraftPattern: boolean;
   items: MonthlyScheduleDraftItem[];
+  issues?: string[];
   teamDailyDuty: Map<string, Map<string, string>>; // teamLabel -> (YYYY-MM-DD -> dutyCode)
   dates: string[]; // YYYY-MM-DD 목록
 }
@@ -257,6 +258,9 @@ export function runThreeMonthSimulation(
       appliedPattern: activePatternForMonth,
       isDraftPattern: activePatternForMonth?.id === draftToPatternRecord(draft).id,
       items,
+      ...(activePatternForMonth?.holidayPolicy?.nocRoster && !items.length ? {issues:getMonthlyScheduleDraftIssues({
+        scheduleMonth:formattedMonth, pattern:activePatternForMonth, employees:employeesForMonth, publicHolidayDates:holDates
+      }).map(i=>i.message)} : {}),
       teamDailyDuty,
       dates: sortedDates
     });

@@ -48,23 +48,17 @@ export class SitesDetail {
     this.onTogglePattern=options.onTogglePattern;
   }
 
-  public updateData(
-    site: SiteListItem | null,
-    patterns: ShiftPatternRecord[],
-    employees: EmployeeRecord[],
-    identityMap: Map<string, SiteEmployeeIdentity>
-  ): void {
-    if(this.site?.id!==site?.id){this.selectedPatternId=null;this.versionPage=1;}
+  public selectSite(site: SiteListItem | null): void {
+    if (this.site?.id === site?.id) return;
+    this.selectedPatternId = null;
+    this.versionPage = 1;
     this.site = site;
-    this.patterns = patterns;
-    this.employees = employees;
-    this.identityMap = identityMap;
     this.render();
+    this.container.scrollTop = 0;
+    this.container.scrollLeft = 0;
   }
 
   public render(): void {
-    this.container.innerHTML = "";
-
     const card = document.createElement("div");
     card.id = "sites-detail-panel";
     card.className = "sites-detail-card";
@@ -76,9 +70,10 @@ export class SitesDetail {
           <div>목록에서 근무지를 선택하면<br>상세 정보와 설정 이력을 확인할 수 있습니다.</div>
         </div>
       `;
-      this.container.appendChild(card);
+      this.container.replaceChildren(card);
       return;
     }
+    card.dataset.siteId = this.site.id;
 
     const canEdit = this.session.role === "admin" || this.session.role === "planner";
 
@@ -374,7 +369,7 @@ export class SitesDetail {
       card.appendChild(actionsDiv);
     }
 
-    this.container.appendChild(card);
+    this.container.replaceChildren(card);
   }
 
   private escape(str: string): string {

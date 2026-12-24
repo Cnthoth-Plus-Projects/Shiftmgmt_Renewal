@@ -1,5 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { isNumberedNocVacancy } from "../../shared/domain/noc-roster";
 
 import ExcelJS from "exceljs";
 
@@ -102,7 +103,7 @@ const normalizeLookupKey = (value: unknown) =>
 const isEmptyWorkerCell = (value: string) => {
   const normalized = value.trim().toUpperCase();
 
-  return normalized.length === 0 || normalized === "-" || normalized === "NONE" || normalized === "휴무";
+  return normalized.length === 0 || normalized === "-" || normalized === "NONE" || isNumberedNocVacancy(value) || normalized === "휴무";
 };
 
 const readWorkbook = async (filePath: string) => {

@@ -1,4 +1,5 @@
 import type { PatternDraft } from "./sites-pattern-model";
+import { nocSummary } from "./sites-noc-roster";
 import { validatePatternDraft, getDutyCodes } from "./sites-pattern-model";
 import { projectTeamPatterns, guiBaseDate, patternText } from "./sites-team-pattern";
 import { runThreeMonthSimulation } from "./sites-simulation";
@@ -6,18 +7,35 @@ import { calculateDurationMinutes, calculateWorkBreakdown } from "../../shared/d
 import type { ShiftPatternRecord } from "../../shared/domain/model";
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,cls="",text=""):HTMLElementTagNameMap[K]=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e;};
 const duration=(minutes:number):string=>`${Math.floor(minutes/60)}시간${minutes%60?` ${minutes%60}분`:""}`;
-export interface SitesWizardReviewOptions {container:HTMLElement;draft:PatternDraft;siteName:string;siteCustomer:string;existingPatterns?:ShiftPatternRecord[];onNavigateStep:(id:"basics"|"pattern")=>void;onSessionExpired?:()=>void;}
+export interface SitesWizardReviewOptions {employees?:import("../../shared/domain/model").EmployeeRecord[];container:HTMLElement;draft:PatternDraft;siteName:string;siteCustomer:string;existingPatterns?:ShiftPatternRecord[];onNavigateStep:(id:"basics"|"pattern")=>void;onSessionExpired?:()=>void;}
 export class SitesWizardReview {
   private disposed=false;private request=0;private dates=new Set<string>();private holidayState="공휴일 확인 중";private selectedMonth=0;
   constructor(private options:SitesWizardReviewOptions){}
   destroy():void{this.disposed=true;this.request++;}
-  async loadHolidayData():Promise<void>{const token=++this.request;try{const [y,m]=(this.options.draft.effectiveFrom||guiBaseDate(this.options.draft)).slice(0,7).split("-").map(Number);const years=[...new Set([0,1,2].map(i=>new Date(y,m-1+i,1,12).getFullYear()))];const results=await Promise.all(years.map(year=>window.appBridge!.getSchedulePreparationContext(year)));if(this.disposed||token!==this.request)return;for(const r of results){if(!r.ok){if(/SESSION/.test(r.errorCode))this.options.onSessionExpired?.();throw Error(r.message);}}this.dates=new Set(results.flatMap(r=>r.ok?r.data.publicHolidayDates:[]));this.holidayState="공휴일 반영";}catch{if(this.disposed||token!==this.request)return;this.holidayState="공휴일 조회 실패 · 월별 시간은 주말만 반영한 잠정 값입니다";}if(!this.disposed)this.render();}
+  async loadHolidayData():Promise<void>{const token=++this.request;try{const [y,m]=(this.options.draft.effectiveFrom||guiBaseDate(this.options.draft)).slice(0,7).split("-").map(Number);const years=[...new Set([0,1,2].map(i=>new Date(y,m-1+i,1,12).getFullYear()))];const results=await Promise.all(years.map(year=>window.appBridge!.getSchedulePreparationContext(year)));if(this.disposed||token!==this.request)return;for(const r of results){if(!r.ok){if(/SESSION/.test(r.errorCode))this.options.onSessionExpired?.();throw Error(r.message);}}this.dates=new Set(results.flatMap(r=>r.ok?r.data.rotationHolidayDates??r.data.publicHolidayDates:[]));this.holidayState="공휴일 반영";}catch{if(this.disposed||token!==this.request)return;this.holidayState="공휴일 조회 실패 · 월별 시간은 주말만 반영한 잠정 값입니다";}if(!this.disposed)this.render();}
   render():void{
     if(this.disposed)return;const {draft:d,container}=this.options;container.replaceChildren();const root=el("div","sites-review-workspace"),validation=validatePatternDraft(d,this.options.siteName,this.options.existingPatterns);
     const banner=el("div",`sites-review-banner ${validation.isValid?"valid":"invalid"}`,validation.isValid?"입력 항목 검토 완료 · 근무시간과 조별 예상 결과를 확인해 주세요.":`입력 항목 검토 결과 · ${validation.issues.length}건을 수정해 주세요.`);banner.setAttribute("role",validation.isValid?"status":"alert");root.append(banner);
     if(!validation.isValid){const list=el("div","sites-review-issues");for(const issue of validation.issues){const row=el("div","",issue.message),b=el("button","btn-secondary",issue.step==="basics"?"기본 설정 수정":"패턴 수정");b.type="button";b.addEventListener("click",()=>this.options.onNavigateStep(issue.step==="basics"?"basics":"pattern"));row.append(b);list.append(row);}root.append(list);}
     const grid=el("div","sites-review-grid"),left=el("section","sites-review-panel"),right=el("section","sites-review-panel");
     left.append(el("h2","sites-editor-heading","설정 요약 정보"));const info=el("dl","sites-review-facts");for(const [label,value] of [["근무지",this.options.siteName],["고객사",this.options.siteCustomer||"기타"],["설정 적용 시작일",d.effectiveFrom||"미지정"],["패턴 시작일",guiBaseDate(d)],["등록 조",`${d.teamSettings.filter(t=>t.isActive!==false).length}개`],["Pool",d.poolEnabled?`${d.poolStartTime||"—"}~${d.poolEndTime||"—"} · 휴게${d.poolBreakMinutes??0}분`:"미사용"]])info.append(el("dt","",label),el("dd","",value));left.append(info);
+    if (d.holidayPolicy?.nocRoster) {
+      left.append(nocSummary(d.holidayPolicy.nocRoster));
+      right.append(el("h2","sites-editor-heading","판교NOC · 3개월 배정 확인"));
+      const sim=runThreeMonthSimulation({draft:d,startMonth:(d.effectiveFrom||guiBaseDate(d)).slice(0,7),
+        assignedEmployees:(this.options.employees??[]).filter(e=>e.currentSiteId===d.siteId&&e.status!=="retired"),
+        existingPatterns:this.options.existingPatterns,publicHolidayDates:this.dates});
+      right.append(el("p","sites-review-note",this.holidayState+" · 날짜·개인 예외 "+(d.holidayPolicy.dateExceptions?.length??0)+"건"));
+      for(const month of sim.months) {
+        right.append(el("h3","sites-review-heading",month.scheduleMonth));
+        if(month.issues?.length) right.append(el("p","sites-editor-alert",month.issues.slice(0,3).join(" · ")));
+        else right.append(el("p","sites-review-note",month.items.length ?
+          "주간 "+month.items.filter(i=>i.dutyCode==="D").length+"건 · 야간 "+month.items.filter(i=>i.dutyCode==="N").length+"건" : "배정 없음"));
+      }
+      right.append(el("p","sites-review-note","겹치는 근무는 패턴 단계의 날짜·개인 예외에서 조정하세요. 겹친 상태에서는 해당 월 근무표를 생성할 수 없습니다."));
+      grid.append(left,right);root.append(grid);container.append(root);
+      return;
+    }
     left.append(el("h3","sites-review-heading","근무 유형별 시간 산출"));const table=el("table","sites-review-time-table");table.id="sites-review-duty-times";const head=el("thead"),hr=el("tr");for(const text of ["유형","구분","시작","종료","휴게","실근로"])hr.append(el("th","",text));head.append(hr);table.append(head);const body=el("tbody"),codes=getDutyCodes(d.dutyTypes,d.dutyCodes);const split=d.cycles.some(c=>c.holidayTimeMode==="split");
     for(const duty of d.dutyTypes){for(const holiday of duty.kind==="work"&&split?[false,true]:[false]){const start=holiday?duty.holidayStartTime||duty.startTime:duty.startTime,end=holiday?duty.holidayEndTime||duty.endTime:duty.endTime,breakMinutes=(holiday?duty.holidayBreakMinutes??duty.breakMinutes:duty.breakMinutes)??0;let net="—";if(duty.kind==="work"&&start&&end)try{net=duration(calculateDurationMinutes({startTime:start,endTime:end,breakMinutes}));}catch{/* Validation reports invalid times. */}const row=el("tr");row.dataset.duty=codes[duty.id]||"O";for(const [i,text] of [duty.label,duty.kind==="off"?"휴무":holiday?"휴일":split?"평일":"공통",duty.kind==="off"?"—":start||"미입력",duty.kind==="off"?"—":end||"미입력",duty.kind==="off"?"—":`${breakMinutes}분`,net].entries())row.append(el("td",i===0?`duty-${codes[duty.id]||"O"}`:"",text));body.append(row);}}
     table.append(body);left.append(table,el("p","sites-review-note","실근로시간은 익일 종료를 반영한 근무 구간에서 휴게시간을 뺀 값입니다."));

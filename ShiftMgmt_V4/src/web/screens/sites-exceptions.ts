@@ -2,7 +2,8 @@ import type { EmployeeRecord } from "../../shared/domain/model";
 import type { DateScheduleException } from "../../shared/domain/schedule-exceptions";
 import { parseDateScheduleExceptions } from "../../shared/domain/schedule-exceptions";
 import { validateHolidayPolicy } from "../../shared/domain/holiday-pattern";
-import { buildMonthlyScheduleDraft } from "../../shared/domain/monthly-schedule-draft";
+import { nocTeamLabels } from "../../shared/domain/noc-roster";
+import { getMonthlyScheduleDraftIssues, buildMonthlyScheduleDraft } from "../../shared/domain/monthly-schedule-draft";
 import { draftToPatternRecord, buildVirtualTeamEmployees } from "./sites-simulation";
 import { getDutyCodes, type PatternDraft } from "./sites-pattern-model";
 import { WorkforceDialog } from "./workforce-dialog";
@@ -25,7 +26,11 @@ export class SitesExceptionsEditor {
       {id:"btn-exceptions-apply",label:"초안에 적용",variant:"primary",onClick:()=>{if(this.dirty&&!this.stage())return;const message=this.validate(this.rows);if(message){this.error(message);return;}if(this.draft.holidayPolicy||this.rows.length){this.draft.holidayPolicy??={version:1,rules:{}};this.draft.holidayPolicy.dateExceptions=structuredClone(this.rows);}this.dialog.close();this.onApply();}}
     ]});
   }
-  private empty():Form{const from=[this.draft.effectiveFrom||"",new Date().toLocaleDateString("sv-SE")].sort().at(-1)!;return{from,to:from,scope:"site",teamLabel:this.draft.teamSettings.find(t=>t.isActive!==false)?.teamLabel??"",employeeId:this.people?.[0]?.id??"",replacementId:this.people?.[1]?.id??"",reason:"",mode:"off",dutyCode:"D",startTime:"09:00",endTime:"18:00",breakMinutes:60};}
+  private exceptionTeams():string[][] {
+    const noc=this.draft.holidayPolicy?.nocRoster;
+    return noc ? nocTeamLabels(noc).map(label=>[label,label]) : this.draft.teamSettings.filter(t=>t.isActive!==false).map(t=>[t.teamLabel,t.displayName||t.teamLabel]);
+  }
+  private empty():Form{const from=[this.draft.effectiveFrom||"",new Date().toLocaleDateString("sv-SE")].sort().at(-1)!;return{from,to:from,scope:"site",teamLabel:this.exceptionTeams()[0]?.[0]??"",employeeId:this.people?.[0]?.id??"",replacementId:this.people?.[1]?.id??"",reason:"",mode:"off",dutyCode:"D",startTime:"09:00",endTime:"18:00",breakMinutes:60};}
   private button(text:string,id:string,action:()=>void,cls="btn-secondary"):HTMLButtonElement{const b=el("button",cls,text);b.type="button";b.id=id;b.addEventListener("click",action);return b;}
   private error(message:string):void{const box=this.mount.querySelector<HTMLElement>(".sites-editor-alert")!;box.textContent=message;box.hidden=false;}
   private validate(rows:DateScheduleException[]):string|undefined{return validateHolidayPolicy({...this.draft.holidayPolicy,version:1,rules:this.draft.holidayPolicy?.rules??{},dateExceptions:rows},this.draft.teamSettings.filter(t=>t.isActive!==false).map(t=>t.teamLabel),Object.values(getDutyCodes(this.draft.dutyTypes,this.draft.dutyCodes)),this.draft.effectiveFrom);}
@@ -66,12 +71,12 @@ export class SitesExceptionsEditor {
     list.append(renderPagination({currentPage:this.page,totalPages:Math.ceil(this.rows.length/6),totalCount:this.rows.length,idPrefix:"exceptions-page",label:"예외 목록 페이지",onPageChange:p=>{this.page=p;this.render();}}),el("p","sites-form-help","목록 변경은 ‘초안에 적용’ 전까지 임시입니다. 취소하면 열기 전 상태로 돌아갑니다."));
     form.append(el("h3","",this.form.id?"선택한 예외 수정":"어떤 날짜를 바꿀까요?"));const dates=el("div","sites-exception-fields");dates.append(this.input("예외 시작일","from","date"),this.input("예외 종료일","to","date"));form.append(dates);
     form.append(this.select("적용 범위","scope",[["site","근무지 전체"],["team","특정 조"],["employee","개인"]]));
-    if(this.form.scope==="team")form.append(this.select("대상 조","teamLabel",this.draft.teamSettings.filter(t=>t.isActive!==false).map(t=>[t.teamLabel,t.displayName||t.teamLabel])));
+    if(this.form.scope==="team")form.append(this.select("대상 조","teamLabel",this.exceptionTeams()));
     if(this.form.scope==="employee")form.append(this.peopleSelect("대상 인원","employeeId"));
     form.append(this.select("변경 방식","mode",[["off","휴무로 변경"],["time","근무 차례 유지 · 시간만 변경"],["work","근무 유형·시간 변경"],...(this.form.scope==="employee"?[["replacement","휴무 + 다른 인원 대체 투입"]]:[])]));
     if(this.form.mode==="replacement")form.append(this.peopleSelect("대체 투입 인원","replacementId"),el("p","sites-form-help","원래 인원의 휴무와 대체 인원의 근무를 2건으로 함께 추가합니다. 이 근무지에 배정된 인원만 선택할 수 있습니다. 예정 근무 변경이며 실제 실적·수당을 직접 만들지 않습니다."));
     if(this.form.mode!=="off"){
-      if(this.form.mode!=="time")form.append(this.select("예외 근무 유형","dutyCode",this.draft.dutyTypes.filter(t=>t.kind==="work").map(t=>[getDutyCodes(this.draft.dutyTypes,this.draft.dutyCodes)[t.id],t.label])));
+      if(this.form.mode!=="time")form.append(this.select("예외 근무 유형","dutyCode",this.draft.holidayPolicy?.nocRoster ? [["D","주간"],["N","야간"]] : this.draft.dutyTypes.filter(t=>t.kind==="work").map(t=>[getDutyCodes(this.draft.dutyTypes,this.draft.dutyCodes)[t.id],t.label])));
       const times=el("div","sites-exception-fields times");times.append(this.input("예외 시작 시간","startTime","time"),this.input("예외 종료 시간","endTime","time"),this.input("예외 휴게 분","breakMinutes","number"));form.append(times);
       if(this.form.mode==="time")form.append(el("p","sites-form-help","원래 휴무인 날은 휴무를 유지합니다. 휴무일에 근무를 추가하려면 ‘근무 유형·시간 변경’을 선택하세요."));
     }
@@ -96,12 +101,17 @@ export class SitesExceptionsEditor {
       const from=(this.dirty||this.form.id?this.form.from:rows[0]?.from)||this.empty().from,days=Array.from({length:7},(_,i)=>new Date(Date.parse(from)+i*86400000).toISOString().slice(0,10)),years=[...new Set(days.map(d=>Number(d.slice(0,4))))];
       const results=await Promise.all(years.map(y=>window.appBridge!.getSchedulePreparationContext(y)));if(this.disposed||request!==this.generation)return;
       for(const r of results)if(!r.ok)throw Error("공휴일 목록을 읽지 못했습니다. 운영 관리의 공휴일 설정과 연결 상태를 확인한 뒤 다시 시도해 주세요.");
-      const dates=new Set(results.flatMap(r=>r.ok?r.data.publicHolidayDates:[])),pattern=draftToPatternRecord(this.draft),before=structuredClone(pattern);pattern.holidayPolicy={...pattern.holidayPolicy,version:1,rules:pattern.holidayPolicy?.rules??{},dateExceptions:rows};if(before.holidayPolicy)delete before.holidayPolicy.dateExceptions;
+      const dates=new Set(results.flatMap(r=>r.ok?(r.data.rotationHolidayDates??r.data.publicHolidayDates):[])),pattern=draftToPatternRecord(this.draft),before=structuredClone(pattern);pattern.holidayPolicy={...pattern.holidayPolicy,version:1,rules:pattern.holidayPolicy?.rules??{},dateExceptions:rows};if(before.holidayPolicy)delete before.holidayPolicy.dateExceptions;
       const employees=this.people.length?this.people:buildVirtualTeamEmployees(pattern),months=[...new Set(days.map(d=>d.slice(0,7)))],options={employees,publicHolidayDates:dates};
       const prior=months.flatMap(scheduleMonth=>buildMonthlyScheduleDraft({...options,pattern:before,scheduleMonth})),after=months.flatMap(scheduleMonth=>buildMonthlyScheduleDraft({...options,pattern,scheduleMonth}));
       box.replaceChildren(el("b","",`변경 전·후 · ${from}부터 7일 표본 · 공휴일 ${dates.size}일 연동`));const table=el("table","sites-table"),head=el("thead");head.innerHTML="<tr><th>날짜</th><th>대상</th><th>변경 전</th><th>변경 후</th></tr>";table.append(head);const body=el("tbody"),codes=getDutyCodes(this.draft.dutyTypes,this.draft.dutyCodes),text=(r:{dutyCode:string;startTime?:string;endTime?:string;breakMinutes?:number})=>r.dutyCode==="O"?"휴무":`${this.draft.dutyTypes.find(t=>codes[t.id]===r.dutyCode)?.label??r.dutyCode} ${r.startTime}~${r.endTime} · 휴게${r.breakMinutes??0}분`;
-      const changed=after.map((row,i)=>({row,old:prior[i]})).filter(({row,old})=>days.includes(row.workDate)&&JSON.stringify(row)!==JSON.stringify(old));
-      for(const {row,old}of changed.slice(0,20)){const tr=el("tr");for(const value of [row.workDate,`${row.employeeName} · ${row.teamLabel}`,text(old),text(row)])tr.append(el("td","",value));body.append(tr);}table.append(body);box.append(table,el("p","sites-form-help",changed.length?`${changed.length}개 변경 중 최대20개를 표시합니다. 전체 기간의 원본 설정은 모두 저장됩니다.`:"선택한 7일에 변경되는 근무가 없습니다. 예외 날짜·대상 배정 기간과 설정 적용일을 확인하세요."));box.scrollIntoView({block:"nearest"});
+      if(pattern.holidayPolicy?.nocRoster) {
+        const problem = months.flatMap(scheduleMonth=>getMonthlyScheduleDraftIssues({...options,pattern,scheduleMonth}))[0];
+        if(problem) { box.replaceChildren(el("p","sites-editor-alert",problem.message)); return; }
+      }
+      const previous = new Map(prior.map(r=>[r.workDate+"|"+r.employeeCode,r]));
+      const changed=after.map(row=>({row,old:previous.get(row.workDate+"|"+row.employeeCode)})).filter(({row,old})=>days.includes(row.workDate)&&JSON.stringify(row)!==JSON.stringify(old));
+      for(const {row,old}of changed.slice(0,20)){const tr=el("tr");for(const value of [row.workDate,`${row.employeeName} · ${row.teamLabel}`,old ? text(old) : "기존 배정 확인 필요",text(row)])tr.append(el("td","",value));body.append(tr);}table.append(body);box.append(table,el("p","sites-form-help",changed.length?`${changed.length}개 변경 중 최대20개를 표시합니다. 전체 기간의 원본 설정은 모두 저장됩니다.`:"선택한 7일에 변경되는 근무가 없습니다. 예외 날짜·대상 배정 기간과 설정 적용일을 확인하세요."));box.scrollIntoView({block:"nearest"});
     }catch(e){if(!this.disposed&&request===this.generation){box.replaceChildren(el("p","sites-editor-alert",(e as Error).message));}}
   }
 }

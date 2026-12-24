@@ -2,6 +2,7 @@ import type { BridgeResult, SchedulePreparationContext } from "../../shared/brid
 import type { AuthSession, MonthlyScheduleRecord, SiteRecord } from "../../shared/domain/model";
 import type { SchedulePlanExportRecord } from "../../shared/domain/schedule-plan";
 import { showConfirm, showNotice } from "./operations-ui";
+import { isLegacyNoc, NOC_CAPACITY_NOTICE } from "../../shared/domain/noc-roster";
 import type { SchedulePreviewResult } from "./schedule-model";
 import type { SimPlan } from "../../shared/domain/schedule-simulation";
 
@@ -15,6 +16,7 @@ export interface ActionSnapshot {
 }
 
 export interface ScheduleActionsContext {
+  missingHolidayYear?: number;
   snapshot: ActionSnapshot;
   isCurrent: (snapshot: ActionSnapshot) => boolean;
   isAlive: () => boolean;
@@ -86,22 +88,42 @@ export async function executeCreateSchedule(ctx: ScheduleActionsContext, confirm
         }
       }
     });
-  if(confirmedSimulation)return save();
+  const holidayWarning = ctx.missingHolidayYear ? ctx.missingHolidayYear +
+    "년 공휴일이 등록되지 않았습니다. 평일 공휴일에도 일반 근무가 배정될 수 있습니다. ‘취소’ 후 공휴일을 먼저 확인하세요." : undefined;
+  if (confirmedSimulation) {
+    if (!holidayWarning) return save();
+    // The simulation keeps its edits until this promise resolves.
+    return new Promise<void>(resolve => {
+      showConfirm({title:"공휴일을 확인하세요", message:holidayWarning, confirmLabel:"확인하고 저장",
+        onConfirm:async()=>{try { await save(); } finally { resolve(); }},
+        onCancel:()=>{ onRefused?.("공휴일을 등록한 뒤 근무표를 다시 열어 주세요."); resolve(); }});
+    });
+  }
   showConfirm({
     title: exists ? "같은 달 근무표 새로 저장" : "근무표 저장",
+    subMessage: holidayWarning,
     message: `${site.name} · ${targetMonth} · ${new Set(previewData.rows.map(r => r.employeeCode)).size}명\n${exists ? "기존 근무표와 이력을 유지하고 새 기록으로 저장합니다." : "미리보기 내용을 근무표로 저장합니다."}\n운영 관리에서 선택한 폴더의 해당 연도·월에 Excel 파일도 만듭니다.`,
     confirmLabel: "저장하고 Excel 만들기", variant: "primary",onConfirm:save
   });
 }
 
-async function exportSavedSchedule(ctx: ScheduleActionsContext, saved: MonthlyScheduleRecord): Promise<void> {
+async function exportSavedSchedule(ctx: ScheduleActionsContext, saved: MonthlyScheduleRecord, useNocCopy = false): Promise<void> {
   const bridge = window.appBridge;
   if (!bridge || !ctx.isCurrent(ctx.snapshot)) return;
-  const previewResponse = await bridge.previewMonthlySchedulePlan(saved.id);
+  const previewResponse = useNocCopy ? await bridge.previewMonthlySchedulePlan(saved.id, true) : await bridge.previewMonthlySchedulePlan(saved.id);
   if (!ctx.isCurrent(ctx.snapshot)) return;
+  if (!previewResponse.ok && !useNocCopy && isLegacyNoc(saved) && previewResponse.message?.includes(NOC_CAPACITY_NOTICE)) {
+    showConfirm({
+      title: "모두 표시하려면 2번 양식이 필요합니다",
+      message: previewResponse.message + "\n저장된 근무표와 기존 파일은 그대로 둡니다. 같은 배정으로 주간 12명까지 표시하는 새 엑셀 파일을 만들까요?",
+      confirmLabel: "2번 양식으로 별도 출력", variant: "primary",
+      onConfirm: () => operate(ctx, "엑셀 생성 확인 실패", () => exportSavedSchedule(ctx, saved, true))
+    });
+    return;
+  }
   const preview = ctx.readResult(previewResponse, "엑셀 미리보기");
   if (!preview || preview.scheduleId !== saved.id) throw new Error("엑셀 미리보기를 확인하지 못했습니다. 저장본과 양식 설정을 확인해 주세요.");
-  const response = await bridge.exportMonthlySchedulePlan(saved.id);
+  const response = useNocCopy ? await bridge.exportMonthlySchedulePlan(saved.id, true) : await bridge.exportMonthlySchedulePlan(saved.id);
   if (!ctx.isCurrent(ctx.snapshot)) return;
   const record = ctx.readResult(response, "엑셀 생성");
   if (!record?.id || record.scheduleId !== saved.id || record.scheduleMonth !== ctx.targetMonth || !record.outputPath) throw new Error("생성 파일의 대상을 확인하지 못했습니다. 이력을 새로고침해 확인해 주세요.");

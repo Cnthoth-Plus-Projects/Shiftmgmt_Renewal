@@ -1,3 +1,4 @@
+import { isPangyoNoc, isLegacyNoc, NOC_TEMPLATE, NOC_TITLE } from "../../shared/domain/noc-roster";
 import type { SchedulePlanTemplateLayout } from "../../shared/domain/schedule-plan";
 import type { DocumentTemplateVersion } from "../../shared/domain/model";
 import { inspectSchedulePlanTemplateFromWorkbook } from "./schedule-plan-adapter";
@@ -29,6 +30,17 @@ export const resolveSchedulePlanTemplateVersion = (
 
   return resolveStoredDefaultDocumentTemplateVersion("schedule") ?? templates[0]!;
 };
+
+// Keep variant 2's column contract so existing returned-sheet and restoration readers
+// can open NOC exports. Only NOC gets separate rosters and weekend calendar codes.
+export function scheduleTemplateForSite(siteName?: string, requested?: string, useNocCopy = false) {
+  if (!isPangyoNoc(siteName) || (requested && requested !== NOC_TEMPLATE &&
+      !(useNocCopy && isLegacyNoc({siteName, templateVersionId: requested})))) {
+    return resolveSchedulePlanTemplateVersion(requested);
+  }
+  const template = resolveSchedulePlanTemplateVersion(NOC_TEMPLATE);
+  return {...template, versionLabel: NOC_TITLE};
+}
 
 export const resolveSchedulePlanTemplateLayout = async (
   template: DocumentTemplateVersion

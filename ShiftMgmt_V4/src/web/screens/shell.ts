@@ -822,7 +822,6 @@ export class ShellScreen {
           this.refreshMain();
         }
       });
-      void this.sitesScreen.render();
       void this.sitesScreen.loadData();
       return main;
     }
@@ -860,7 +859,9 @@ export class ShellScreen {
       this.operationsScreen = new OperationsScreen({
         container: main,
         session: this.session,
-        initialTab: "settings",
+        initialTab: workflow?.menu === "operations" && workflow.holiday ? "holidays" : "settings",
+        holiday: workflow?.menu === "operations" ? workflow.holiday : undefined,
+        onReturnFromHolidays: target => this.openWorkflow(target ? {menu:"schedule-create", target} : {menu:"home"}),
         initialLegacyReview,
         initialFolderSetting: workflow?.menu === "operations" ? workflow.setting : undefined,
         onSessionExpired: () => {

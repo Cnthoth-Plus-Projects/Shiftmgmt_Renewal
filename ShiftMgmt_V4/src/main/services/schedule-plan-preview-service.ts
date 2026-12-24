@@ -20,12 +20,14 @@ import {
   buildSchedulePlanDateBlockAddresses,
   buildSchedulePlanCalendarDates
 } from "./schedule-plan-adapter";
+import { isPangyoNoc, isLegacyNoc, NOC_TEMPLATE, NOC_CAPACITY_NOTICE, NOC_TITLE } from "../../shared/domain/noc-roster";
+import { listStoredSites } from "./site-storage-service";
 import { listStoredEmployees } from "./employee-storage-service";
 import { listStoredMonthlySchedules } from "./monthly-schedule-storage-service";
 import { listStoredShiftPatterns } from "./shift-pattern-storage-service";
 import {
   resolveSchedulePlanTemplateLayout,
-  resolveSchedulePlanTemplateVersion
+  scheduleTemplateForSite
 } from "./schedule-plan-template-service";
 
 const parseDateValue = (value: string) => {
@@ -59,7 +61,10 @@ const normalizeDutyCode = (value: string): SchedulePlanDutyCode => {
 };
 
 export async function assertSimulationFits(input:MonthlyScheduleUpsertInput) {
-  const template=resolveSchedulePlanTemplateVersion(input.templateVersionId);
+  const siteName = listStoredSites().find(site=>site.id===input.siteId)?.name;
+  const existing = input.id && isPangyoNoc(siteName)
+    ? listStoredMonthlySchedules(input.siteId).find(row => row.id === input.id && row.siteId === input.siteId) : undefined;
+  const template=scheduleTemplateForSite(siteName, isPangyoNoc(siteName) ? existing?.templateVersionId : input.templateVersionId);
   const layout=await resolveSchedulePlanTemplateLayout(template);
   const totals=new Map<string,number>();
   for(const row of input.items){
@@ -138,6 +143,10 @@ const buildTeamCodeMap = (
   schedule: MonthlyScheduleRecord,
   employeesByCode: Map<string, EmployeeRecord>
 ) => {
+  if (isPangyoNoc(schedule.siteName) && schedule.templateVersionId === NOC_TEMPLATE) {
+    const labels = new Set(schedule.items.map(item => getSchedulableTeamLabel(item,employeesByCode)).filter(Boolean));
+    return new Map([...labels].sort(compareTeamLabel).map(label => [label, label.replace(/^([A-H])조(\(주말\))?$/, (_,group,weekend) => group + (weekend ? "(S)" : ""))]));
+  }
   const orderedTeamLabels = getOrderedTeamLabels(pattern, schedule, employeesByCode);
 
   return new Map(orderedTeamLabels.map((teamLabel, index) => [teamLabel, toAlphabetCode(index)]));
@@ -244,6 +253,16 @@ const buildRosterSummary = (input: {
       slots.sort(compareRosterMemberSlot).map((slot) => slot.employeeCode)
     ])
   );
+
+  if (isPangyoNoc(input.schedule.siteName) && input.schedule.templateVersionId === NOC_TEMPLATE) {
+    const names = new Map(input.schedule.items.map(item=>[item.employeeCode,item.employeeName]));
+    const line = (weekend:boolean) => [...input.teamCodeMap].filter(([label]) => label.endsWith("(주말)")===weekend)
+      .map(([label,code])=> code.replace("(S)","")+": "+(teamMembers.get(label)??[]).map(id=>names.get(id)||id).join(", "))
+      .join("    ");
+    const count = new Set(input.schedule.items.map(item=>item.employeeId)).size;
+    return "(기본 그룹 현황) " + (line(false)||"미편성") + "\n(주말 그룹 현황) " +
+      (line(true)||"별도 편성 기록 없음") + "\n" + NOC_TITLE + " · 총 " + count + "명 · 야간은 매일 기본조";
+  }
 
   const rosterSummary = buildRosterSegmentText(
     input.teamCodeMap,
@@ -422,7 +441,7 @@ const buildOffTeamCodeMap = (input: {
 
     offCodesByDate.set(
       workDate,
-      allTeamCodes.filter((teamCode) => !activeCodes.has(teamCode))
+      allTeamCodes.filter((teamCode) => !teamCode.endsWith("(S)") && !activeCodes.has(teamCode))
     );
   });
 
@@ -555,7 +574,11 @@ const createTemplateUpdates = async (input: {
         : [];
       const regularColumns = layout.regularPlanColumns[dutyCode] ?? [];
       const changedColumns = layout.changedPlanColumns[dutyCode] ?? [];
-      if(input.schedule.simulation&&names.length>regularColumns.length)throw new Error(`${workDate} ${dutyCode} 근무 인원이 양식의 ${regularColumns.length}칸을 넘습니다. 근무 배치를 확인하세요.`);
+      if (names.length > regularColumns.length) {
+        if (isLegacyNoc(input.schedule) && dutyCode === "D" && names.length <= 12)
+          throw new Error(`${NOC_CAPACITY_NOTICE} ${workDate} 주간 ${names.length}명, 기존 양식 ${regularColumns.length}칸입니다.`);
+        throw new Error(`${workDate} ${dutyCode} 근무 인원이 양식의 ${regularColumns.length}칸을 넘습니다. 근무 배치를 확인하세요.`);
+      }
 
       regularColumns.forEach((columnLetter, nameIndex) => {
         updates.push({
@@ -592,7 +615,7 @@ const createTemplateUpdates = async (input: {
 };
 
 export const previewMonthlySchedulePlan = async (
-  scheduleId: string
+  scheduleId: string, useNocCopy = false
 ): Promise<SchedulePlanPreviewRecord | null> => {
   const schedule = listStoredMonthlySchedules().find((item) => item.id === scheduleId);
 
@@ -606,11 +629,11 @@ export const previewMonthlySchedulePlan = async (
     throw new Error("근무표에 연결된 교대 패턴을 찾을 수 없습니다.");
   }
 
-  const template = resolveSchedulePlanTemplateVersion(schedule.templateVersionId);
+  const template = scheduleTemplateForSite(schedule.siteName, schedule.templateVersionId, useNocCopy);
   const employees = listStoredEmployees({ siteId: schedule.siteId });
   const employeesByCode = new Map(employees.map((employee) => [employee.employeeCode, employee]));
   const { layout, updates } = await createTemplateUpdates({
-    schedule,
+    schedule: {...schedule, templateVersionId: template.id},
     pattern,
     employeesByCode,
     template

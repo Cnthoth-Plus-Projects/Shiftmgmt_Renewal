@@ -839,6 +839,8 @@ export interface MonthlyScheduleUpsertInput {
 }
 export interface SchedulePreparationContext {
   year: number;
+  /** All saved holiday dates for split rotations spanning more than one year. */
+  rotationHolidayDates?: string[];
   publicHolidayDates: string[];
   warningSettings: {
     consecutiveNightLimit: number;
@@ -1309,10 +1311,10 @@ export interface OperationsBridge {
     input: MonthlyScheduleUpsertInput
   ) => Promise<BridgeResult<MonthlyScheduleRecord>>;
   previewMonthlySchedulePlan: (
-    scheduleId: string
+    scheduleId: string, useNocCopy?: boolean
   ) => Promise<BridgeResult<SchedulePlanPreviewRecord | null>>;
   exportMonthlySchedulePlan: (
-    scheduleId: string
+    scheduleId: string, useNocCopy?: boolean
   ) => Promise<BridgeResult<SchedulePlanExportRecord | null>>;
   listSchedulePlanExports: (
     scheduleId?: string

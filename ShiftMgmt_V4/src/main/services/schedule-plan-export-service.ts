@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { SchedulePlanExportRecord } from "../../shared/domain/schedule-plan";
 import { getStoredAppSettingsSnapshot } from "./app-settings-storage-service";
+import { isPangyoNoc, NOC_TEMPLATE } from "../../shared/domain/noc-roster";
 import { buildSchedulePlanCalendarDates, writeSchedulePlanWorkbook } from "./schedule-plan-adapter";
 import { listStoredHolidayCalendars } from "./operations-storage-service";
 import { saveStoredSchedulePlanExport } from "./schedule-plan-export-history-service";
@@ -10,7 +11,7 @@ import { previewMonthlySchedulePlan } from "./schedule-plan-preview-service";
 import { listStoredMonthlySchedules } from "./monthly-schedule-storage-service";
 import {
   resolveSchedulePlanTemplateLayout,
-  resolveSchedulePlanTemplateVersion
+  scheduleTemplateForSite
 } from "./schedule-plan-template-service";
 import { resolveMonthlyDocumentOutputPath } from "./document-layout-excel-render-service";
 import { getDocumentLayout } from "./document-layout-storage-service";
@@ -23,7 +24,7 @@ const SCHEDULE_ODD_ROW_FILL = "FFF2F2F2";
 const SCHEDULE_EVEN_ROW_FILL = "FFFFFFFF";
 
 const createScheduleCellFillUpdates = async (input: {
-  template: ReturnType<typeof resolveSchedulePlanTemplateVersion>;
+  template: ReturnType<typeof scheduleTemplateForSite>;
   scheduleMonth: string;
 }) => {
   const [yearText, monthText] = input.scheduleMonth.split("-");
@@ -98,11 +99,12 @@ const createScheduleCellFillUpdates = async (input: {
 
 export const exportMonthlySchedulePlan = async (input: {
   scheduleId: string;
+  useNocCopy?: boolean;
   userDataPath: string;
   outputDir?: string;
   env?: NodeJS.ProcessEnv;
 }): Promise<SchedulePlanExportRecord | null> => {
-  const preview = await previewMonthlySchedulePlan(input.scheduleId);
+  const preview = await previewMonthlySchedulePlan(input.scheduleId, input.useNocCopy);
 
   if (!preview) {
     return null;
@@ -114,7 +116,7 @@ export const exportMonthlySchedulePlan = async (input: {
     return null;
   }
 
-  const template = resolveSchedulePlanTemplateVersion(schedule.templateVersionId);
+  const template = scheduleTemplateForSite(schedule.siteName, schedule.templateVersionId, input.useNocCopy);
   const layout = await resolveSchedulePlanTemplateLayout(template);
   const documentLayoutVariant = layout.variant === "sample2" ? "template2" : "template1";
   const layoutSnapshot = getDocumentLayout({
@@ -158,6 +160,7 @@ export const exportMonthlySchedulePlan = async (input: {
   const batch = new DocumentOutputBatch();
   try {
     await writeSchedulePlanWorkbook({
+      nocRosterAddress: isPangyoNoc(schedule.siteName) && template.id === NOC_TEMPLATE ? layout.rosterSummaryCell : undefined,
       distributionReference: distributionReference(schedule),
       variant: layout.variant,
       outputPath: batch.stage(outputPath),

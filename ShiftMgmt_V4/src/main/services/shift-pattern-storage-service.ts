@@ -1,4 +1,5 @@
 import { parseHolidayPatternPolicy, validateHolidayPolicy, getPatternDutyCodes } from "../../shared/domain/holiday-pattern";
+import { isPangyoNoc } from "../../shared/domain/noc-roster";
 import { randomUUID } from "node:crypto";
 
 import type {
@@ -1039,6 +1040,7 @@ const defaultPatterns: SeedPatternDefinition[] = [
   }
 ];
 
+
 const writeShiftPattern = (
   input: ShiftPatternUpsertInput,
   options?: { id?: string; createdAt?: string }
@@ -1072,6 +1074,13 @@ const writeShiftPattern = (
 
   const policyError = validateHolidayPolicy(input.holidayPolicy,teamSettings.filter(t=>t.isActive!==false).map(t=>t.teamLabel),[...cycles.flatMap(c=>c.steps.map(s=>s.dutyCode)),...Object.values(getPatternDutyCodes(input.dutyTypes??[]))],input.effectiveFrom);
   if(policyError)throw Error(policyError);
+  if (input.holidayPolicy?.nocRoster) {
+    const site = database.prepare("SELECT name FROM sites WHERE id = ?").get(input.siteId);
+    if (!isPangyoNoc(String(site?.name))) throw Error("판교NOC 전용 편성은 판교NOC에서만 사용할 수 있습니다.");
+    const memberIds = new Set(database.prepare("SELECT DISTINCT employee_id FROM employee_site_assignments WHERE site_id = ?").all(input.siteId).map(a=>a.employee_id));
+    if (input.holidayPolicy.nocRoster.members.some(m=>!memberIds.has(m.employeeId)))
+      throw Error("판교NOC에 배정된 적이 없는 인원이 있습니다. 인력 관리에서 근무지 배정을 확인하세요.");
+  }
   for (const row of input.holidayPolicy?.dateExceptions ?? []) if (row.scope === "employee") {
     const person = getSqliteDatabase()!.prepare(`SELECT a.shift_group FROM employees e
       JOIN employee_site_assignments a ON a.employee_id = e.id

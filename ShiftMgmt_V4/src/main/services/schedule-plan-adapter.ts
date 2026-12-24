@@ -474,6 +474,7 @@ export interface ScheduleLayoutRevisionIdentity {
 }
 
 export const writeSchedulePlanWorkbook = async (input: {
+  nocRosterAddress?: string;
   distributionReference?: string;
   simulatedSchedule?: import("../../shared/domain/model").MonthlyScheduleRecord;
   variant?: SchedulePlanTemplateVariant;
@@ -510,6 +511,11 @@ export const writeSchedulePlanWorkbook = async (input: {
     }
 
     targetCell.value = update.value;
+    if (update.address === input.nocRosterAddress) {
+      targetCell.alignment = {...targetCell.alignment,wrapText:true,vertical:"middle"};
+      // The return reader protects row geometry. Fit the three roster lines inside the template.
+      targetCell.font = {...targetCell.font, size: 9};
+    }
 
     if (update.numberFormat) {
       applyCellNumberFormat(

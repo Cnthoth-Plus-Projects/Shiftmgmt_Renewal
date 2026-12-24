@@ -132,6 +132,7 @@ export class WorkforceDetail {
     header.className = "workforce-detail-header";
 
     const titleArea = document.createElement("div");
+    titleArea.className = "workforce-detail-identity";
 
     const nameTitle = document.createElement("div");
     nameTitle.className = "workforce-detail-title";
@@ -154,26 +155,13 @@ export class WorkforceDetail {
     titleArea.appendChild(contactInfo);
     header.appendChild(titleArea);
 
-    if (this.onClosePanel) {
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "workforce-btn workforce-btn-ghost";
-      closeBtn.setAttribute("aria-label", "패널 닫기");
-      closeBtn.innerHTML = `<span class="material-symbols-outlined" aria-hidden="true">close</span>`;
-      closeBtn.addEventListener("click", () => this.onClosePanel?.());
-      header.appendChild(closeBtn);
-    }
-
-    panel.appendChild(header);
-
-    // 기본정보 수정 버튼 바
-    const editBtnBar = document.createElement("div");
-    editBtnBar.className = "wf-flex-between";
+    const headerActions = document.createElement("div");
+    headerActions.className = "workforce-detail-button-group";
 
     const editBtn = document.createElement("button");
     editBtn.type = "button";
     editBtn.id = "btn-edit-employee";
-    editBtn.className = "workforce-btn workforce-btn-secondary workforce-btn-sm";
+    editBtn.className = "workforce-btn workforce-btn-secondary";
     editBtn.innerHTML = `<span class="material-symbols-outlined wf-icon-16" aria-hidden="true">edit</span><span>기본정보 수정</span>`;
     if (!this.canWrite) {
       editBtn.disabled = true;
@@ -182,8 +170,20 @@ export class WorkforceDetail {
     editBtn.addEventListener("click", () => {
       if (this.canWrite) this.onOpenEditModal(emp);
     });
-    editBtnBar.appendChild(editBtn);
-    panel.appendChild(editBtnBar);
+    headerActions.appendChild(editBtn);
+
+    if (this.onClosePanel) {
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "workforce-btn workforce-btn-ghost workforce-detail-close-button";
+      closeBtn.setAttribute("aria-label", "패널 닫기");
+      closeBtn.innerHTML = `<span class="material-symbols-outlined" aria-hidden="true">close</span>`;
+      closeBtn.addEventListener("click", () => this.onClosePanel?.());
+      headerActions.appendChild(closeBtn);
+    }
+
+    header.appendChild(headerActions);
+    panel.appendChild(header);
     appendEmploymentPanel(panel,emp,this.canWrite,this.onOpenRehire);
     panel.appendChild(createEmployeeHireDateGuidance(emp.hireDate,Boolean(emp.employmentPeriods)));
 
@@ -221,7 +221,7 @@ export class WorkforceDetail {
     const wageRegisterBtn = document.createElement("button");
     wageRegisterBtn.type = "button";
     wageRegisterBtn.id = "btn-open-e3";
-    wageRegisterBtn.className = "workforce-btn workforce-btn-secondary workforce-btn-sm";
+    wageRegisterBtn.className = "workforce-btn workforce-btn-secondary workforce-detail-primary";
     wageRegisterBtn.textContent = "시급 등록";
 
     if (isBp) {
@@ -326,26 +326,32 @@ export class WorkforceDetail {
 
 
           const tdAction = document.createElement("td");
+          const wageActions = document.createElement("div");
+          wageActions.className = "workforce-detail-button-group workforce-wage-actions";
           if (!reservationControlled && !wr.invalidation && isOpenRate && this.canWrite && this.onOpenCloseWageModal) {
             const closeBtn = document.createElement("button");
             closeBtn.type = "button";
-            closeBtn.className = "workforce-btn workforce-btn-secondary workforce-btn-sm btn-close-wage";
+            closeBtn.className = "workforce-btn workforce-btn-secondary btn-close-wage";
             closeBtn.textContent = "시급 적용 종료";
             closeBtn.title = "퇴사·업무 종료로 이 시급의 적용을 끝낼 때 사용합니다. 금액 변경은 위의 시급 등록을 이용하세요.";
             closeBtn.addEventListener("click", () => {
               this.onOpenCloseWageModal?.(emp, wr);
             });
-            tdAction.appendChild(closeBtn);
-          } else {
-            tdAction.textContent = "-";
+            wageActions.appendChild(closeBtn);
           }
 
           if (!reservationControlled && !wr.invalidation && this.canWrite && this.onOpenWageRevision) {
-            if (tdAction.textContent === "-") tdAction.textContent = "";
-            const revise = document.createElement("button"); revise.type = "button";
-            revise.className = "workforce-btn workforce-btn-secondary workforce-btn-sm btn-revise-wage";
+            const revise = document.createElement("button");
+            revise.type = "button";
+            revise.className = "workforce-btn workforce-btn-secondary btn-revise-wage";
             revise.textContent = "정정·무효";
-            revise.addEventListener("click", () => this.onOpenWageRevision?.(emp, wr)); tdAction.appendChild(revise);
+            revise.addEventListener("click", () => this.onOpenWageRevision?.(emp, wr));
+            wageActions.appendChild(revise);
+          }
+          if (wageActions.childElementCount) {
+            tdAction.appendChild(wageActions);
+          } else {
+            tdAction.textContent = "-";
           }
           tr.appendChild(tdRate);
           tr.appendChild(tdPeriod);
@@ -420,12 +426,12 @@ export class WorkforceDetail {
     assignTitle.textContent = "근무지 및 조 배정";
 
     const assignBtnGroup = document.createElement("div");
-    assignBtnGroup.className = "wf-flex-row wf-gap-6";
+    assignBtnGroup.className = "workforce-detail-button-group";
 
     const reorderBtn = document.createElement("button");
     reorderBtn.type = "button";
     reorderBtn.id = "btn-open-e5";
-    reorderBtn.className = "workforce-btn workforce-btn-secondary workforce-btn-sm";
+    reorderBtn.className = "workforce-btn workforce-btn-secondary";
     reorderBtn.textContent = "조 순서 변경";
     if (!this.canWrite || !emp.currentSiteId || !emp.currentShiftGroup) {
       reorderBtn.disabled = true;
@@ -439,7 +445,7 @@ export class WorkforceDetail {
     const assignBtn = document.createElement("button");
     assignBtn.type = "button";
     assignBtn.id = "btn-open-e4";
-    assignBtn.className = "workforce-btn workforce-btn-secondary workforce-btn-sm";
+    assignBtn.className = "workforce-btn workforce-btn-secondary workforce-detail-primary";
     assignBtn.textContent = "배정";
     if (!this.canWrite) {
       assignBtn.disabled = true;
@@ -461,7 +467,7 @@ export class WorkforceDetail {
 
     if (currentAssignment) {
       assignBox.innerHTML = `
-        <div class="wf-flex-between">
+        <div class="workforce-assignment-heading">
           <strong>${this.escape(currentAssignment.siteName || emp.currentSiteName || "-")} · ${this.escape(currentAssignment.shiftGroup || emp.currentShiftGroup || "-")}</strong>
           <span class="workforce-status-badge workforce-status-active">현재 배정</span>
         </div>
@@ -514,13 +520,13 @@ export class WorkforceDetail {
 
     // 4. 하단 액션 버튼들 (배정 해지, 인력 삭제)
     const footerActions = document.createElement("div");
-    footerActions.className = "workforce-detail-actions wf-flex-row";
+    footerActions.className = "workforce-detail-button-group workforce-detail-actions";
 
     // 배정 해지 버튼
     const closeAssignBtn = document.createElement("button");
     closeAssignBtn.type = "button";
     closeAssignBtn.id = "btn-close-assignment";
-    closeAssignBtn.className = "workforce-btn workforce-btn-secondary workforce-btn-sm wf-flex-1";
+    closeAssignBtn.className = "workforce-btn workforce-btn-secondary";
     closeAssignBtn.textContent = "배정 해제";
 
     if (!this.canWrite || !currentAssignment) {
@@ -539,7 +545,7 @@ export class WorkforceDetail {
     const deleteBtn = document.createElement("button");
     deleteBtn.type = "button";
     deleteBtn.id = "btn-delete-employee";
-    deleteBtn.className = "workforce-btn workforce-btn-danger workforce-btn-sm wf-flex-1";
+    deleteBtn.className = "workforce-btn workforce-btn-danger";
     deleteBtn.textContent = "인력 삭제";
 
     const deleteCheck = canDeleteEmployee(emp, this.todayStr);

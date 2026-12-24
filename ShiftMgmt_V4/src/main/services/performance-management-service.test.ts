@@ -63,6 +63,35 @@ describe("performance-management-service", () => {
     "allowance_approvals", "allowance_proposal_approvals"].map(table =>
     getSqliteDatabase()!.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
 
+  it("휴일 원근무자의 배정 종료일부터 일반·수동 승인을 막고 배정을 바로잡으면 다시 판정한다", async () => {
+    const fixture = await prepareReturnedScheduleFixture({rootDir: createTestRoot()});
+    const file = await syncPreparedReturnedSchedule(fixture);
+    const entry = file.entries.find(e => e.section === "legal-holiday")!;
+    const query = async () => (await listPerformanceOverview(
+      {approvalScope:"pending", scheduleMonth:entry.scheduleMonth},
+      {pendingDir:fixture.pendingDir, approvedDir:fixture.approvedDir}
+    )).groups.flatMap(group => group.rows).find(row => row.entryId === entry.id)!;
+    const employee = listStoredEmployees().find(e => e.employeeCode === entry.employeeCode)!;
+    expect((await query()).canApprove).toBe(true);
+    const db = getSqliteDatabase()!;
+    db.prepare("UPDATE employee_site_assignments SET end_date=?, status='ended' WHERE employee_id=?")
+      .run(entry.workDate, employee.id);
+    const before = financialRecords();
+    const blocked = await query();
+    expect(blocked.canApprove).toBe(false);
+    expect(blocked.entry.alerts).toContainEqual(expect.objectContaining({severity:"error", message:expect.stringContaining("배정")}));
+    for (const manualHourlyRate of [undefined, 15000]) {
+      expect(await approvePerformanceFile({fileId:file.id,entryId:entry.id,manualHourlyRate},testAdminSession,
+        {userDataPath:fixture.userDataPath})).toMatchObject({ok:false,message:expect.stringContaining("배정")});
+    }
+    expect(financialRecords()).toEqual(before);
+    db.prepare("UPDATE employee_site_assignments SET start_date=?,end_date=NULL,status='active' WHERE employee_id=?")
+      .run(entry.workDate, employee.id);
+    expect((await query()).canApprove).toBe(true);
+    expect((await approvePerformanceFile({fileId:file.id,entryId:entry.id},testAdminSession,
+      {userDataPath:fixture.userDataPath})).ok).toBe(true);
+  });
+
   it("keeps exact approved copies out of pending across watcher events, forced reads and different timestamps", async () => {
     const {fixture, timestamp, archived, settings, query} = await prepareApprovedReply();
     const before = financialRecords();

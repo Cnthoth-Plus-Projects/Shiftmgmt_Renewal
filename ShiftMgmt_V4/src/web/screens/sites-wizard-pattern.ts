@@ -1,3 +1,5 @@
+import { NocRosterEditor, nocSummary } from "./sites-noc-roster";
+import { isPangyoNoc } from "../../shared/domain/noc-roster";
 import { WorkforceDialog } from "./workforce-dialog";
 import type { HolidayCategory } from "../../shared/domain/holiday-pattern";
 import { SitesPatternDialog } from "./sites-pattern-dialog";
@@ -31,8 +33,10 @@ export function findDutyTypeByCode(code: string, all: ShiftPatternDutyTypeInput[
 }
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); e.className = className; if (text) e.textContent = text; return e; };
 export interface SitesWizardPatternOptions {
+  previewMonth?: string;
   container: HTMLElement; draft: PatternDraft; historyManager: PatternHistoryManager; onChange: () => void;
   sessionRole?: string; existingPatterns?: import("../../shared/domain/model").ShiftPatternRecord[]; onSessionExpired?: () => void;
+  siteName?: string;
   employees?: import("../../shared/domain/model").EmployeeRecord[];
 }
 
@@ -55,6 +59,7 @@ export class SitesWizardPattern {
   private errorMessage = "";
   private holidayEditor: SitesHolidayPolicyEditor | null = null;
   private detailEditor: SitesPatternDialog | null = null;
+  private nocEditor = new NocRosterEditor();
   private guideDialog = new WorkforceDialog();
   private exceptionsEditor:SitesExceptionsEditor|null=null;
   constructor(options: SitesWizardPatternOptions) {
@@ -62,9 +67,9 @@ export class SitesWizardPattern {
     this.initialDraft = structuredClone(options.draft); this.historyManager = options.historyManager; this.onChange = options.onChange;
     this.selectedDutyId = this.draft.dutyTypes[0]?.id || "";
     this.selectedSimTeam = this.draft.teamSettings.find(t => t.isActive !== false)?.teamLabel || "";
-    this.selectedCalendarMonth = this.draft.effectiveFrom?.slice(0, 7) || new Date().toLocaleDateString("sv-SE").slice(0, 7);
+    this.selectedCalendarMonth = options.previewMonth || this.draft.effectiveFrom?.slice(0, 7) || new Date().toLocaleDateString("sv-SE").slice(0, 7);
   }
-  public destroy(): void { this.disposed = true; this.request++; this.paletteComponent?.destroy(); this.library?.destroy(); this.holidayEditor?.destroy(); this.detailEditor?.destroy(); this.exceptionsEditor?.destroy();this.guideDialog.close(); }
+  public destroy(): void { this.disposed = true; this.request++; this.paletteComponent?.destroy(); this.library?.destroy(); this.holidayEditor?.destroy(); this.detailEditor?.destroy(); this.nocEditor.destroy();this.exceptionsEditor?.destroy();this.guideDialog.close(); }
   private changed(render = true): void {
     this.historyManager.record(this.draft); this.onChange();
     if (render) this.render(); else { this.refreshSimulation(); this.syncPaintLabels(); }
@@ -80,7 +85,7 @@ export class SitesWizardPattern {
       const dates = new Set<string>();
       for (const result of results) {
         if (!result.ok) { if (/SESSION|AUTH_SESSION/.test(result.errorCode)) this.options.onSessionExpired?.(); throw new Error(result.message); }
-        for (const date of result.data.publicHolidayDates) dates.add(date);
+        for (const date of result.data.rotationHolidayDates ?? result.data.publicHolidayDates) dates.add(date);
       }
       this.holidayDates = dates; this.holidayState = "ready";
     } catch { if (this.disposed || request !== this.request) return; this.holidayState = "unavailable"; }
@@ -113,6 +118,33 @@ export class SitesWizardPattern {
     const exceptionButton=this.button(`날짜·개인 예외 · ${this.draft.holidayPolicy?.dateExceptions?.length??0}건`,()=>{this.exceptionsEditor?.destroy();this.exceptionsEditor=new SitesExceptionsEditor(this.draft,this.options.employees??[],()=>this.changed());this.exceptionsEditor.open();},"btn-pattern-exceptions");exceptionButton.classList.add("sites-exceptions-entry");palette.querySelector("h2")!.append(exceptionButton);
     const patternBody = element("div", "sites-editor-scroll");
     if (this.errorMessage) { const alert = element("div", "sites-editor-alert", this.errorMessage); alert.setAttribute("role", "alert"); patternBody.append(alert); this.errorMessage = ""; }
+    const noc = this.draft.holidayPolicy?.nocRoster;
+    if (isPangyoNoc(this.options.siteName) || noc) {
+      const entry = this.button("판교NOC 조 편성", () => this.openNocEditor(), "btn-pattern-noc");
+      entry.className = "btn-primary sites-noc-entry";
+      patternBody.append(entry);
+      if (noc) {
+        palette.querySelector("h2")!.firstChild!.textContent = "전용 근무 규칙";
+        paletteBody.replaceChildren(element("p","sites-form-help","평일·주말 주간은 각자 해당하는 날만 순서가 이어집니다. 야간은 기본조가 토·일과 공휴일에도 매일 순서대로 근무합니다."),
+          element("p","sites-form-help","아래 달력에서 이름을 골라 확인하세요. 특정 날짜에만 변경하려면 ‘날짜·개인 예외’를 누르세요."));
+        const names = new Map(this.nocPeople().map(p => [p.id, p.name]));
+        const groups = element("div", "sites-noc-groups");
+        for(const [lane,title] of [["base","기본조"],["weekend","주말조"]] as const) {
+          const list = element("div");
+          list.append(element("strong","",title));
+          for(const group of [...new Set(noc.members.map(m=>m[lane]).filter(Boolean))].sort()) {
+            const row = element("p");
+            row.append(element("b","",group+"조"),document.createTextNode(noc.members.filter(m=>m[lane]===group)
+              .map(m=>names.get(m.employeeId)??"배정 확인 필요").join(", ")));
+            list.append(row);
+          }
+          groups.append(list);
+        }
+        paletteBody.append(groups);
+        patternBody.append(nocSummary(noc));
+      } else patternBody.append(element("p","sites-form-help","직원마다 기본조와 주말조를 따로 선택하세요. 기존 근무표와 배정 이력은 유지됩니다."));
+    }
+    if (!noc) {
     patternBody.append(this.renderPaintBar());
     this.library = new SitesPatternLibrary({draft:this.draft,onApply:()=>this.changed(),onError:message=>{this.errorMessage=message;this.render();},onSessionExpired:this.options.onSessionExpired});
     const openDetails=(team?:string)=>{this.detailEditor?.destroy();this.detailEditor=new SitesPatternDialog(this.draft,()=>this.changed(),team);this.detailEditor.open();};
@@ -121,6 +153,7 @@ export class SitesWizardPattern {
     if(this.draft.teamSettings.filter(t=>t.isActive!==false).length>4){
       pattern.classList.add("sites-pattern-many-teams");pattern.querySelector("h2")!.append(this.button("휴일 설정",()=>this.openHoliday(),"btn-holiday-policy"),this.button("가이드",()=>this.openGuide(),"btn-pattern-guide"));
     }else patternBody.append(this.renderSupport());
+    }
     pattern.append(patternBody); workspace.append(palette, pattern, this.renderCalendar()); this.container.append(workspace);
     if (focus) {
       const selector = focus.id ? `#${CSS.escape(focus.id)}` : focus.team && focus.index !== undefined ? `.sites-pattern-cell[data-team="${CSS.escape(focus.team)}"][data-index="${CSS.escape(focus.index)}"]` : focus.idx !== undefined && focus.cls ? `.${CSS.escape(focus.cls)}[data-idx="${CSS.escape(focus.idx)}"]` : focus.team && focus.cls ? `.${CSS.escape(focus.cls)}[data-team="${CSS.escape(focus.team)}"]` : "";
@@ -204,11 +237,23 @@ export class SitesWizardPattern {
     return findDutyTypeByCode(code, duties)?.label || ({ D: "주간", E: "석간", N: "야간" } as Record<string, string>)[code] || code;
   }
   private refreshSimulation(): void { const old = this.container.querySelector("#sites-simulation-section"); if (old) old.replaceWith(this.renderCalendar()); }
+  public openNocEditor() {
+    if (!this.disposed && (isPangyoNoc(this.options.siteName) || this.draft.holidayPolicy?.nocRoster)) {
+      this.nocEditor.open(this.draft, this.nocPeople(), () => this.changed(), this.options.previewMonth);
+    }
+  }
+  private nocPeople() {
+    return (this.options.employees ?? []).filter(p => p.currentSiteId === this.draft.siteId && p.status !== "retired");
+  }
   private renderCalendar(): HTMLElement {
     const section = element("section", "sites-editor-column sites-simulation-column"); section.id = "sites-simulation-section"; section.setAttribute("aria-label", "3개월 근무 미리보기");
     section.append(element("h2", "sites-editor-heading", "3개월 시뮬레이션"));
     const controls = element("div", "sites-calendar-controls"); const teamSelect = element("select", "sites-form-select"); teamSelect.id = "sel-sim-team"; teamSelect.setAttribute("aria-label", "미리보기 조");
-    const teams = this.draft.teamSettings.filter(t => t.isActive !== false); if (!teams.some(t => t.teamLabel === this.selectedSimTeam)) this.selectedSimTeam = teams[0]?.teamLabel || "";
+    const noc = this.draft.holidayPolicy?.nocRoster;
+    const people = noc ? this.nocPeople() : undefined;
+    if (noc) teamSelect.setAttribute("aria-label","미리보기 직원");
+    const teams = people ? people.map(p=>({teamLabel:p.employeeCode,displayName:p.name+" · "+p.employeeCode}))
+      : this.draft.teamSettings.filter(t => t.isActive !== false); if (!teams.some(t => t.teamLabel === this.selectedSimTeam)) this.selectedSimTeam = teams[0]?.teamLabel || "";
     for (const team of teams) { const o = element("option", "", team.displayName || team.teamLabel); o.value = team.teamLabel; teamSelect.append(o); } teamSelect.value = this.selectedSimTeam;
     teamSelect.addEventListener("change", () => { this.selectedSimTeam = teamSelect.value; this.refreshSimulation(); });
     const date = element("input", "sites-form-input"); date.type = "date"; date.id = "sites-sim-start-date"; date.value = `${this.selectedCalendarMonth}-01`; date.setAttribute("aria-label", "미리보기 기준월을 선택할 날짜");
@@ -216,20 +261,23 @@ export class SitesWizardPattern {
     const body = element("div", "sites-editor-scroll sites-calendar-scroll");
     body.append(element("p", "sites-form-help", "날짜 선택: 시간 확인 · —: 적용 전/근무 없음"));
     if (this.holidayState !== "ready") body.append(element("p", "sites-form-help sites-holiday-note", this.holidayState === "loading" ? "공휴일을 확인하고 있습니다." : "공휴일 확인이 필요합니다. 휴일 시간은 다시 조회한 뒤 확인해 주세요."));
-    const legend = element("div", "sites-calendar-legend"); const codes = getDutyCodes(this.draft.dutyTypes, this.draft.dutyCodes); for (const duty of this.draft.dutyTypes.filter(d => d.kind === "work")) legend.append(element("span", `duty-${codes[duty.id]}`, duty.label)); legend.append(element("span", "duty-O", this.dutyLabel("O", this.draft.dutyTypes))); body.append(legend);
+    if(noc) section.classList.add("sites-noc-calendar");
+    const legend = element("div", "sites-calendar-legend"); const codes = getDutyCodes(this.draft.dutyTypes, this.draft.dutyCodes); for (const duty of this.draft.dutyTypes.filter(d => d.kind === "work" && (!noc || ["D","N"].includes(codes[d.id])))) legend.append(element("span", `duty-${codes[duty.id]}`, duty.label)); legend.append(element("span", "duty-O", this.dutyLabel("O", this.draft.dutyTypes))); body.append(legend);
     const validation = validatePatternDraft(this.draft, "미리보기", this.options.existingPatterns);
     if (!validation.isValid) { const alert = element("div", "sites-editor-alert", `설정을 확인해 주세요. ${validation.issues.slice(0, 4).map(i => i.message).join(" · ")}`); alert.setAttribute("role", "alert"); body.append(alert); section.append(body); return section; }
-    const result = runThreeMonthSimulation({ draft: this.draft, startMonth: this.selectedCalendarMonth, existingPatterns: this.options.existingPatterns, publicHolidayDates: this.holidayState === "ready" ? this.holidayDates : undefined });
+    const result = runThreeMonthSimulation({ assignedEmployees:people, draft: this.draft, startMonth: this.selectedCalendarMonth, existingPatterns: this.options.existingPatterns, publicHolidayDates: this.holidayState === "ready" ? this.holidayDates : undefined });
     const months = element("div", "sites-sim-months-row");
     for (const month of result.months) {
       const box = element("div", "sites-sim-month-box"); box.append(element("h3", "sites-sim-month-title", `${month.scheduleMonth.replace("-", "년 ")}월 · ${month.dates.length}일`));
+      if (month.issues?.length) box.append(element("p","sites-editor-alert",month.issues[0]+(month.issues.length>1 ? " 외 "+(month.issues.length-1)+"건" : "")));
       const applied = month.appliedPattern;
       const info = element("p", "sites-applied-pattern", applied ? `${month.isDraftPattern ? "편집 중인 설정" : "저장된 설정"} · ${applied.name} · 적용일 ${applied.effectiveFrom || "미지정"}` : "이달에 적용할 설정이 없습니다."); info.title = info.textContent || ""; box.append(info);
       const grid = element("div", "sites-sim-grid"); ["일", "월", "화", "수", "목", "금", "토"].forEach((day, i) => grid.append(element("div", `sites-sim-day-head ${i === 0 ? "sun" : i === 6 ? "sat" : ""}`, day)));
       if (month.dates.length) for (let i = 0; i < new Date(`${month.dates[0]}T12:00:00`).getDay(); i++) grid.append(element("div", "sites-sim-empty"));
       const map = month.teamDailyDuty.get(this.selectedSimTeam), duties = applied?.dutyTypes || this.draft.dutyTypes;
       for (const workDate of month.dates) {
-        const code = map?.get(workDate) || "—", label = this.dutyLabel(code, duties), item = month.items.find(i => i.teamLabel === this.selectedSimTeam && i.workDate === workDate);
+        const item = month.items.find(i => (noc ? i.employeeCode : i.teamLabel) === this.selectedSimTeam && i.workDate === workDate);
+        const code = (noc ? item?.dutyCode : map?.get(workDate)) || "—", label = this.dutyLabel(code, duties);
         const cell = element("button", `sites-sim-cell duty-${code === "—" ? "none" : code}`); cell.type = "button"; cell.dataset.date = workDate; cell.dataset.team = this.selectedSimTeam; cell.dataset.duty = code;
         const summary = `${workDate} · ${label}${item?.startTime ? ` · ${item.startTime}~${item.endTime} · 휴게 ${item.breakMinutes || 0}분` : ""}`;
         cell.title = summary; cell.setAttribute("aria-label", summary); if (this.holidayDates.has(workDate)) cell.classList.add("sites-sim-holiday");
@@ -239,6 +287,6 @@ export class SitesWizardPattern {
     }
     body.append(months, element("p", "sites-form-help", "월간 근무표와 동일하게 월 1일 기준 설정을 사용합니다. 월중 신규 설정은 기존 설정이 있으면 다음 달부터 보일 수 있습니다."));
     if (this.draft.dutyTypes.filter(d => d.kind === "off").length > 1) body.append(element("p", "sites-form-help", "여러 휴무 유형은 달력에서 ‘휴무’로 함께 표시합니다."));
-    const detail = element("p", "sites-calendar-day-detail", this.draft.holidayPolicy?.dateExceptions?.some(r=>r.scope==="employee")?"조별 대표 달력 · 개인 변경은 ‘날짜·개인 예외 → 결과 미리보기’에서 확인 · 날짜를 누르면 시간·휴게 표시":"날짜 선택: 시간·휴게 확인 · 월 1일 기준 설정 사용(월중 변경은 다음 달에 보일 수 있음) · —: 적용 전/근무 없음"); detail.setAttribute("role", "status"); section.append(body, detail); return section;
+    const detail = element("p", "sites-calendar-day-detail", noc ? "직원과 날짜를 선택하면 근무시간과 휴게시간을 확인할 수 있습니다." : this.draft.holidayPolicy?.dateExceptions?.some(r=>r.scope==="employee")?"조별 대표 달력 · 개인 변경은 ‘날짜·개인 예외 → 결과 미리보기’에서 확인 · 날짜를 누르면 시간·휴게 표시":"날짜 선택: 시간·휴게 확인 · 월 1일 기준 설정 사용(월중 변경은 다음 달에 보일 수 있음) · —: 적용 전/근무 없음"); detail.setAttribute("role", "status"); section.append(body, detail); return section;
   }
 }

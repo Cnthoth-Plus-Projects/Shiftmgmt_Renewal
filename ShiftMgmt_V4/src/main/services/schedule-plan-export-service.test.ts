@@ -9,6 +9,7 @@ import { inspectDocumentTemplateImport } from "./document-template-management-se
 import { saveStoredEmployeeAssignment } from "./employee-history-service";
 import { saveStoredEmployee } from "./employee-storage-service";
 import {
+  listStoredMonthlySchedules,
   resetMonthlyScheduleStorageForTest,
   saveStoredMonthlySchedule
 } from "./monthly-schedule-storage-service";
@@ -17,14 +18,17 @@ import {
   saveStoredHolidayItem,
   saveStoredDocumentTemplateVersion
 } from "./operations-storage-service";
+import { compareDistributionRows } from "./performance-distribution-rows";
 import { exportMonthlySchedulePlan } from "./schedule-plan-export-service";
+import { previewMonthlySchedulePlan } from "./schedule-plan-preview-service";
+import { LEGACY_NOC_TEMPLATE, NOC_CAPACITY_NOTICE, NOC_TEMPLATE } from "../../shared/domain/noc-roster";
 import { parseReturnedSchedulePerformanceFile } from "./schedule-return-performance-parser";
 import {
   listStoredShiftPatterns,
   saveStoredShiftPattern
 } from "./shift-pattern-storage-service";
 import { listStoredSites } from "./site-storage-service";
-import { initializeSqliteStorage, resetSqliteStorageForTest } from "./sqlite-storage-service";
+import { initializeSqliteStorage, getSqliteDatabase, resetSqliteStorageForTest } from "./sqlite-storage-service";
 import { getDefaultDocumentLayoutDefinition } from "./document-layout-definition-service";
 import {
   resetDocumentLayout,
@@ -88,6 +92,93 @@ const createAssignedEmployee = (input: {
 };
 
 describe("schedule-plan-export-service", () => {
+  it.each([3, 10])("기존 판교NOC 주간 %i명은 원래 양식을 유지하고 초과하면 동의한 사본만 2번으로 출력한다", async count => {
+    initializeSqliteStorage({ dbPath: path.resolve(process.cwd(), "artifacts", "tests", "schedule-plan-export.test.sqlite") });
+    const site = listStoredSites().find(row => row.name === "보라매DC")!;
+    const pattern = listStoredShiftPatterns(site.id)[0]!;
+    const items = Array.from({length: count}, (_, i) => {
+      const employeeCode = "OLD-" + (10 + i);
+      createAssignedEmployee({employeeCode, name:"이전" + i, siteId:site.id, shiftGroup:"A조"});
+      return {employeeCode, teamLabel:"A조", sortOrder:i, workDate:"2026-11-03", dutyCode:"D",
+        startTime:"09:00", endTime:"18:00", breakMinutes:60};
+    });
+    const input = {siteId:site.id, patternId:pattern.id, scheduleMonth:"2026-11", generatedBy:"admin",
+      templateVersionId:LEGACY_NOC_TEMPLATE, items};
+    const saved = saveStoredMonthlySchedule(input);
+    getSqliteDatabase()!.prepare("UPDATE sites SET name = ? WHERE id = ?").run("판교NOC",site.id);
+    expect(saveStoredMonthlySchedule({...input,id:saved.id,templateVersionId:NOC_TEMPLATE}).templateVersionId).toBe(LEGACY_NOC_TEMPLATE);
+    const copy = count > 4;
+    if (copy) await expect(previewMonthlySchedulePlan(saved.id)).rejects.toThrow(NOC_CAPACITY_NOTICE);
+    const preview = await previewMonthlySchedulePlan(saved.id, copy);
+    const exported = await exportMonthlySchedulePlan({scheduleId:saved.id, userDataPath:process.cwd(), outputDir:testOutputDir, useNocCopy:copy});
+    expect(preview?.updateCount).toBe(exported?.updateCount);
+    expect(exported?.templateVersionId).toBe(copy ? NOC_TEMPLATE : LEGACY_NOC_TEMPLATE);
+    const parsed = await parseReturnedSchedulePerformanceFile({filePath:exported!.outputPath,fileId:"old-noc"});
+    expect(parsed.templateVariant).toBe(copy ? "sample2" : "sample1");
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.readFile(exported!.outputPath);
+    const sheet = book.getWorksheet("교대 근무 계획표")!;
+    expect(Array.from({length: count}, (_,i) => sheet.getCell(14,26+i).text)).toEqual(items.map((_,i) => "이전"+i));
+    expect(listStoredMonthlySchedules(site.id).find(s=>s.id===saved.id)?.templateVersionId).toBe(LEGACY_NOC_TEMPLATE);
+  });
+  it("판교NOC 전용 2번 양식에 평일 9명·주말 편성·매일 야간을 보존하고 회신 실적을 읽는다",async()=>{
+    initializeSqliteStorage({dbPath:path.resolve(process.cwd(),"artifacts","tests","schedule-plan-export.test.sqlite")});
+    const site = listStoredSites().find(item=>item.name==="보라매DC")!;
+    const seed = listStoredShiftPatterns(site.id)[0]!;
+    getSqliteDatabase()!.prepare("UPDATE sites SET name = ? WHERE id = ?").run("판교NOC",site.id);
+    const employees = Array.from({length:18},(_,i)=>{
+      const shiftGroup="ABCDEF"[Math.floor(i/3)]+"조";
+      const employee=createAssignedEmployee({employeeCode:"NOC-"+(10+i),name:"검증"+(10+i),siteId:site.id,shiftGroup});
+      return {...employee,currentSiteId:site.id,currentShiftGroup:shiftGroup};
+    });
+    const cycle = {startDate:"2026-11-01",startTime:"09:00",endTime:"18:00",breakMinutes:60};
+    const nocRoster={
+      members:employees.map((e,i)=>({employeeId:e.id,base:e.currentShiftGroup[0],weekend:i===0||i===4?"H":i===1||i===3?"A":""})),
+      weekday:{...cycle,order:["ABC"]},weekend:{...cycle,order:["H","A"]},
+      publicDay:{...cycle,order:["A"],startTime:"10:00",endTime:"16:00",breakMinutes:30},
+      night:{...cycle,order:["D","E","F"],startTime:"18:00",endTime:"09:00",breakMinutes:90}
+    };
+    const written=saveStoredShiftPattern({...seed,id:undefined,name:"판교NOC 검수",effectiveFrom:"2026-11-01",holidayPolicy:{version:1,rules:{},nocRoster}});
+    const pattern=listStoredShiftPatterns(site.id).find(p=>p.id===written.id)!;
+    expect(pattern.holidayPolicy?.nocRoster).toEqual(nocRoster);
+    const dates=new Set(["2026-11-01","2026-11-03"]);
+    for(const holidayDate of dates) saveStoredHolidayItem({year:2026,holidayDate,name:"검수 공휴일"});
+    const items=buildMonthlyScheduleDraft({pattern,employees,scheduleMonth:"2026-11",publicHolidayDates:dates});
+    expect(items).toHaveLength(540);
+    const saved=saveStoredMonthlySchedule({siteId:site.id,scheduleMonth:"2026-11",patternId:pattern.id,generatedBy:"admin",
+      templateVersionId:"template-schedule-sample1-2026-1",items});
+    expect(saved.templateVersionId).toBe("template-schedule-sample2-2026-1");
+    const exported=await exportMonthlySchedulePlan({scheduleId:saved.id,userDataPath:process.cwd(),outputDir:testOutputDir});
+    const book=new ExcelJS.Workbook();
+    await book.xlsx.readFile(exported!.outputPath);
+    const sheet=book.getWorksheet("교대 근무 계획표")!;
+    const summary=sheet.getCell("B7").text;
+    expect(summary).toContain("(기본 그룹 현황) A: 검증10, 검증11, 검증12");
+    expect(summary).toContain("H: 검증10, 검증14");
+    expect(summary).toContain("총 18명");
+    expect(sheet.getRow(7).height).toBe(55);
+    expect(sheet.getCell("Z12").text).toBe("검증10");
+    expect(sheet.getCell("AA12").text).toBe("검증14");
+    expect(sheet.getCell("AL12").text).toBe("검증19");
+    expect(sheet.getCell("AL13").text).toBe("검증22");
+    expect(sheet.getCell("AH13").text).toBe("검증18");
+    expect(JSON.stringify(sheet.getSheetValues())).toContain("H(S)");
+    for(let i=0;i<30;i++){
+      const day="2026-11-"+String(i+1).padStart(2,"0");
+      for(const [duty,first,length] of [["D",26,12],["N",38,4]] as const){
+        const values=Array.from({length},(_,j)=>sheet.getCell(12+i,first+j).text).filter(n=>n&&n!=="-");
+        expect(values.sort(),day+duty).toEqual(items.filter(row=>row.workDate===day&&row.dutyCode===duty).map(row=>row.employeeName).sort());
+      }
+    }
+    const parsed=await parseReturnedSchedulePerformanceFile({filePath:exported!.outputPath,fileId:"noc-test"});
+    const comparisons=compareDistributionRows(saved,parsed.intakeReview.roster!,parsed.entries,new Map(employees.map(e=>[e.employeeCode,e])));
+    expect(comparisons.filter(row=>row.issue || row.change!=="same").slice(0,3)).toEqual([]);
+    expect(comparisons).toHaveLength(291);
+    const legal=parsed.entries.filter(e=>e.section==="legal-holiday");
+    expect(legal.filter(e=>e.workDate==="2026-11-01")).toHaveLength(5);
+    expect(legal.filter(e=>e.workDate==="2026-11-03")).toHaveLength(6);
+    expect(legal.find(e=>e.workDate==="2026-11-03"&&e.employeeCode==="NOC-10")).toMatchObject({startTime:"10:00",endTime:"16:00",totalWorkMinutes:330});
+  });
   it.each(["sample1", "sample2"] as const)("%s round trip keeps public-weekend hours, excludes ordinary weekends and preserves explicit off/zero", async variant => {
     initializeSqliteStorage({ dbPath: path.resolve(process.cwd(), "artifacts", "tests", "schedule-plan-export.test.sqlite") });
     const site = listStoredSites().find(item => item.name === "보라매DC")!;

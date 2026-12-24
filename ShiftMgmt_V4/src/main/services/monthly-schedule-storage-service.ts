@@ -1,3 +1,4 @@
+import { isPangyoNoc, NOC_TEMPLATE } from "../../shared/domain/noc-roster";
 import { randomUUID } from "node:crypto";
 import { checkAssignments, checkChanges } from "../../shared/domain/schedule-simulation";
 
@@ -202,7 +203,9 @@ export const saveStoredMonthlySchedule = (
   const id = existing ? String(existing.id) : randomUUID();
   const generatedAt = existing ? String(existing.generated_at) : new Date().toISOString();
 
-  const defaultTemplateVersionId =
+  const siteName = database.prepare("SELECT name FROM sites WHERE id = ?").get(input.siteId)?.name;
+  const defaultTemplateVersionId = isPangyoNoc(String(siteName))
+    ? (existing?.site_id === input.siteId && existing.template_version_id ? String(existing.template_version_id) : NOC_TEMPLATE) :
     input.templateVersionId ??
     resolveStoredDefaultDocumentTemplateVersion("schedule")?.id ??
     null;

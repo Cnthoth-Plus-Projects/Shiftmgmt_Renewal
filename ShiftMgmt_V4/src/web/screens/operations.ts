@@ -32,6 +32,8 @@ const TABS: TabConfig[] = [
 ];
 
 export interface OperationsScreenOptions {
+  holiday?: import("./workflow-guide").HolidayImportTarget;
+  onReturnFromHolidays?: (target?: import("./workflow-guide").ScheduleTarget) => void;
   container: HTMLElement;
   session?: AuthSession;
   initialTab?: OperationsTabId;
@@ -54,6 +56,8 @@ export class OperationsScreen {
   private userManagementOnly = false;
   private initialLegacyReview = false;
   private initialFolderSetting?: WorkflowFolderSetting;
+  private holiday?: OperationsScreenOptions["holiday"];
+  private onReturnFromHolidays?: OperationsScreenOptions["onReturnFromHolidays"];
 
   constructor(
     optionsOrContainer: OperationsScreenOptions | HTMLElement,
@@ -67,6 +71,8 @@ export class OperationsScreen {
       this.onSessionExpired = optionsOrContainer.onSessionExpired;
       this.initialLegacyReview = optionsOrContainer.initialLegacyReview === true;
       this.initialFolderSetting = optionsOrContainer.initialFolderSetting;
+      this.holiday = optionsOrContainer.holiday;
+      this.onReturnFromHolidays = optionsOrContainer.onReturnFromHolidays;
     } else {
       this.container = optionsOrContainer;
       this.session = session;
@@ -252,7 +258,8 @@ export class OperationsScreen {
         this.initialFolderSetting = undefined;
         break;
       case "holidays":
-        this.activeTabInstance = new OperationsHolidaysTab(this.tabContentEl, () => this.reportSessionExpired());
+        this.activeTabInstance = new OperationsHolidaysTab(this.tabContentEl, () => this.reportSessionExpired(), this.holiday, this.onReturnFromHolidays);
+        this.holiday = undefined;
         break;
       case "rates":
         this.activeTabInstance = new OperationsRatesTab(this.tabContentEl, () => this.reportSessionExpired());

@@ -46,7 +46,7 @@ export function resizeTeamPatterns(rows:PresetTeamPattern[],length:number):Prese
   return rows.map(r=>({...copy(r),steps:Array.from({length},(_,i)=>r.steps[i]?{...r.steps[i],stepIndex:i}:{stepIndex:i,dutyCode:"",breakMinutes:0})}));
 }
 export function makePatternPreset(d:PatternDraft):PatternPresetDefinition{
-  const holidayPolicy=copy(d.holidayPolicy);if(holidayPolicy)delete holidayPolicy.dateExceptions;
+  const holidayPolicy=copy(d.holidayPolicy);if(holidayPolicy){delete holidayPolicy.dateExceptions;delete holidayPolicy.nocRoster;}
   return parsePatternPresetDefinition({holidayPolicy,version:1,effectiveFrom:d.effectiveFrom,patternStartDate:guiBaseDate(d),dutyTypes:copy(d.dutyTypes),dutyCodes:getDutyCodes(d.dutyTypes,d.dutyCodes),rows:projectTeamPatterns(d)});
 }
 export function loadPatternPreset(d:PatternDraft,definition:PatternPresetDefinition):void{
@@ -55,6 +55,7 @@ export function loadPatternPreset(d:PatternDraft,definition:PatternPresetDefinit
   const retainedCodes=new Set(d.cycles.filter(c=>c.teamIndexes.some(i=>!activeLabels.has(i.teamLabel))||d.teamCycleAssignments.some(a=>a.cycleKey===c.cycleKey&&!activeLabels.has(a.teamLabel))).flatMap(c=>c.steps.map(s=>s.dutyCode)));
   for(const old of d.dutyTypes){const code=oldCodes[old.id],incoming=p.dutyTypes.find(t=>p.dutyCodes[t.id]===code);if(retainedCodes.has(code)&&incoming&&(incoming.label!==old.label||incoming.kind!==old.kind))throw Error("비활성 조에서 사용하는 근무 유형 이름이 저장 패턴과 다릅니다. 기존 자료를 보존하기 위해 불러오기를 중단했습니다.");}
   work.dutyTypes=p.dutyTypes.map(t=>{const code=p.dutyCodes[t.id],old=t.kind==="work"?d.dutyTypes.find(o=>o.kind==="work"&&oldCodes[o.id]===code):d.dutyTypes.find(o=>o.kind==="off"&&o.label===t.label);return {...copy(t),id:old?.id||t.id};});work.dutyCodes={};work.dutyTypes.forEach((t,i)=>{if(work.dutyCodes![t.id]!==undefined)throw Error("기존 근무 유형 식별값과 충돌하여 불러오기를 중단했습니다.");work.dutyCodes![t.id]=p.dutyCodes[p.dutyTypes[i].id];});for(const duty of d.dutyTypes){const code=oldCodes[duty.id];if(duty.kind==="work"&&!Object.values(work.dutyCodes).includes(code)&&d.cycles.some(c=>c.steps.some(s=>s.dutyCode===code))){work.dutyTypes.push(copy(duty));work.dutyCodes[duty.id]=code;}}if(work.dutyTypes.filter(t=>t.kind==="work").length>3)throw Error("기존 조의 근무 유형을 보존할 수 없어 불러오기를 중단했습니다.");const rows=p.rows.map((r,i)=>({...r,teamLabel:active[i].teamLabel,displayName:active[i].displayName||active[i].teamLabel}));applyTeamPatterns(work,rows,p.patternStartDate);work.effectiveFrom=p.effectiveFrom;work.holidayPolicy=copy(p.holidayPolicy);
+  if(d.holidayPolicy?.nocRoster){work.holidayPolicy??={version:1,rules:{}};work.holidayPolicy.nocRoster=copy(d.holidayPolicy.nocRoster);}
   if(d.holidayPolicy?.dateExceptions?.length){work.holidayPolicy??={version:1,rules:{}};work.holidayPolicy.dateExceptions=copy(d.holidayPolicy.dateExceptions);}
   if(work.holidayPolicy)for(const rule of Object.values(work.holidayPolicy.rules)){
     if(rule.teamPatterns){const old=rule.teamPatterns;rule.teamPatterns=Object.fromEntries(p.rows.map((r,i)=>[active[i].teamLabel,old[r.teamLabel]]));}

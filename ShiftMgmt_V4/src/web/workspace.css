@@ -23,6 +23,17 @@
 }
 #perf-workflow-guide:empty, #allowance-workflow-guide:empty { display: none; }
 .workflow-guide > p { flex-basis: 100%; margin: 0; }
+.workflow-guide.holiday-reminder {
+  align-items: center;
+  padding: .4rem .75rem;
+  gap: .4rem .75rem;
+  background: var(--surface);
+  border-inline-start: 3px solid #d38a28;
+  width: 100%;
+}
+.workflow-guide.holiday-reminder > p { flex: 1 1 22rem; font-size: .9rem; line-height: 1.45; }
+.workflow-guide.holiday-reminder > button { min-height: 34px; padding: .25rem .75rem; }
+.ops-holiday-year-field:has(#btn-holiday-return) { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
 :is(#perf-workflow-guide, #allowance-workflow-guide) .workflow-guide > p { flex: 1 1 20rem; }
 .workflow-guide textarea { width: 100%; color: inherit; background: var(--surface, Canvas); }
 .workflow-steps {

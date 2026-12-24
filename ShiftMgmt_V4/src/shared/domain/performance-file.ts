@@ -522,6 +522,7 @@ export interface PerformanceOverviewRow {
   entry: PerformanceEntryRecord;
   approvalStatus: PerformanceOverviewApprovalStatus;
   canApprove: boolean;
+  assignmentIssue?: string;
   needsReapproval: boolean;
   reapprovalStatus: PerformanceReapprovalStatus;
   isChangeLocked: boolean;

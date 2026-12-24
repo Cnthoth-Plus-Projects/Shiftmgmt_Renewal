@@ -52,7 +52,8 @@ import { getSqliteDatabase, isSqliteStorageReady } from "./sqlite-storage-servic
 import { getStoredAppSettingsSnapshot } from "./app-settings-storage-service";
 import { buildPerformanceFileDetailFromPath } from "./performance-file-intake-service";
 import { listStoredEmployees } from "./employee-storage-service";
-import { listStoredEmployeeWageRates } from "./employee-history-service";
+import { listStoredEmployeeAssignments, listStoredEmployeeWageRates } from "./employee-history-service";
+import { holidayAssignmentIssue } from "./performance-assignment";
 import {
   deleteAllowanceCalculationByApprovalId,
   getLatestAllowanceCalculationByApprovalId,
@@ -521,6 +522,11 @@ export const approvePerformanceFile = async (
     !canReapproveCurrentCycle
   ) {
     return buildAlreadyProcessedResult();
+  }
+
+  if (entry.section === "legal-holiday") {
+    const issue = holidayAssignmentIssue(entry, wageEmployee ? listStoredEmployeeAssignments(wageEmployee.id) : []);
+    if (issue) return buildApprovalBlockedResult(issue);
   }
 
   if (context?.requireExpectedPolicyFingerprint) {

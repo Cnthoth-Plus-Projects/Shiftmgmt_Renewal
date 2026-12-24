@@ -8,7 +8,6 @@ import {
   type SiteEmployeeIdentity,
   buildEmployeeIdentityMap,
   buildSiteListItems,
-  filterAndPaginateSites,
   calculateSiteKpis
 } from "./sites-model";
 import { SitesList } from "./sites-list";
@@ -96,6 +95,7 @@ export class SitesScreen {
     if (this.isDestroyed) return;
 
     this.listComponent?.destroy(); this.listComponent = null;
+    this.detailComponent = null;
 
     this.container.innerHTML = "";
     const root = document.createElement("div");
@@ -144,7 +144,9 @@ export class SitesScreen {
         : this.selectedPatternId ? sitePatterns.find(p => p.id === this.selectedPatternId) : resolveShiftPatternForDate(sitePatterns, new Date().toISOString().slice(0,10));
       const guide = this.guide;
       if (guide) {
-        const instruction = guide.issue === "assignments"
+        const instruction = guide.issue === "noc"
+          ? "기본조와 주말조를 확인하고 ‘초안에 적용’을 누르세요. 달력을 검토한 뒤 조직 구성에서 최종 저장하세요."
+          : guide.issue === "assignments"
           ? "실제 배정 시작일을 선택하세요. 인력 풀에서 직원을 누르고 오른쪽의 근무 조를 누른 뒤 최종 저장하세요."
           : "기본 설정에서 적용 시작일을 확인하세요. 다음 버튼으로 근무시간, 검토, 조직 구성을 차례로 확인한 뒤 최종 저장하세요.";
         guidePanel(root, `${targetSite?.name || "첫 근무지"} · ${guide.target.month} 근무표 준비. ${instruction}`);
@@ -187,10 +189,6 @@ export class SitesScreen {
     } else {
       // 목록 및 380px 상세 모드 (인력관리와 동일한 상단 KPI + 툴바 + 2열 stretch 본문 구조) (UI03-D08)
       const listItems = buildSiteListItems(this.sites, this.patterns, this.employees);
-
-      if (!this.selectedSiteId && listItems.length > 0) {
-        this.selectedSiteId = filterAndPaginateSites(listItems,{keyword:"",status:"ALL",patternFilter:"ALL",sortBy:"customer",sortOrder:"asc"},1,10).items[0]?.id||null;
-      }
 
       // 1. 최상단 KPI 요약 카드 (전체 폭)
       const kpis = calculateSiteKpis(listItems);
@@ -248,9 +246,9 @@ export class SitesScreen {
         session: this.session,
         sites: listItems,
         selectedSiteId: this.selectedSiteId,
-        onSelectSite: (siteId) => {
-          this.selectedSiteId = siteId;
-          this.updateDetailView();
+        onSelectSite: (site) => {
+          this.selectedSiteId = site?.id ?? null;
+          this.detailComponent?.selectSite(site);
         },
         onOpenCreateWizard: () => {
           if(!["planner","admin"].includes(this.session.role))return;
@@ -356,13 +354,6 @@ export class SitesScreen {
       this.errorMessage = err instanceof Error ? err.message : String(err);
       void this.render();
     }
-  }
-
-  private updateDetailView(): void {
-    if (!this.detailComponent) return;
-    const listItems = buildSiteListItems(this.sites, this.patterns, this.employees);
-    const selectedItem = listItems.find((s) => s.id === this.selectedSiteId) || null;
-    this.detailComponent.updateData(selectedItem, this.patterns, this.employees, this.identityMap);
   }
 
   private handleToggleDeactivate(siteId: string): void {

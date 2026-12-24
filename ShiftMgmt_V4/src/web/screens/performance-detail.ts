@@ -147,6 +147,7 @@ export class PerformanceDetailPanel {
     const overlap = Boolean(row.overtimeConflicts?.length);
     const actionDisabledReason = row.correctionRevised ? "마지막 확인 뒤 회신이 다시 바뀌었습니다. 아래에서 변경 내용을 재확인하세요." : row.correctionPending ? "수정 요청 중입니다. 아래에서 수정본을 확인하거나 요청을 취소하세요." : overlap
       ? "중복 확인이 필요합니다. 실적 상세에서 조치하기를 누르세요."
+      : row.assignmentIssue ? row.assignmentIssue
       : !this.canPerformAction
       ? "승인 담당 또는 관리자 권한이 필요합니다"
       : row.isChangeLocked
@@ -316,7 +317,7 @@ export class PerformanceDetailPanel {
         <!-- 실적은 원본 엑셀에서 수정하고 다시 읽은 뒤 승인한다. -->
         <div class="perf-action-btn-row">
           <button type="button" class="perf-btn-primary" id="btn-perf-approve" ${
-            row.correctionPending || overlap || !(row.canApprove || row.reapprovalStatus === "pending") || !this.canPerformAction || row.isChangeLocked ? "disabled" : ""
+            row.assignmentIssue || row.correctionPending || overlap || !(row.canApprove || row.reapprovalStatus === "pending") || !this.canPerformAction || row.isChangeLocked ? "disabled" : ""
           } title="${escapeHtml(actionDisabledReason || "실적을 승인합니다")}">
             <span class="material-symbols-outlined icon-18" aria-hidden="true">check_circle</span>
             <span>${row.needsReapproval ? "재승인" : "승인"}</span>

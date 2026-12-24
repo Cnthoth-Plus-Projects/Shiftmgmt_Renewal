@@ -8,6 +8,7 @@ import type {
   ShiftPatternUpsertInput,
   SiteUpsertInput,
 } from "../../../shared/bridge/contracts";
+import { isPangyoNoc, NOC_SETUP_HINT } from "../../../shared/domain/noc-roster";
 import { defaultScheduleRuleWarningSettings } from "../../../shared/domain/schedule-rule-warning";
 import { getStoredAppSettingsSnapshot } from "../../services/app-settings-storage-service";
 import { listStoredHolidayCalendars } from "../../services/operations-storage-service";
@@ -374,7 +375,10 @@ export const registerWorkforceRoutes = (
     const input = args[0] as MonthlyScheduleUpsertInput;
     return runIpcAction({
       action: async () => {
-        if (!input.simulation) return saveStoredMonthlySchedule(input);
+        const noc = isPangyoNoc(listStoredSites().find(s=>s.id===input.siteId)?.name);
+        if (!noc && !input.simulation) return saveStoredMonthlySchedule(input);
+        if (noc && !listStoredShiftPatterns(input.siteId).find(p=>p.id===input.patternId)?.holidayPolicy?.nocRoster)
+          throw Error(NOC_SETUP_HINT);
         const templateVersionId = await assertSimulationFits(input);
         return saveStoredMonthlySchedule({ ...input, templateVersionId });
       },
@@ -393,7 +397,7 @@ export const registerWorkforceRoutes = (
   registry.register("monthly-schedules:preview-plan", async (args, context) => {
     const scheduleId = args[0] as string;
     return runIpcAction({
-      action: () => previewMonthlySchedulePlan(scheduleId),
+      action: () => args[1] === true ? previewMonthlySchedulePlan(scheduleId, true) : previewMonthlySchedulePlan(scheduleId),
       errorCode: "MONTHLY_SCHEDULE_PREVIEW_FAILED",
       getErrorMessage,
       activity: trackSuccess(context, sessionManager, {
@@ -412,6 +416,7 @@ export const registerWorkforceRoutes = (
       action: () =>
         exportMonthlySchedulePlan({
           scheduleId,
+          ...(args[1] === true ? {useNocCopy: true} : {}),
           userDataPath: context.dataDir,
         }),
       errorCode: "MONTHLY_SCHEDULE_EXPORT_FAILED",
@@ -466,7 +471,7 @@ export const registerWorkforceRoutes = (
         }
 
         const appSettings = getStoredAppSettingsSnapshot({ userDataPath: context.dataDir });
-        const calendars = listStoredHolidayCalendars(year);
+        const calendars = listStoredHolidayCalendars();
         const holidayDatesSet = new Set<string>();
 
         for (const cal of calendars) {
@@ -501,6 +506,7 @@ export const registerWorkforceRoutes = (
 
         const result: SchedulePreparationContext = {
           year,
+          rotationHolidayDates: [...new Set(calendars.flatMap(c => (c.items ?? []).filter(i=>isValidIsoDateForYear(i.holidayDate,c.year)).map(i=>i.holidayDate)))].sort(),
           publicHolidayDates,
           warningSettings,
           exportDirectory: appSettings.scheduleExportDir,

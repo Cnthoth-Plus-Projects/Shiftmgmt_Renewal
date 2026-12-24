@@ -103,6 +103,7 @@ export class SitesWizard {
       this.assignmentDate = firstDay;
       if (!options.initialPattern) this.draft.effectiveFrom = firstDay;
       if (options.guide.issue === "assignments" && options.initialPattern) this.currentStep = "org";
+      if (options.guide.issue === "noc" && options.initialPattern) this.currentStep = "pattern";
     }
     this.historyManager.record(this.draft);
   }
@@ -228,6 +229,8 @@ export class SitesWizard {
       this.basicsComponent=basics;basics.render();
     } else if (this.currentStep === "pattern") {
       const pattern = new SitesWizardPattern({
+        previewMonth: this.options.guide?.issue === "noc" ? this.options.guide.target.month : undefined,
+        siteName: this.siteName,
         container: stepContentContainer,
         draft: this.draft,
         historyManager: this.historyManager,sessionRole:this.session.role,existingPatterns:this.existingPatterns.filter(p=>p.siteId===this.draft.siteId),onSessionExpired:this.options.onSessionExpired,employees:this.allEmployees,
@@ -236,8 +239,13 @@ export class SitesWizard {
         }
       });
       this.patternComponent=pattern;pattern.render();void pattern.loadHolidayData();
+      if (this.options.guide?.issue === "noc" && !this.openedNocEditor) {
+        this.openedNocEditor = true;
+        queueMicrotask(() => { if (this.alive() && this.patternComponent === pattern) pattern.openNocEditor(); });
+      }
     } else if (this.currentStep === "review") {
       const review = new SitesWizardReview({
+        employees: this.allEmployees,
         container: stepContentContainer,
         draft: this.draft,
         siteName: this.siteName,
@@ -442,6 +450,7 @@ export class SitesWizard {
     this.render();
   }
 
+  private openedNocEditor = false;
   private canNavigate(step: WizardStepId): boolean {
     const errors=validatePatternDraft(this.draft,this.siteName,this.existingPatterns).issues;
     const relevant=step==="pattern"||step==="review"?errors.filter(e=>e.step==="basics"):errors;

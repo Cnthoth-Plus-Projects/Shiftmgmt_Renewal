@@ -1,4 +1,5 @@
 import { correctionReviewStatus } from "./performance-correction";
+import { coversSiteOnDate, holidayAssignmentIssue } from "./performance-assignment";
 import { existsSync } from "node:fs";
 import { isManagedEmployeeEmployedOnDate } from "../../shared/domain/employee-employment";
 import path from "node:path";
@@ -98,22 +99,6 @@ const buildScheduleTeamLookupKey = (input: {
 
 const extractOriginalWorkerName = (note?: string) =>
   note?.match(/원\s*근무자[:\s]+([^/]+)/)?.[1]?.trim() || "";
-
-const isAssignmentEffectiveOnDate = (
-  assignment: EmployeeSiteAssignment,
-  workDate: string,
-  siteName: string
-) => {
-  if (normalizeLookupKey(assignment.siteName) !== normalizeLookupKey(siteName)) {
-    return false;
-  }
-
-  if (workDate < assignment.startDate) {
-    return false;
-  }
-
-  return !assignment.endDate || workDate <= assignment.endDate;
-};
 
 const createOverviewTeamLabelResolver = () => {
   const monthlyTeamByCode = new Map<string, string>();
@@ -217,7 +202,7 @@ const createOverviewTeamLabelResolver = () => {
       (employeeCode ? employeeByCode.get(normalizeLookupKey(employeeCode)) : undefined) ??
       employeesByName.get(normalizeLookupKey(employeeName))?.find((candidate) =>
         (assignmentsByEmployeeId.get(candidate.id) ?? []).some((assignment) =>
-          isAssignmentEffectiveOnDate(assignment, entry.workDate, entry.siteName)
+          coversSiteOnDate(assignment, entry.workDate, entry.siteName)
         )
       ) ??
       employeesByName.get(normalizeLookupKey(employeeName))?.[0];
@@ -227,13 +212,13 @@ const createOverviewTeamLabelResolver = () => {
     }
 
     const assignmentTeamLabel = (assignmentsByEmployeeId.get(employee.id) ?? [])
-      .find((assignment) => isAssignmentEffectiveOnDate(assignment, entry.workDate, entry.siteName))
+      .find((assignment) => coversSiteOnDate(assignment, entry.workDate, entry.siteName))
       ?.shiftGroup;
 
     return normalizeTeamLabelValue(assignmentTeamLabel) ?? normalizeTeamLabelValue(employee.currentShiftGroup);
   };
 
-  return (entry: PerformanceFileDetail["entries"][number]) => {
+  const resolveTeamLabel = (entry: PerformanceFileDetail["entries"][number]) => {
     const persistedTeamLabel = normalizeTeamLabelValue(entry.teamLabel);
 
     if (persistedTeamLabel) {
@@ -252,6 +237,7 @@ const createOverviewTeamLabelResolver = () => {
       resolveFromEmployeeAssignment(entry, entry.employeeName, entry.employeeCode)
     );
   };
+  return { resolveTeamLabel, assignmentsByEmployeeId };
 };
 
 const parseManualHourlyRate = (comment?: string) => {
@@ -456,6 +442,7 @@ const buildOverviewRow = (
     latestApproval?: ReturnType<typeof getLatestPerformanceApprovalByLogicalKey> | null;
     sourceFileExists?: boolean;
     employee?: EmployeeRecord;
+    assignments?: EmployeeSiteAssignment[];
   }
 ) => {
   const latestApproval =
@@ -499,6 +486,10 @@ const buildOverviewRow = (
         };
 
   const displayAlerts = [...displayEntry.alerts];
+  const assignmentIssue = detail.directoryType === "pending" && !isNonPayable && !isChangeLocked &&
+    (approvalStatus !== "approved" || (options?.isReapprovalFile && !isCompletedInCurrentReapprovalCycle(detail, latestApproval)))
+    ? holidayAssignmentIssue(entry, options?.assignments ?? []) : undefined;
+  if (assignmentIssue) displayAlerts.push({severity:"error", message:assignmentIssue});
   const conflict = isChangeLocked && detail.directoryType === "pending"
     ? paidOvertimeConflict(entry, resolvedApproval) : undefined;
   if (conflict) displayAlerts.push({ severity: "error", message: conflict });
@@ -523,7 +514,9 @@ const buildOverviewRow = (
     entry: {...displayEntry, alerts: displayAlerts},
     overtimeConflicts: overlaps.length ? overlaps : undefined,
     approvalStatus,
+    assignmentIssue,
     canApprove:
+      !assignmentIssue &&
       !overlaps.length &&
       !isNonPayable &&
       !outsideEmployment &&
@@ -769,7 +762,7 @@ export const listPerformanceOverview = async (
       : visibleDetails.filter((detail) => isExistingPendingFile(detail, settings?.pendingDir));
   const sourceFileExistsByPath = new Map<string, boolean>();
   const findOverlap = checkSettledOvertime(reapprovalCandidateDetails.flatMap(detail => detail.entries));
-  const resolveTeamLabel = createOverviewTeamLabelResolver();
+  const {resolveTeamLabel, assignmentsByEmployeeId} = createOverviewTeamLabelResolver();
   const employeesByCode = new Map(listStoredEmployees({includeDeleted:true}).map(employee => [employee.employeeCode, employee]));
 
   visibleDetails.forEach((detail) => {
@@ -793,6 +786,7 @@ export const listPerformanceOverview = async (
         ? getLatestPerformanceApprovalByEntryId(entry.id)
         : latestApprovals.get(toLogicalKey(entry.logicalKey)) ?? null;
       const resolvedTeamLabel = resolveTeamLabel(entry);
+      const employee = employeesByCode.get(entry.employeeCode ?? "");
       const row: PerformanceOverviewRow = buildOverviewRow(
         detail,
         {
@@ -805,7 +799,8 @@ export const listPerformanceOverview = async (
           findOverlap,
           latestApproval,
           sourceFileExists,
-          employee: employeesByCode.get(entry.employeeCode ?? "")
+          employee,
+          assignments: employee && assignmentsByEmployeeId.get(employee.id)
         }
       );
       if (correction) {

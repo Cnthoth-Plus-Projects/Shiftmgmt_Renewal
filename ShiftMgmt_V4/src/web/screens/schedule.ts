@@ -6,6 +6,7 @@ import { ScheduleCalendar } from "./schedule-calendar";
 import { ScheduleHistory } from "./schedule-history";
 import { ScheduleSimulation } from "./schedule-simulation";
 import { noChanges, prepareSimulation, type SimPlan } from "../../shared/domain/schedule-simulation";
+import { isPangyoNoc } from "../../shared/domain/noc-roster";
 import { buildRosterFromStoredSchedule, filterScheduleHistory, generateSchedulePreview, isValidYearMonth, joinSchedulePlanExports, labelSchedulePreview, prepareRosterEmployees, type ScheduleHistoryRow, type SchedulePreviewResult } from "./schedule-model";
 import { ScheduleView, type ScheduleToolbarState } from "./schedule-view";
 
@@ -190,7 +191,7 @@ export class ScheduleScreen {
           return this.readArray(assignments, "배정 이력 조회");
         });
         if (!this.current(generation)) return;
-        this.calendarPreviewData = roster.fatalIssues.length ? this.failure(roster.fatalIssues.join("\n")) : generateSchedulePreview(this.shiftPatterns.filter(p => p.siteId === site), roster.rosterEmployees, month, context.publicHolidayDates, context.warningSettings);
+        this.calendarPreviewData = roster.fatalIssues.length ? this.failure(roster.fatalIssues.join("\n")) : generateSchedulePreview(this.shiftPatterns.filter(p => p.siteId === site), roster.rosterEmployees, month, context.rotationHolidayDates ?? context.publicHolidayDates, context.warningSettings, this.sites.find(s=>s.id===site)?.name);
         this.calendarPreviewData = labelSchedulePreview(this.calendarPreviewData, this.calendarPreviewData.pattern);
       }
     } catch (error) {
@@ -245,6 +246,19 @@ export class ScheduleScreen {
       }
       toolbar.append(note);
     }
+    if (this.currentTab === "calendar" && site && usable && !saved && this.prepContext?.year === this.selectedYear &&
+        !this.prepContext.publicHolidayDates.length) {
+      const admin = this.session?.role === "admin" && this.openWorkflow;
+      const year = this.selectedYear;
+      const target = {siteId:site.id, month, fromHome:this.target?.fromHome};
+      const warning = guidePanel(this.container.querySelector("#schedule-toolbar-container")!,
+        year + "년 공휴일이 비어 있어 평일 공휴일의 근무와 수당이 달라질 수 있습니다. " +
+        (admin ? "목록을 확인하고 적용한 뒤 돌아오세요." : "관리자에게 해당 연도의 공휴일 등록을 요청하세요."),
+        ...(admin ? [guideButton("공휴일 불러오기", () => admin({menu:"operations", holiday:{year,returnTo:target}}))] : []));
+      warning.id = "schedule-holiday-reminder";
+      warning.classList.add("holiday-reminder");
+      warning.setAttribute("role","status");
+    }
     const simulation=this.container.querySelector<HTMLButtonElement>("#btn-schedule-simulate");
     if(simulation&&site&&canWrite&&this.currentTab==="calendar"){
       const preview=this.calendarPreviewData;
@@ -279,21 +293,23 @@ export class ScheduleScreen {
       const issue = this.calendarPreviewData?.preparationIssue;
       if (usable && empty && issue && site && this.openWorkflow) {
         const target = {siteId: site.id, month, fromHome: this.target?.fromHome};
-        const task = issue === "pattern" ? "근무패턴 설정" : "직원 배정";
-        const instructions = issue === "pattern"
+        const noc = issue === "pattern" && isPangyoNoc(site.name) && !!this.calendarPreviewData?.pattern;
+        const task = noc ? "판교NOC 조 편성" : issue === "pattern" ? "근무패턴 설정" : "직원 배정";
+        const instructions = noc ? this.calendarPreviewData!.fatalIssues.slice(0, 2).join(" ") : issue === "pattern"
           ? "근무패턴은 조별로 일하는 시간과 쉬는 날의 순서입니다. 아래 버튼을 눌러 근무시간과 적용 시작일을 확인한 뒤 저장하세요."
           : "이 근무월에 배정된 직원이 없습니다. 아래 버튼을 눌러 배정 시작일과 직원을 고르고, 근무할 조를 선택해 저장하세요.";
         empty.replaceChildren();
         let panel: HTMLElement;
         if (canWrite) {
-          const fix = guideButton(`이 근무지의 ${task} 열기`, () => this.openWorkflow?.({menu: "sites", target, issue}));
+          const fix = guideButton(noc ? "판교NOC 조 편성하기" : `이 근무지의 ${task} 열기`,
+            () => this.openWorkflow?.({menu: "sites", target, issue: noc ? "noc" : issue}));
           fix.className = "btn-primary";
           panel = guidePanel(empty, instructions, fix);
         } else {
           panel = requestHelp(empty, `${site.name}의 ${month} 근무표를 준비하고 있습니다. 계획 담당자나 관리자께서 ${task}을 확인한 뒤 알려 주세요.`);
         }
         const heading = document.createElement("h3");
-        heading.textContent = issue === "pattern" ? "근무패턴을 먼저 설정하세요" : "직원을 근무 조에 배정하세요";
+        heading.textContent = noc ? "판교NOC 기본조와 주말조를 확인하세요" : issue === "pattern" ? "근무패턴을 먼저 설정하세요" : "직원을 근무 조에 배정하세요";
         if (!canWrite) heading.textContent = `담당자에게 ${task}을 요청하세요`;
         const scope = document.createElement("p");
         scope.className = "schedule-guide-scope";
@@ -364,6 +380,7 @@ export class ScheduleScreen {
         if (!context || context.year !== Number(snapshot.targetMonth.slice(0, 4)) || !context.publishDirectory) throw new Error("게시 폴더를 확인하지 못했습니다. 설정을 확인하고 다시 조회해 주세요.");
         return context;
       },
+      missingHolidayYear: this.prepContext?.publicHolidayDates.length === 0 ? this.prepContext.year : undefined,
       site: this.sites.find(s => s.id === this.selectedSiteId) || null, targetMonth: snapshot.targetMonth, session: this.session,
       previewData: this.calendarPreviewData, selectedScheduleId: this.selectedScheduleId, storedSchedules: this.storedSchedules, currentExportRecord: this.currentExportRecord,
       onScheduleCreated: async (record,simulation) => {

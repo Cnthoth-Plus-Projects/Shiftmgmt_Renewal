@@ -9,6 +9,7 @@ import type {
   SchedulePreviewResult,
   WeekSummary,
 } from "./schedule-model";
+import { personalRoster } from "./schedule-model";
 import { matchesRosterSearch, ScheduleMonthGrid } from "./schedule-calendar-grid";
 import { ScheduleDayDialog } from "./schedule-calendar-dialog";
 import { WorkforceDialog } from "./workforce-dialog";
@@ -261,7 +262,7 @@ export class ScheduleCalendar {
       return;
     }
 
-    const row = this.data.rows.find((r) => r.rowKey === this.selectedEmployeeId);
+    const row = personalRoster(this.data.rows, this.selectedEmployeeId);
     if (!row) return;
 
     const totalHours = (row.totalWorkMinutes / 60).toFixed(1);

@@ -14,7 +14,7 @@ export interface SitesListOptions {
   session: AuthSession;
   sites: SiteListItem[];
   selectedSiteId: string | null;
-  onSelectSite: (siteId: string | null) => void;
+  onSelectSite: (site: SiteListItem | null) => void;
   onOpenCreateWizard: () => void;
 }
 
@@ -24,7 +24,7 @@ export class SitesList {
   private session: AuthSession;
   private allSites: SiteListItem[];
   private selectedSiteId: string | null;
-  private onSelectSite: (siteId: string | null) => void;
+  private onSelectSite: (site: SiteListItem | null) => void;
   private onOpenCreateWizard: () => void;
 
   private filter: SiteListFilter = {
@@ -188,8 +188,9 @@ export class SitesList {
     const range = this.pages[this.currentPage - 1];
     const pageResult: SitePageResult = { ...all, items: all.items.slice(range.start, range.end), totalPages: this.pages.length, currentPage: this.currentPage, startRange: all.totalCount ? range.start + 1 : 0, endRange: range.end };
 
-    this.currentPage=pageResult.currentPage;
-    if(!pageResult.items.some(s=>s.id===this.selectedSiteId)){this.selectedSiteId=pageResult.items[0]?.id||null;this.onSelectSite(this.selectedSiteId);}
+    const selected = pageResult.items.find(site => site.id === this.selectedSiteId) ?? pageResult.items[0] ?? null;
+    const selectionChanged = (selected?.id ?? null) !== this.selectedSiteId;
+    this.selectedSiteId = selected?.id ?? null;
     // 3. 테이블 래퍼 (workforce와 동일한 상하 stretch 구조)
     const tableWrapper = document.createElement("div");
     tableWrapper.id = "sites-table-wrapper";
@@ -247,9 +248,14 @@ export class SitesList {
         `;
 
         tr.addEventListener("click", () => {
+          if (site.id === this.selectedSiteId) return;
+          const previous = tbody.querySelector("tr.selected");
+          previous?.classList.remove("selected");
+          previous?.setAttribute("aria-selected", "false");
+          tr.classList.add("selected");
+          tr.setAttribute("aria-selected", "true");
           this.selectedSiteId = site.id;
-          this.onSelectSite(site.id);
-          this.render();
+          this.onSelectSite(site);
         });
 
         tbody.appendChild(tr);
@@ -275,6 +281,7 @@ export class SitesList {
       this.container.appendChild(toolbar);
     }
     this.container.appendChild(tableWrapper);
+    if (selectionChanged) this.onSelectSite(selected);
     if(restoreFocus&&focusId){const input=document.getElementById(focusId) as HTMLInputElement|null;input?.focus({preventScroll:true});if(selection!=null&&input?.type==="text")input.setSelectionRange(selection,selection);}
     this.resizeObserver = new ResizeObserver(() => this.scheduleFit());
     this.resizeObserver.observe(viewport);
@@ -301,7 +308,10 @@ export class SitesList {
     if (Math.abs(height - this.bodyHeight) < 0.1 && Math.abs(row - this.rowHeight) < 0.1) return;
     this.bodyHeight = height; this.rowHeight = row;
     const all = filterAndPaginateSites(this.allSites, this.filter, 1, Math.max(1, this.allSites.length)).items;
-    this.pages = paginateGroupsForHeight(all, height, row, 0, () => "");
+    const pages = paginateGroupsForHeight(all, height, row, 0, () => "");
+    if (pages.length === this.pages.length && pages.every((range, i) =>
+      range.start === this.pages[i].start && range.end === this.pages[i].end)) return;
+    this.pages = pages;
     const index = all.findIndex(site => site.id === this.selectedSiteId);
     const page = this.pages.findIndex(range => range.start <= index && index < range.end);
     this.currentPage = page >= 0 ? page + 1 : Math.min(this.currentPage, this.pages.length);

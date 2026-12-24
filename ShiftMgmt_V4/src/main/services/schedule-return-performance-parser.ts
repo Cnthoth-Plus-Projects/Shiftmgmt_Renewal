@@ -2,6 +2,7 @@ import { createEntryRange } from "../../shared/domain/overtime-overlap";
 import { resolveWageRateForDate } from "../../shared/domain/wage-rate";
 import { assignmentEmploymentBounds, isManagedEmployeeEmployedOnDate } from "../../shared/domain/employee-employment";
 import path from "node:path";
+import { isNumberedNocVacancy } from "../../shared/domain/noc-roster";
 import ExcelJS from "exceljs";
 
 import {
@@ -208,7 +209,7 @@ const isVirtualOriginalWorker = (value: string | undefined | null) =>
   normalizeLookupKey(value) === normalizeLookupKey(VIRTUAL_ORIGINAL_WORKER_NAME);
 
 const isNoneActualWorker = (value: string | undefined | null) =>
-  normalizeLookupKey(value) === NONE_ACTUAL_WORKER_KEY;
+  normalizeLookupKey(value) === NONE_ACTUAL_WORKER_KEY || isNumberedNocVacancy(value);
 
 const isRealEmployeeCell = (value: string | undefined | null) =>
   normalizeText(value).length > 0 &&

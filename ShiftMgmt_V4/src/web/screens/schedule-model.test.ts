@@ -16,7 +16,7 @@ import {
   isValidYearMonth,
   joinSchedulePlanExports,
   labelSchedulePreview,
-  prepareRosterEmployees,
+  prepareRosterEmployees, personalRoster,
   sortRosterRows,
   type ScheduleRosterRow,
 } from "./schedule-model";
@@ -142,6 +142,27 @@ const makeEmp = (id: string, code: string, name: string, group: string, order = 
 });
 
 describe("schedule-model", () => {
+  it("판교NOC 신규 생성만 편성을 요구하고 기본조와 주말조의 개인 근무시간을 합산한다",()=>{
+    const emp=makeEmp("one","NOC-01","신규검수","A조");
+    const onlyDefault=generateSchedulePreview([samplePattern],[emp],"2026-11",[],undefined,"판교NOC");
+    expect(onlyDefault.fatalIssues.join(" ")).toContain("조 편성");
+    expect(onlyDefault.preparationIssue).toBe("pattern");
+    const cycle={order:["A"],startDate:"2026-11-01",startTime:"09:00",endTime:"18:00",breakMinutes:60};
+    const pattern:ShiftPatternRecord={...samplePattern,holidayPolicy:{version:1,rules:{},nocRoster:{
+      members:[{employeeId:emp.id,base:"A",weekend:"H"}],weekday:cycle,weekend:{...cycle,order:["H"]},
+      night:{...cycle,order:["-"],startTime:"18:00",endTime:"06:00"}
+    }}};
+    const result=labelSchedulePreview(generateSchedulePreview([pattern],[emp],"2026-11",[],undefined,"판교NOC"),pattern);
+    expect(result.fatalIssues).toEqual([]);
+    expect(result.rows.map(r=>r.displayName).sort()).toEqual(["A조","H(S)"]);
+    for(const row of result.rows){
+      const combined=personalRoster(result.rows,row.rowKey)!;
+      expect(combined.totalWorkDays).toBe(30);
+      expect(combined.totalWorkMinutes).toBe(30*480);
+      expect(combined.weeklySummary.reduce((sum,w)=>sum+w.workDaysCount,0)).toBe(30);
+      expect(Object.values(combined.days).every(day=>day.dutyCode==="D")).toBe(true);
+    }
+  });
   it("validates yearMonth correctly", () => {
     expect(isValidYearMonth("2026-05")).toBe(true);
     expect(isValidYearMonth("1900-01")).toBe(true);

@@ -20,7 +20,7 @@ import {
   type SettlementProgress,
 } from "./home-model";
 
-import { copyGuidance, guideButton, guideDetails, guideSteps, type OpenWorkflow, type ScheduleTarget } from "./workflow-guide";
+import { copyGuidance, guideButton, guideDetails, guidePanel, guideSteps, type OpenWorkflow, type ScheduleTarget } from "./workflow-guide";
 import { showHomeRecoveryDetails } from "./home-recovery-details";
 import { MonthCloseDialog } from "./month-close";
 
@@ -69,6 +69,7 @@ export class HomeScreen {
   private watchError: string | null = null;
 
   private todos: HomeTodoItem[] = [];
+  private holidayYears: number[] | null = [];
 
   // 각 요청이 자신의 잠금만 정리하며, 결과 반영은 현재 조회 세대에서만 허용한다.
   private homeActions = {
@@ -122,6 +123,7 @@ export class HomeScreen {
     const scheduleMonth = this.monthContext.yearMonth;
     const monthFirstDay = this.monthContext.monthFirstDay;
     const monthLastDay = this.monthContext.monthLastDay;
+    const currentYear = this.monthContext.year;
 
     const bridge = window.appBridge;
     if (!bridge) {
@@ -144,6 +146,7 @@ export class HomeScreen {
         proposalApprovalsRes,
         docExportsRes,
         watchStatusRes,
+        holidayRes,
       ] = await Promise.all([
         bridge.listSites(),
         bridge.listShiftPatterns(),
@@ -156,6 +159,8 @@ export class HomeScreen {
         bridge.listAllowanceProposalApprovals(),
         bridge.listAllowanceDocumentExports(),
         this.session.role === "admin" ? bridge.getFileWatchStatus() : Promise.resolve({ ok: true as const, data: null }),
+        this.session.role === "admin" && bridge.getSchedulePreparationContext
+          ? bridge.getSchedulePreparationContext(currentYear + 1).catch(() => null) : null,
       ]);
 
       if (this.destroyed || currentGen !== this.loadGeneration) {
@@ -163,6 +168,16 @@ export class HomeScreen {
       }
 
       // 세션 만료 검사
+      if (holidayRes && !holidayRes.ok && holidayRes.errorCode === "AUTH_SESSION_REQUIRED") {
+        this.handleSessionExpired();
+        return;
+      }
+      this.holidayYears = [];
+      if (this.session.role === "admin") {
+        const dates = holidayRes?.ok ? holidayRes.data?.rotationHolidayDates : undefined;
+        this.holidayYears = dates ? [currentYear,currentYear + 1].filter(year =>
+          !dates.some(date => date.startsWith(year + "-"))) : null;
+      }
       const allResults = [
         sitesRes,
         patternsRes,
@@ -515,6 +530,20 @@ export class HomeScreen {
 
     const scheduleStart = this.buildScheduleStart();
     if (scheduleStart) wrap.append(scheduleStart);
+    if (this.openWorkflow && this.session.role === "admin") {
+      if (this.holidayYears === null) {
+        guidePanel(wrap, "공휴일 등록 여부를 확인하지 못했습니다. 근무표를 만들기 전에 다시 확인하세요.",
+          guideButton("다시 확인", () => void this.loadData()));
+      } else if (this.holidayYears.length) {
+        const year = this.holidayYears[0];
+        const action = guideButton("공휴일 불러오기", () => this.openWorkflow?.({menu:"operations", holiday:{year}}));
+        action.className = "btn-primary";
+        const note = guidePanel(wrap, this.holidayYears.join("년·") + "년 공휴일이 비어 있습니다. " +
+          year + "년 목록을 미리 보고 ‘적용하기’를 눌러 주세요.", action);
+        note.classList.add("holiday-reminder");
+        note.id = "home-holiday-reminder";
+      }
+    }
 
     // 2. 3대 진행률 카드 그리드 (준비, 운영, 정산)
     const progressGrid = document.createElement("section");

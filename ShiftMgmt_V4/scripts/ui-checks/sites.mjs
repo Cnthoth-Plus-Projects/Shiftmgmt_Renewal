@@ -300,16 +300,80 @@ async function main() {
     assert.equal(new Set(all).size,55);const actual=await snapshot();assert.deepEqual([...all].sort(),actual.sites.map(s=>s.id).sort());
     const expected=actual.sites.slice().sort((a,b)=>(a.customerName||'고객사 미지정').localeCompare(b.customerName||'고객사 미지정','ko-KR')||a.name.localeCompare(b.name,'ko-KR')||a.siteCode.localeCompare(b.siteCode,'ko-KR',{numeric:true})||a.id.localeCompare(b.id)).map(s=>s.id);assert.deepEqual(all,expected);
     await page.click('#btn-sites-page-first');const before=await page.locator('#sites-table-wrapper').boundingBox();assert.equal(await page.locator('.sites-group-row').count(),0,'worksites render as one flat list');await page.locator('.sites-row-item').first().press('Enter');const after=await page.locator('#sites-table-wrapper').boundingBox();assert.deepEqual(before,after);
+    const selection = await page.locator('.sites-row-item').nth(1).evaluate(row => {
+      const table = row.closest('table');
+      row.focus();
+      row.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
+      return {
+        id: row.dataset.id,
+        detailId: document.querySelector('#sites-detail-panel')?.dataset.siteId,
+        selectedCount: table.querySelectorAll('tr[aria-selected="true"]').length,
+        focusRetained: document.activeElement === row,
+        tableRetained: table.isConnected
+      };
+    });
+    assert.equal(selection.detailId, selection.id);
+    assert.equal(selection.selectedCount, 1);
+    assert.ok(selection.focusRetained && selection.tableRetained, 'selection keeps the table and keyboard focus');
     await page.fill('#sites-search-input','중앙관제센터');assert.equal((await shownIds()).length,1);await page.fill('#sites-search-input','');await page.locator('.sites-filter-chip').filter({hasText:/^비활성$/}).click();const ids=await shownIds();assert.ok(ids.length>0&&ids.every(id=>actual.sites.find(s=>s.id===id).status==='inactive'));await page.locator('.sites-filter-chip').filter({hasText:/^전체$/}).click();
     await page.selectOption('#sites-sort-select','code');await page.selectOption('#sites-sort-select','name');await page.selectOption('#sites-sort-select','customer');
-    return {uniqueSites:55,pages:pageCounts.length,pageCounts,lastPage:pageCounts.at(-1),stableOuterCard:true,flatRows:true,filterActualIds:ids};
+    return {uniqueSites:55,pages:pageCounts.length,pageCounts,lastPage:pageCounts.at(-1),stableOuterCard:true,flatRows:true,filterActualIds:ids,selection};
   });
   await checked('S03',async()=>{
     await page.fill('#sites-search-input','중앙관제센터');await page.locator('.sites-row-item').first().click();assert.match(await page.textContent('#sites-detail-panel'),/55건/);
     const count=await page.locator('#sites-detail-panel .sites-page-btn').count(),versions=[];for(let i=0;i<count;i++){await page.locator('#sites-detail-panel .sites-page-btn').nth(i).click();versions.push(...await page.locator('.sites-version-item').allTextContents());}
     assert.equal(versions.length,55);assert.ok(versions.some(s=>s.includes('예정'))&&versions.some(s=>s.includes('과거'))&&versions.some(s=>s.includes('비활성')));
     const data=await snapshot(),people=data.people.filter(e=>e.currentSiteId===fixtureManifest.mainSiteId&&e.status==='active'),text=await page.textContent('#sites-detail-panel');for(const e of people){assert.ok(text.includes(e.name));assert.ok(text.includes(e.employeeCode));}assert.ok(people.length>=12);
-    await page.fill('#sites-search-input','');await page.screenshot({path:path.join(capturesDir,'S03-detail.png')});return {versions:55,people:people.map(e=>({id:e.id,code:e.employeeCode,name:e.name})),historyCounts:fixtureManifest.historyCounts};
+    await page.fill('#sites-search-input','');await page.screenshot({path:path.join(capturesDir,'S03-detail.png')});
+
+    const shortHistorySite = data.sites.find(site => site.id === fixtureManifest.secondarySiteId);
+    assert.ok(shortHistorySite);
+    await page.fill('#sites-search-input', shortHistorySite.name);
+    await page.locator('.sites-row-item').first().click();
+    const viewport = page.viewportSize();
+    assert.ok(viewport);
+    const version = page.locator('#sites-detail-panel .sites-version-item').first();
+    const metadata = version.locator('.sites-version-meta');
+    const originalText = await metadata.textContent();
+    const cycle = 'DDDDDXNXDDXNXN'.repeat(4);
+    const cycleLayout = [];
+    try {
+      // Reproduce the unbroken cycle in the rendered history card without changing saved data.
+      const separator = originalText.lastIndexOf(' · ');
+      assert.ok(separator >= 0);
+      await metadata.evaluate((element, value) => { element.textContent = value; },
+        originalText.slice(0, separator + ' · '.length) + cycle);
+      for (const width of [1440, 1120]) {
+        await page.setViewportSize({ width, height: viewport.height });
+        const layout = await version.evaluate((card, expectedCycle) => {
+          const pane = card.closest('#sites-detail-area');
+          const details = card.querySelector('.sites-version-meta');
+          const edit = card.querySelector('button').getBoundingClientRect();
+          const bounds = card.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(details);
+          const fragments = Array.from(range.getClientRects());
+          return {
+            width: window.innerWidth,
+            overflow: pane.scrollWidth - pane.clientWidth,
+            lines: new Set(fragments.map(fragment => fragment.top)).size,
+            textFits: fragments.every(fragment => fragment.right <= bounds.right),
+            originalCycleVisible: details.textContent.trim().endsWith(expectedCycle),
+            editFits: edit.width > 0 && edit.right <= bounds.right
+          };
+        }, cycle);
+        assert.ok(layout.overflow <= 1 && layout.textFits && layout.originalCycleVisible && layout.editFits,
+          `Cycle and edit action must fit the history card at ${width}px: ${JSON.stringify(layout)}`);
+        cycleLayout.push(layout);
+      }
+      assert.ok(cycleLayout[1].lines >= 2, 'Long cycle must wrap in the narrower pane');
+    } finally {
+      await metadata.evaluate((element, value) => { element.textContent = value; }, originalText);
+      await page.setViewportSize(viewport);
+      await page.fill('#sites-search-input', '');
+    }
+
+    return {versions:55,people:people.map(e=>({id:e.id,code:e.employeeCode,name:e.name})),historyCounts:fixtureManifest.historyCounts,cycleLayout};
   });
   await checked('S04',async()=>{
     const result=await page.evaluate(async()=>{const T=window.__T,h=await T.wizard(),w=T.writes(),d=h.draft;T.ok(h.root.querySelector('#inp-site-code').value.includes('자동 생성'),'new code guide');T.input('#wizard-team-count',9);T.eq(d.teamCount,9,'no clamp');T.click('#btn-wizard-next');T.eq(h.instance.currentStep,'basics','invalid next blocked');document.querySelector('#btn-notice-close')?.click();T.input('#wizard-team-count',4);T.input('#wizard-site-name','실제 화면 시험');T.input('#wizard-cycle-count',9,'change');T.ok(!window.__M.validatePatternDraft(d,'실제 화면 시험').isValid,'cycle count invalid');T.input('#wizard-cycle-count',1,'change');T.input('#inp-effective-from','');const invalid=window.__M.validatePatternDraft(d,'실제 화면 시험');T.ok(!invalid.isValid,'date invalid');T.eq(T.writes(),w,'cancel writes0');return {teamOutside:9,cycleOutside:9,dateErrors:invalid.issues.length,writes:0};});n('N02',result);n('N03',result);return result;

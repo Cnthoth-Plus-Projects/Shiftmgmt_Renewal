@@ -94,16 +94,23 @@ export class OperationsHolidaysTab {
   private resizeFrame: number | null = null;
   private searchDebounceTimer: number | null = null;
 
-  constructor(container: HTMLElement, onSessionExpired?: () => void) {
+  constructor(container: HTMLElement, onSessionExpired?: () => void,
+    private readonly target?: import("./workflow-guide").HolidayImportTarget,
+    private readonly onReturn?: (target?: import("./workflow-guide").ScheduleTarget) => void) {
     this.container = container;
     this.onSessionExpired = onSessionExpired;
-    this.selectedYear = new Date().getFullYear();
+    this.selectedYear = target?.year ?? new Date().getFullYear();
   }
 
   public async init(): Promise<void> {
     if (this.isDestroyed) return;
     this.container.innerHTML = "";
     await this.loadYear(this.selectedYear);
+    if (this.target && !this.isDestroyed && this.selectedYear === this.target.year &&
+        this.container.querySelector("#btn-fetch-holiday-api")) {
+      this.selectArea("import");
+      await this.handleFetchApi();
+    }
   }
 
   public destroy(): void {
@@ -409,6 +416,12 @@ export class OperationsHolidaysTab {
     const yearLabel = el("label", "", "대상 연도"); yearLabel.htmlFor = "holiday-year-select";
     yearField.appendChild(yearLabel);
     heading.append(intro, yearField);
+    if (this.target && this.onReturn) {
+      const back = this.target.returnTo;
+      const button = createButton(back ? back.month + " 근무표로 돌아가기" : "홈으로 돌아가기", "secondary", () => this.onReturn?.(back));
+      button.id = "btn-holiday-return";
+      yearField.append(button);
+    }
     const calendarPanel = el("div", "ops-holiday-calendar-panel");
     calendarPanel.id = "holiday-panel-calendar";
     calendarPanel.setAttribute("role", "region");
@@ -448,7 +461,9 @@ export class OperationsHolidaysTab {
     yearSelect.id = "holiday-year-select";
     yearSelect.setAttribute("aria-label", "공휴일 연도 선택");
     const curYear = new Date().getFullYear();
-    for (let y = curYear - 3; y <= curYear + 4; y++) {
+    const yearChoices = new Set(Array.from({length:8}, (_, i) => curYear - 3 + i));
+    if (this.target) yearChoices.add(this.target.year);
+    for (const y of [...yearChoices].sort((a,b)=>a-b)) {
       const opt = el("option", "", `${y}년`) as HTMLOptionElement;
       opt.value = String(y);
       if (y === this.selectedYear) opt.selected = true;

@@ -1,3 +1,4 @@
+import { parseNocRoster, nocTeamLabels, type NocRoster } from "./noc-roster";
 import { calculateRotationIndex } from "./rotation-index";
 import { calculateDurationMinutes } from "./calculation";
 import { parseScheduleTiming, parseDateScheduleExceptions, validateDateScheduleExceptions } from "./schedule-exceptions";
@@ -37,7 +38,7 @@ export interface HolidayRule {
   // Only deviations from the common setting. Missing keys inherit future changes.
   teamDutyEnabled?: Record<string, Record<string, boolean>>;
 }
-export interface HolidayPatternPolicy { version: 1; rules: Partial<Record<HolidayCategory, HolidayRule>>; overlapPriority?: "public" | "weekend"; dateExceptions?: DateScheduleException[]; }
+export interface HolidayPatternPolicy { nocRoster?: NocRoster; version: 1; rules: Partial<Record<HolidayCategory, HolidayRule>>; overlapPriority?: "public" | "weekend"; dateExceptions?: DateScheduleException[]; }
 const codes = ["D", "E", "N", "O"];
 const object = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw Error("휴일 설정의 형식을 확인해 주세요.");
@@ -95,7 +96,7 @@ export function parseHolidayPatternPolicy(value: unknown): HolidayPatternPolicy 
     }
     rules[category] = rule;
   }
-  return { version: 1, rules, ...(v.overlapPriority === undefined ? {} : { overlapPriority: v.overlapPriority as "public" | "weekend" }), ...(v.dateExceptions === undefined ? {} : { dateExceptions: parseDateScheduleExceptions(v.dateExceptions) }) };
+  return { version: 1, rules, ...(v.nocRoster === undefined ? {} : { nocRoster: parseNocRoster(v.nocRoster) }), ...(v.overlapPriority === undefined ? {} : { overlapPriority: v.overlapPriority as "public" | "weekend" }), ...(v.dateExceptions === undefined ? {} : { dateExceptions: parseDateScheduleExceptions(v.dateExceptions) }) };
 }
 export function holidayCategory(policy: HolidayPatternPolicy, date: string, publicDates: ReadonlySet<string>): HolidayCategory | undefined {
   const day = new Date(`${date}T12:00:00`).getDay();
@@ -111,6 +112,9 @@ export function validateHolidayPolicy(value: unknown, teams: string[], available
   try {
     const policy = parseHolidayPatternPolicy(value);
     if (!policy) return undefined;
+    if (policy.nocRoster) {
+      return validateDateScheduleExceptions(policy.dateExceptions ?? [], nocTeamLabels(policy.nocRoster), ["D","N"], effectiveFrom);
+    }
     const exceptionError = validateDateScheduleExceptions(policy.dateExceptions ?? [], teams, available, effectiveFrom);
     if (exceptionError) return exceptionError;
     for (const rule of Object.values(policy.rules)) {

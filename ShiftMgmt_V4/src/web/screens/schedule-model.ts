@@ -1,3 +1,4 @@
+import { isPangyoNoc, NOC_SETUP_HINT } from "../../shared/domain/noc-roster";
 import { assignmentEmploymentBounds } from "../../shared/domain/employee-employment";
 import type {
   EmployeeRecord,
@@ -462,6 +463,7 @@ export const generateSchedulePreview = (
   targetMonth: string,
   publicHolidayDates: string[] = [],
   warningSettings: ScheduleRuleWarningSettings = defaultScheduleRuleWarningSettings,
+  siteName?: string,
 ): SchedulePreviewResult => {
   const dates = getDaysInMonth(targetMonth);
   const holidaySet = new Set(publicHolidayDates);
@@ -505,6 +507,11 @@ export const generateSchedulePreview = (
     publicHolidayDates: holidaySet,
   });
 
+  if (isPangyoNoc(siteName) && !pattern.holidayPolicy?.nocRoster) {
+    const hint = NOC_SETUP_HINT;
+    return {pattern,items:[],rows:[],dates,issues:[hint],fatalIssues:[hint],preparationIssue:"pattern",
+      warnings:[],warningStats:{total:0,consecutiveNight:0,minRest:0,weeklyHoliday:0,weeklyMax:0}};
+  }
   const fatalIssues = draftIssues.map((i) => i.message);
 
   if (fatalIssues.length > 0) {
@@ -513,6 +520,7 @@ export const generateSchedulePreview = (
       items: [],
       rows: [],
       dates,
+      ...(pattern.holidayPolicy?.nocRoster ? {preparationIssue:"pattern" as const} : {}),
       issues: draftIssues.map((i) => i.message),
       fatalIssues,
       warnings: [],
@@ -561,18 +569,17 @@ export const generateSchedulePreview = (
   }
 
   const rawRows: ScheduleRosterRow[] = [];
-  for (const emp of rosterEmployees) {
-    const empGroupKey = `${emp.employeeCode}_${(normalizeTeamLabel(emp.currentShiftGroup || "A조") || "A조")}`;
-    const empItems = itemsByEmpGroup.get(empGroupKey) || [];
-    // 생성기가 아예 제외한 경우 제외
-    if (empItems.length === 0) continue;
+  const byCode = new Map(rosterEmployees.map(employee => [employee.employeeCode,employee]));
+  for (const empItems of itemsByEmpGroup.values()) {
+    const first = empItems[0]!;
+    const emp = byCode.get(first.employeeCode)!;
 
     const row = buildRosterRowFromItems(
       emp.id,
       emp.employeeCode,
       emp.name,
-      emp.currentShiftGroup || "A조",
-      emp.currentAssignmentOrder || 0,
+      normalizeTeamLabel(first.teamLabel) || emp.currentShiftGroup || "A조",
+      first.sortOrder ?? emp.currentAssignmentOrder ?? 0,
       empItems,
       dates,
       holidaySet,
@@ -794,10 +801,32 @@ export const filterScheduleHistory = (
     (Number.isFinite(Date.parse(b.exportedAt)) ? Date.parse(b.exportedAt) : 0) - (Number.isFinite(Date.parse(a.exportedAt)) ? Date.parse(a.exportedAt) : 0) || a.exportId.localeCompare(b.exportId, undefined, { numeric: true }));
 };
 
+/** A person can have separate weekday/weekend rows but one set of monthly totals. */
+export function personalRoster(rows:ScheduleRosterRow[], key:string) {
+  const selected = rows.find(r=>r.rowKey===key);
+  if (!selected) return;
+  const parts = rows.filter(r=>r.employeeId===selected.employeeId);
+  if (parts.length<2 || !parts.some(r=>r.shiftGroup.endsWith("조(주말)"))) return selected;
+  const days = {...selected.days};
+  const weeks = selected.weeklySummary.map(w=>({...w,totalWorkMinutes:0,workDaysCount:0,nightDaysCount:0}));
+  for(const part of parts) {
+    for(const [date,day] of Object.entries(part.days)) if(day.dutyCode!=="—") days[date]=day;
+    part.weeklySummary.forEach((w,i)=>{
+      weeks[i].totalWorkMinutes+=w.totalWorkMinutes;
+      weeks[i].workDaysCount+=w.workDaysCount;
+      weeks[i].nightDaysCount+=w.nightDaysCount;
+    });
+  }
+  return {...selected,days,weeklySummary:weeks,displayName:parts.map(p=>p.displayName??p.shiftGroup).join(" · "),
+    totalWorkMinutes:parts.reduce((n,r)=>n+r.totalWorkMinutes,0),totalWorkDays:parts.reduce((n,r)=>n+r.totalWorkDays,0),
+    nightDaysCount:parts.reduce((n,r)=>n+r.nightDaysCount,0)};
+}
+
 // Presentation labels only: saved items, codes and times remain untouched.
 export const labelSchedulePreview = (data: SchedulePreviewResult, pattern: ShiftPatternRecord | null): SchedulePreviewResult => {
   const labels = new Map<string, string>([["D", "주간"], ["E", "석간"], ["N", "야간"], ["O", "비번"], ["OFF", "휴무"]]);
-  if (pattern) {
+  const noc = !!pattern?.holidayPolicy?.nocRoster || data.rows.some(r=>r.shiftGroup.endsWith("조(주말)"));
+  if (pattern && !noc) {
     const cycles = pattern.cycles.length ? pattern.cycles : [{ steps: pattern.steps }];
     const codes = [...new Set(cycles.flatMap(c => c.steps.slice().sort((a, b) => a.stepIndex - b.stepIndex).map(s => s.dutyCode.trim().toUpperCase())).filter(c => !["O", "OFF", "REST", "휴무", "비번"].includes(c)))];
     const count = Math.max(1, Math.min(codes.length, 3));
@@ -809,7 +838,7 @@ export const labelSchedulePreview = (data: SchedulePreviewResult, pattern: Shift
     }
   }
   return { ...data, rows: data.rows.map(row => ({ ...row,
-    displayName: pattern?.teamSettings.find(t => normalizeTeamLabel(t.teamLabel) === row.shiftGroup)?.displayName || row.shiftGroup,
+    displayName: noc ? row.shiftGroup.replace(/조\(주말\)$/, "(S)") : pattern?.teamSettings.find(t => normalizeTeamLabel(t.teamLabel) === row.shiftGroup)?.displayName || row.shiftGroup,
     days: Object.fromEntries(Object.entries(row.days).map(([date, day]) => [date, { ...day, dutyLabel: day.dutyLabel && day.dutyLabel !== day.dutyCode ? day.dutyLabel : labels.get(day.dutyCode) || day.dutyCode }]))
   })) };
 };
