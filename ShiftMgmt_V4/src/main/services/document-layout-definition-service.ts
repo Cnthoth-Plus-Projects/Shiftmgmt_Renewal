@@ -235,7 +235,7 @@ const buildAttachment1Blocks = (): DocumentLayoutBlock[] => [
   { id: "attachment1.logo", kind: "logo", x: 16, y: 0, width: 3, height: 1, visible: true, logoAssetId: "brand-logo" },
   { id: "attachment1.title", kind: "title", x: 0, y: 0, width: 16, height: 1, visible: true, bindingKey: "attachmentOneTitle", font: { family: "맑은 고딕", sizePt: 11, bold: true } },
   { id: "attachment1.regular-table", kind: "table", x: 0, y: 1, width: 19, height: 15, visible: true, bindingKey: "regularDetailTable", font: { family: "맑은 고딕", sizePt: 11 } },
-  { id: "attachment1.early-title", kind: "title", x: 0, y: 17, width: 19, height: 1, visible: true, text: "다음 급여월 퇴사자 조기 지급 명세", font: { family: "맑은 고딕", sizePt: 11, bold: true } },
+  { id: "attachment1.early-title", kind: "title", x: 0, y: 17, width: 19, height: 1, visible: true, text: "다음 급여월 조기 지급 명세", font: { family: "맑은 고딕", sizePt: 11, bold: true } },
   { id: "attachment1.early-table", kind: "table", x: 0, y: 18, width: 19, height: 4, visible: true, bindingKey: "earlyDetailTable", font: { family: "맑은 고딕", sizePt: 11 } },
   { id: "attachment1.rate-guide", kind: "table", x: 0, y: 23, width: 19, height: 22, visible: true, bindingKey: "rateGuide", font: { family: "맑은 고딕", sizePt: 10 } }
 ];

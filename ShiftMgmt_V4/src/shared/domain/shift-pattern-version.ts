@@ -43,7 +43,8 @@ export const getPreviousDateValue = (date: string) => {
 };
 
 // 같은 근무지의 패턴들을 적용 시작일 순으로 세운다. 시작일이 없는 예전 데이터는 맨 앞에 둔다.
-const sortByEffectiveFrom = (patterns: ShiftPatternRecord[]) =>
+type DatedPattern = Pick<ShiftPatternRecord, "status" | "effectiveFrom" | "patternStartDate">;
+const sortByEffectiveFrom = <T extends DatedPattern>(patterns: T[]) =>
   patterns
     .map((pattern, ordinal) => ({
       ordinal,
@@ -70,10 +71,10 @@ const sortByEffectiveFrom = (patterns: ShiftPatternRecord[]) =>
 //
 // 날짜가 모든 버전의 시작일보다 앞서면 가장 이른 버전을 쓴다.
 // 버전이 하나뿐인 기존 근무지가 지금과 똑같이 동작하도록 남겨 둔 규칙이다.
-export const resolveShiftPatternForDate = (
-  patterns: ShiftPatternRecord[],
+export const resolveShiftPatternForDate = <T extends DatedPattern>(
+  patterns: T[],
   date: string
-): ShiftPatternRecord | null => {
+): T | null => {
   const sorted = sortByEffectiveFrom(patterns.filter((pattern) => pattern.status === "active"));
 
   if (sorted.length === 0) {

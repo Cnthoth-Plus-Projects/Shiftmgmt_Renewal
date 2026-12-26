@@ -249,6 +249,47 @@ describe("performance-file-intake-service", () => {
     expect(getSqliteDatabase()!.prepare("SELECT COUNT(*) AS n FROM allowance_calculations").get()?.n).toBe(0);
   });
 
+  it.each(["원본", "앞에 연월", "뒤에 연월", "본문만"])("회신 파일명 %s · 첫 월별 조회와 반복 조회가 같은 엑셀을 한 번만 접수한다", async kind => {
+    const fixture = await prepareReturnedScheduleFixture({rootDir: testRoot, templateVariant: "sample1"});
+    const name = kind === "원본" ? fixture.fileName : kind === "앞에 연월" ? `2026_03_${fixture.siteName}.xlsx`
+      : kind === "뒤에 연월" ? `${fixture.siteName}_2026-03.xlsx` : "교환 후 실적 회신.xlsx";
+    const file = path.join(fixture.pendingDir, name);
+    if (file !== fixture.filePath) renameSync(fixture.filePath, file);
+    const settings = {pendingDir: fixture.pendingDir, approvedDir: fixture.approvedDir};
+    const bytes = readFileSync(file);
+    const scan = (scheduleMonth?:string) => syncPendingPerformanceFilesToStorage({settings, scheduleMonth});
+    expect(await scan("2026-03")).toEqual([]);
+    const first = listStoredPendingPerformanceFiles();
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({fileName:name, scheduleMonth:"2026-03"});
+    const entries = getStoredPerformanceFileDetail(first[0].id)!.entries;
+    expect(entries.length).toBeGreaterThan(0);
+    for (const month of [undefined, "2026-04", "2026-03", "2026-03"]) {
+      expect(await scan(month)).toEqual([]);
+      expect(listStoredPendingPerformanceFiles().map(row=>row.id)).toEqual([first[0].id]);
+      expect(getStoredPerformanceFileDetail(first[0].id)?.entries).toEqual(entries);
+    }
+    expect(readFileSync(file)).toEqual(bytes);
+    renameSync(file, path.join(fixture.rootDir, "대기 밖.xlsx"));
+    await scan("2026-03");
+    expect(listStoredPendingPerformanceFiles()).toHaveLength(0);
+  });
+
+  it("월별 대기 폴더를 읽지 못하면 경고하고 기존 접수를 유지한다", async () => {
+    const fixture = await prepareReturnedScheduleFixture({rootDir:testRoot});
+    const settings = {pendingDir:fixture.pendingDir,approvedDir:fixture.approvedDir};
+    await syncPendingPerformanceFilesToStorage({settings,scheduleMonth:"2026-03"});
+    const first = listStoredPendingPerformanceFiles();
+    expect(first).toHaveLength(1);
+    const moved = path.join(fixture.rootDir,"temporarily-unavailable");
+    renameSync(fixture.pendingDir,moved);
+    try {
+      const issues = await syncPendingPerformanceFilesToStorage({settings,scheduleMonth:"2026-03"});
+      expect(issues.some(item=>item.message.includes("폴더"))).toBe(true);
+      expect(listStoredPendingPerformanceFiles()).toEqual(first);
+    } finally { renameSync(moved,fixture.pendingDir); }
+  });
+
   it("rechecks a long unchanged workbook cached by an older parser without forcing a refresh", async () => {
     const fixture = await prepareReturnedScheduleFixture({rootDir: testRoot, templateVariant: "sample1"});
     const settings = {pendingDir: fixture.pendingDir, approvedDir: fixture.approvedDir};

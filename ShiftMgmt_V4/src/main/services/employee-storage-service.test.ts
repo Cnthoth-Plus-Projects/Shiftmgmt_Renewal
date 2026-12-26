@@ -446,6 +446,12 @@ describe("W-04: hire-date metadata correction", () => {
     const db = getSqliteDatabase()!; const tables = ["performance_files", "performance_entries", "performance_approvals", "allowance_calculations", "allowance_calculation_items", "wage_rates", "wage_rate_history", "employee_site_assignments", "employee_employment_periods", "employee_employment_period_events"];
     const snapshot = () => tables.map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all());
     const before = snapshot(); expect(before[2]!.length).toBe(1); expect(before[3]!.length).toBeGreaterThan(0);
+    const assigned = listStoredEmployeeAssignments(employee.id)[0]!;
+    const change = {employeeId:employee.id,siteId:assigned.siteId,shiftGroup:assigned.shiftGroup,startDate:"2026-04-01"};
+    expect(() => saveStoredEmployeeAssignment({...change, revision:{assignmentId:assigned.id,expectedStartDate:assigned.startDate}},testAdminSession)).toThrow("승인");
+    expect(() => saveStoredEmployeeAssignment({...change,startDate:entry.workDate})).toThrow("승인");
+    expect(() => closeStoredEmployeeAssignment({assignmentId:assigned.id,endDate:entry.workDate})).toThrow("승인");
+    expect(snapshot()).toEqual(before);
     const schema = db.prepare("SELECT type,name,sql FROM sqlite_master ORDER BY type,name").all();
     expect(saveStoredEmployee(edit(employee, "2026-04-01")).hireDate).toBe("2026-04-01");
     expect(snapshot()).toEqual(before); expect(db.prepare("SELECT type,name,sql FROM sqlite_master ORDER BY type,name").all()).toEqual(schema);
@@ -617,20 +623,47 @@ describe("W-09 retirement lifecycle", () => {
     target();const before=snapshot();expect(()=>retire(date)).toThrow();expect(snapshot()).toEqual(before);
   });
 
-  it("future retirement never reactivates an independently ended assignment",()=>{
-    vi.useFakeTimers();vi.setSystemTime(new Date("2026-11-01T03:00:00Z"));const e=target(),assignment=listStoredEmployeeAssignments(e.id).find(a=>a.status==="active")!;
-    closeStoredEmployeeAssignment({assignmentId:assignment.id,endDate:"2026-11-03"});expect(target().currentSiteId).toBeUndefined();
-    retire("2026-11-05");expect(target().currentSiteId).toBeUndefined();expect(listStoredEmployeeAssignments(e.id).find(a=>a.id===assignment.id)).toMatchObject({status:"ended",endDate:"2026-11-03"});
-    retire("2026-11-06");expect(target().currentSiteId).toBeUndefined();expect(listStoredEmployeeAssignments(e.id).find(a=>a.id===assignment.id)).toMatchObject({status:"ended",endDate:"2026-11-03"});
+  it("keeps an independent last day inclusive and never extends it when retirement is moved", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-01T03:00:00Z"));
+    const e = target(), assignment = listStoredEmployeeAssignments(e.id).find(a => a.status === "active")!;
+    closeStoredEmployeeAssignment({assignmentId: assignment.id, endDate: "2026-11-03"});
+    expect(target().currentSiteId).toBe(e.currentSiteId);
+    for (const date of ["2026-11-05", "2026-11-06"]) {
+      retire(date);
+      expect(target().currentSiteId).toBe(e.currentSiteId);
+      expect(listStoredEmployeeAssignments(e.id).find(a => a.id === assignment.id))
+        .toMatchObject({status: "ended", endDate: "2026-11-03"});
+    }
+    vi.setSystemTime(new Date("2026-11-02T14:59:59Z"));
+    expect(target().currentSiteId).toBe(e.currentSiteId);
+    vi.setSystemTime(new Date("2026-11-02T15:00:00Z"));
+    expect(target().currentSiteId).toBeUndefined();
+    retire("2026-11-07");
+    expect(target().currentSiteId).toBeUndefined();
+    expect(listStoredEmployeeAssignments(e.id)[0].endDate).toBe("2026-11-03");
   });
 
-  it("scheduled retirement releases team capacity on the first excluded day without another save",()=>{
-    vi.useFakeTimers();vi.setSystemTime(new Date("2026-11-01T03:00:00Z"));const e=target(),site=e.currentSiteId!,team=e.currentShiftGroup!,db=getSqliteDatabase()!;
-    const count=db.prepare("SELECT COUNT(*) AS n FROM employee_site_assignments WHERE site_id=? AND shift_group=? AND status='active'").get(site,team) as {n:number};
-    const pattern=listStoredShiftPatterns(site)[0];saveStoredShiftPattern({...pattern,teamCapacities:[{teamLabel:team,maxHeadcount:count.n}]});
-    const candidate=saveStoredEmployee({employeeCode:"W09-CAPACITY",name:"퇴사정원검증",rank:"사원",employmentType:"정규",status:"active",hireDate:"2020-01-01"});retire("2026-11-02");
-    const assign=()=>saveStoredEmployeeAssignment({employeeId:candidate.id,siteId:site,shiftGroup:team,startDate:"2026-11-02"});
-    expect(assign).toThrow("정원");vi.setSystemTime(new Date("2026-11-02T03:00:00Z"));expect(assign().status).toBe("active");
+  it("reserves a replacement on the first excluded day, rejects overlap and rolls back a conflicting retirement extension", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-01T03:00:00Z"));
+    const e = target(), siteId = e.currentSiteId!, shiftGroup = e.currentShiftGroup!;
+    const pattern = listStoredShiftPatterns(siteId)[0];
+    saveStoredShiftPattern({...pattern, teamCapacities: [{teamLabel: shiftGroup, maxHeadcount: 1}]});
+    const candidate = saveStoredEmployee({employeeCode: "W09-CAPACITY", name: "퇴사정원검증", rank: "사원", employmentType: "정규", status: "active", hireDate: "2020-01-01"});
+    const replacement = () => listStoredEmployees().find(row => row.id === candidate.id)!;
+    retire("2026-11-02");
+    const assign = (startDate: string) => saveStoredEmployeeAssignment({employeeId: candidate.id, siteId, shiftGroup, startDate});
+    expect(() => assign("2026-11-01")).toThrow(/정원.*2026-11-01.*EMP-001/);
+    expect(assign("2026-11-02").status).toBe("active");
+    expect(replacement().currentSiteId).toBeUndefined();
+    expect(target().currentSiteId).toBe(siteId);
+    const before = snapshot();
+    expect(() => retire("2026-11-03")).toThrow(/정원.*2026-11-02.*W09-CAPACITY/);
+    expect(snapshot()).toEqual(before);
+    vi.setSystemTime(new Date("2026-11-01T15:00:00Z"));
+    expect(target().currentSiteId).toBeUndefined();
+    expect(replacement().currentSiteId).toBe(siteId);
   });
 
   it("the current wage and assignment expire on the retirement day even without another save",()=>{

@@ -16,6 +16,7 @@ import type { AuthSession } from "../../shared/domain/model";
 import { saveStoredEmployeeWageRate } from "./employee-history-service";
 import { listStoredEmployees } from "./employee-storage-service";
 import { historyEmploymentSql } from "./employee-employment-service";
+import { assignmentOnSql } from "./employee-assignment-window";
 import { isManagedEmployeeEmployedOnDate } from "../../shared/domain/employee-employment";
 import { getSqliteDatabase, isSqliteStorageReady } from "./sqlite-storage-service";
 
@@ -141,10 +142,7 @@ const listEmployeeLookupRows = (effectiveFrom: string) => {
         SELECT latest_assignments.id
         FROM employee_site_assignments as latest_assignments
         WHERE latest_assignments.employee_id = employees.id
-          AND latest_assignments.status = 'active'
-          AND ${historyEmploymentSql("latest_assignments", "@day")}
-          AND (NOT EXISTS(SELECT 1 FROM employee_employment_period_events em WHERE em.employee_id=employees.id AND em.event_type='rehired')
-            OR (latest_assignments.start_date<=@day AND (latest_assignments.end_date IS NULL OR latest_assignments.end_date>@day)))
+          AND ${assignmentOnSql("latest_assignments", "@day")}
         ORDER BY latest_assignments.start_date DESC, latest_assignments.created_at DESC
         LIMIT 1
       )
@@ -301,7 +299,7 @@ const createPreviewRow = (
       statusLabel: statusLabelByCode["employee-not-found"],
       note: usesCode
         ? "입력한 사번과 일치하는 인력을 찾지 못했습니다. 사번을 확인해 주세요."
-        : "현재 배정된 인력 목록에서 동일한 근무지명과 이름을 찾지 못했습니다."
+        : `시급 적용일(${input.effectiveFrom})에 해당 근무지와 이름이 일치하는 배정이 없습니다. 적용일과 근무지명을 확인하거나 사번 열을 지정하세요.`
     };
   }
 

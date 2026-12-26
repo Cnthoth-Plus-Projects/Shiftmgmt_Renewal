@@ -13,7 +13,7 @@ import { listStoredMonthlySchedules } from "./monthly-schedule-storage-service";
 import { listStoredSchedulePlanExports } from "./schedule-plan-export-history-service";
 import { listStoredSites } from "./site-storage-service";
 import { listPendingPerformanceFilePaths } from "./performance-file-intake-service";
-import { listStoredPerformanceFileDetails } from "./performance-file-storage-service";
+import { getStoredPerformanceFileDetailByPath, listStoredPerformanceFileDetails } from "./performance-file-storage-service";
 import { listPerformanceOverview } from "./performance-management-service";
 import { listLatestPerformanceApprovalsByLogicalKey } from "./performance-approval-service";
 import { parsePerformanceApprovalSnapshot } from "./performance-approval-snapshot-service";
@@ -375,7 +375,9 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
   if (unreadable) report.notices.push({action:"performance",label:"대기 폴더 확인 필요",
     guide:"승인대기 폴더를 모두 읽지 못했습니다. 실적 관리에서 조회 후 접수 현황과 폴더 위치를 확인하세요."});
   for (const file of filePaths) {
-    const stored = known.get(fileKey(file));
+    // A root-level reply with no month in its name may already belong to a different month.
+    const stored = known.get(fileKey(file)) ?? getStoredPerformanceFileDetailByPath(file, "pending",
+      {resolveApprovalFields:false, resolveEntryApprovalStatus:false});
     const info = await stat(file).catch(() => null);
     if (!stored || !info || stored.status === "error" || stored.fileSize !== info.size ||
         Math.abs(stored.modifiedTimeMs - info.mtimeMs) >= 1) {

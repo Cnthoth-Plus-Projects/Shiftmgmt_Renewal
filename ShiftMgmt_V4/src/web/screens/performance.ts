@@ -18,6 +18,8 @@ import { PerformanceComparisonModal } from "./performance-comparison";
 import type { DistributionComparison } from "../../shared/domain/performance-distribution";
 import { DistributionDialog, distributionCount } from "./performance-distribution";
 import { PerformanceDetailPanel } from "./performance-detail";
+import { WorkforceDialog } from "./workforce-dialog";
+import { openAssignmentPeriod } from "./assignment-period-dialog";
 import { PerformanceGuide } from "./performance-guide";
 import { PerformanceHistoryModal } from "./performance-history";
 import {
@@ -71,6 +73,7 @@ export class PerformanceScreen {
   private historyModal = new PerformanceHistoryModal();
   private intakeModal = new PerformanceIntakeModal();
   private writingGuide = new PerformanceGuide();
+  private assignmentDialog = new WorkforceDialog();
 
   private table: PerformanceTable | null = null;
   private detailPanel: PerformanceDetailPanel | null = null;
@@ -195,6 +198,7 @@ export class PerformanceScreen {
         this.applyFilterAndRender(true);
       },
       onOpenGuide: row => this.writingGuide.open(row.entry.section === "legal-holiday" ? "holiday" : row.entry.section),
+      onEditAssignment: canPerformAction(this.session.role, "employee-write") ? row => void this.editAssignment(row) : undefined,
       onApprove: row => this.handleApprove(row),
       onCompare: row => this.handleCompare(row),
       onHistory: row => this.handleHistory(row),
@@ -403,6 +407,49 @@ export class PerformanceScreen {
     return { sites: sites.data, patterns: patterns.data, schedules: schedules.data };
   }
 
+  private async editAssignment(row: PerformanceOverviewRow) {
+    if (!row.assignmentIssue || !row.assignmentEmployeeId) return;
+    const button = this.container.querySelector<HTMLButtonElement>("#btn-edit-assignment");
+    const status = this.container.querySelector<HTMLElement>("#assignment-result");
+    if (!button || !status || button.disabled) return;
+    button.disabled = true;
+    status.textContent = "배정 이력을 확인하고 있습니다.";
+    const generation = this.generationId;
+    try {
+      const result = await this.bridge.listEmployeeAssignments(row.assignmentEmployeeId);
+      if (this.isDestroyed || generation !== this.generationId || this.selectedRowId !== row.rowId || !button.isConnected) return;
+      if (!result.ok) { status.textContent = result.message; return; }
+      const key = (text?:string) => text?.replace(/\s+/g, "").toLowerCase();
+      const assignments = result.data.filter(a => a.employeeId === row.assignmentEmployeeId &&
+        key(a.siteName) === key(row.entry.siteName) && !a.employmentPeriodCancelled && !a.retirementExcluded);
+      if (!assignments.length) {
+        status.textContent = "이 근무지의 배정 이력이 없습니다. 인력 관리에서 사번을 검색하고 ‘배정’으로 실제 근무지와 조를 먼저 등록하세요.";
+        return;
+      }
+      status.textContent = "";
+      openAssignmentPeriod({
+        dialog:this.assignmentDialog, assignments, history:result.data, workDate:row.entry.workDate,
+        save: input => this.bridge.saveEmployeeAssignment(input),
+        onSaved: async () => {
+          if (this.isDestroyed) return;
+          await this.loadData(false);
+          if (this.isDestroyed || !this.dataReady || this.selectedRowId !== row.rowId) return;
+          const updated = this.filteredRows.find(item => item.rowId === row.rowId);
+          const body = this.container.querySelector(".perf-detail-body");
+          if (updated && body && !updated.assignmentIssue) {
+            const notice = document.createElement("div");
+            notice.className = "workforce-info-banner";
+            notice.setAttribute("role", "status");
+            notice.textContent = `${row.entry.employeeName}님의 배정 기간을 수정했습니다. ${row.entry.workDate} 근무 내역을 다시 조회했습니다.`;
+            body.prepend(notice);
+          }
+        }
+      });
+    } catch {
+      status.textContent = "배정 이력을 가져오지 못했습니다. 다시 조회하세요.";
+    } finally { button.disabled = false; }
+  }
+
   public destroy(): void {
     this.isDestroyed = true;
     this.generationId++;
@@ -416,6 +463,7 @@ export class PerformanceScreen {
     this.historyModal.close();
     this.intakeModal.close();
     this.writingGuide.close();
+    this.assignmentDialog.close();
     this.container.innerHTML = "";
   }
 

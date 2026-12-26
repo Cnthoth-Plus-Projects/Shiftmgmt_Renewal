@@ -1,5 +1,5 @@
 import { WorkforceDialog } from "./workforce-dialog";
-import { planAssignmentMoves, isValidDateString } from "./sites-model";
+import { holdsPlaceAtMove, planAssignmentMoves, isValidDateString } from "./sites-model";
 import { showConfirm } from "./operations-ui";
 // sites-organization.ts — 마법사 2단계: 조직 구성 (좌측 인력 풀 + 우측 조별 보드)
 import type { EmployeeRecord } from "../../shared/domain/model";
@@ -65,7 +65,7 @@ export class SitesOrganization {
   }
 
   private placements(): Map<string,string> {
-    const result=new Map(this.allEmployees.filter(e=>e.currentSiteId===this.draft.siteId&&e.currentShiftGroup).map(e=>[e.id,e.currentShiftGroup!]));
+    const result=new Map(this.allEmployees.filter(e=>e.currentSiteId===this.draft.siteId&&e.currentShiftGroup&&holdsPlaceAtMove(e,this.assignmentStartDate)).map(e=>[e.id,e.currentShiftGroup!]));
     for(const m of this.stagedMoves)if(m.toTeam)result.set(m.employeeId,m.toTeam);else result.delete(m.employeeId);
     return result;
   }
@@ -120,11 +120,11 @@ export class SitesOrganization {
       pool.prepend(status);
     }
     pool.querySelector("#btn-goto-workforce")!.addEventListener("click",()=>this.onNavigateWorkforce());
-    pool.querySelector<HTMLInputElement>("#inp-org-assign-date")!.addEventListener("change",e=>{this.assignmentStartDate=(e.target as HTMLInputElement).value;this.options.onDateChange(this.assignmentStartDate);this.stagedMoves=this.stagedMoves.map(m=>m.orderOnly?m:{...m,startDate:this.assignmentStartDate});this.onUpdateMoves([...this.stagedMoves]);});
+    pool.querySelector<HTMLInputElement>("#inp-org-assign-date")!.addEventListener("change",e=>{this.assignmentStartDate=(e.target as HTMLInputElement).value;this.options.onDateChange(this.assignmentStartDate);this.stagedMoves=this.stagedMoves.map(m=>m.orderOnly?m:{...m,startDate:this.assignmentStartDate});this.onUpdateMoves([...this.stagedMoves]);this.warningMessage="";this.render();});
     const scope=pool.querySelector("select")!;scope.value=this.poolScope;scope.addEventListener("change",()=>{this.poolScope=scope.value;this.poolPage=1;this.render();});
     const search=pool.querySelector<HTMLInputElement>('input[placeholder]')!;search.value=this.poolKeyword;search.addEventListener("input",()=>{this.poolKeyword=search.value;this.poolPage=1;this.render();});
     if(this.warningMessage){const warning=document.createElement("div");warning.className="sites-editor-alert";warning.setAttribute("role","alert");warning.textContent=this.warningMessage;pool.append(warning);this.warningMessage="";}
-    const placement=this.placements(),keyword=this.poolKeyword.trim().toLowerCase(),available=this.allEmployees.filter(e=>e.status==="active"&&!placement.has(e.id)&&(this.poolScope!=="unassigned"||!e.currentSiteId)&&(this.poolScope!=="other"||(e.currentSiteId&&e.currentSiteId!==this.draft.siteId))&&(!keyword||`${e.name} ${e.employeeCode} ${e.rank||""}`.toLowerCase().includes(keyword)));
+    const placement=this.placements(),keyword=this.poolKeyword.trim().toLowerCase(),available=this.allEmployees.filter(e=>e.status==="active"&&!placement.has(e.id)&&(this.poolScope!=="unassigned"||!e.currentSiteId||!holdsPlaceAtMove(e,this.assignmentStartDate))&&(this.poolScope!=="other"||(e.currentSiteId&&e.currentSiteId!==this.draft.siteId))&&(!keyword||`${e.name} ${e.employeeCode} ${e.rank||""}`.toLowerCase().includes(keyword)));
     const total=Math.max(1,Math.ceil(available.length/this.poolPageSize));this.poolPage=Math.min(total,this.poolPage);const start=(this.poolPage-1)*this.poolPageSize;
     const list=document.createElement("div");list.className="sites-org-pool-list";for(const emp of available.slice(start,start+this.poolPageSize))list.append(this.worker(emp));if(!list.children.length)list.textContent="배정 가능한 인력이 없습니다.";pool.append(list);
     const nav=document.createElement("div");nav.className="sites-org-pool-pages";nav.innerHTML=`<span>총 ${available.length}명 · ${this.poolPage}/${total}</span><button type="button" class="sites-page-btn" aria-label="인력 풀 이전 페이지" ${this.poolPage<=1?"disabled":""}>‹</button><button type="button" class="sites-page-btn" aria-label="인력 풀 다음 페이지" ${this.poolPage>=total?"disabled":""}>›</button>`;nav.querySelectorAll("button").forEach((b,i)=>b.addEventListener("click",()=>{this.poolPage+=i?1:-1;this.render();}));pool.append(nav);

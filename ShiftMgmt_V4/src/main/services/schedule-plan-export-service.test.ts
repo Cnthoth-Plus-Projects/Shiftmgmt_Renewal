@@ -19,6 +19,7 @@ import {
   saveStoredDocumentTemplateVersion
 } from "./operations-storage-service";
 import { compareDistributionRows } from "./performance-distribution-rows";
+import { parseExportedPlanForTest } from "./monthly-schedule-restore-service";
 import { exportMonthlySchedulePlan } from "./schedule-plan-export-service";
 import { previewMonthlySchedulePlan } from "./schedule-plan-preview-service";
 import { LEGACY_NOC_TEMPLATE, NOC_CAPACITY_NOTICE, NOC_TEMPLATE } from "../../shared/domain/noc-roster";
@@ -119,6 +120,13 @@ describe("schedule-plan-export-service", () => {
     expect(parsed.templateVariant).toBe("sample2");
     expect(parsed.entries.map(row => row.employeeCode)).toEqual(expected ? [worker.employeeCode] : []);
     if (expected) expect(parsed.entries[0]).toMatchObject({workDate,totalWorkMinutes:480,section:"legal-holiday"});
+    const restored = await parseExportedPlanForTest({
+      filePath:exported!.outputPath,siteName,scheduleMonth:"2026-03",
+      employeesByName:new Map([["nonea3",{...worker,name:"None_A3"}]]),
+      assignmentsByEmployeeId:new Map(),
+      dutyTimeSources:new Map([["D",{startTime:"09:00",endTime:"18:00",breakMinutes:60}]])
+    });
+    expect(restored.items.map(item=>item.employeeCode)).toEqual(expected ? [] : [worker.employeeCode]);
   });
   it.each([3, 10])("기존 판교NOC 주간 %i명은 원래 양식을 유지하고 초과하면 동의한 사본만 2번으로 출력한다", async count => {
     initializeSqliteStorage({ dbPath: path.resolve(process.cwd(), "artifacts", "tests", "schedule-plan-export.test.sqlite") });
@@ -147,6 +155,21 @@ describe("schedule-plan-export-service", () => {
     await book.xlsx.readFile(exported!.outputPath);
     const sheet = book.getWorksheet("교대 근무 계획표")!;
     expect(Array.from({length: count}, (_,i) => sheet.getCell(14,26+i).text)).toEqual(items.map((_,i) => "이전"+i));
+    sheet.getCell("Z14").value = "None_A3";
+    await book.xlsx.writeFile(exported!.outputPath);
+    const returned = await parseReturnedSchedulePerformanceFile({filePath:exported!.outputPath,fileId:"noc-marker"});
+    const original = listStoredMonthlySchedules(site.id).find(s=>s.id===saved.id)!;
+    expect(original.siteName).toBe("판교NOC");
+    expect(returned.siteName).toBe(original.siteName);
+    const rows = compareDistributionRows(original,returned.intakeReview.roster!,returned.entries,new Map(),returned.templateVariant);
+    expect(rows.find(row=>row.source.startsWith("Z14"))?.change).toBe(copy ? "cancelled" : "replacement");
+    const restored = await parseExportedPlanForTest({
+      filePath:exported!.outputPath,siteName:"판교NOC",scheduleMonth:saved.scheduleMonth,
+      employeesByName:new Map([["nonea3",{id:"qa",name:"None_A3",employeeCode:"REG",employmentType:"정규",status:"active",createdAt:"2026-01-01",updatedAt:"2026-01-01"}]]),
+      assignmentsByEmployeeId:new Map(),
+      dutyTimeSources:new Map([["D",{startTime:"09:00",endTime:"18:00",breakMinutes:60}]])
+    });
+    expect(restored.items.map(item=>item.employeeCode)).toEqual(copy ? [] : ["REG"]);
     expect(listStoredMonthlySchedules(site.id).find(s=>s.id===saved.id)?.templateVersionId).toBe(LEGACY_NOC_TEMPLATE);
   });
   it("판교NOC 전용 2번 양식에 평일 9명·주말 편성·매일 야간을 보존하고 회신 실적을 읽는다",async()=>{
@@ -199,7 +222,7 @@ describe("schedule-plan-export-service", () => {
       }
     }
     const parsed=await parseReturnedSchedulePerformanceFile({filePath:exported!.outputPath,fileId:"noc-test"});
-    const comparisons=compareDistributionRows(saved,parsed.intakeReview.roster!,parsed.entries,new Map(employees.map(e=>[e.employeeCode,e])));
+    const comparisons=compareDistributionRows(saved,parsed.intakeReview.roster!,parsed.entries,new Map(employees.map(e=>[e.employeeCode,e])),parsed.templateVariant);
     expect(comparisons.filter(row=>row.issue || row.change!=="same").slice(0,3)).toEqual([]);
     expect(comparisons).toHaveLength(291);
     const legal=parsed.entries.filter(e=>e.section==="legal-holiday");

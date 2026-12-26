@@ -2,14 +2,13 @@ import { calculateDurationMinutes, calculateAutomaticBreakMinutes, parseTimeToMi
 import type { EmployeeRecord, MonthlyScheduleRecord } from "../../shared/domain/model";
 import type { DistributionRow, DistributionShift, ReturnedRoster } from "../../shared/domain/performance-distribution";
 import type { PerformanceEntryRecord } from "../../shared/domain/performance-file";
-import { isNumberedNocVacancy } from "../../shared/domain/noc-roster";
+import { numberedVacancyMarker } from "../../shared/domain/noc-roster";
+import type { SchedulePlanTemplateVariant } from "../../shared/domain/schedule-plan";
 import { distributionSlots } from "./schedule-plan-preview-service";
 
 const key = (text: string) => text.trim().replace(/[\s_]+/g, "").toLowerCase();
 const vacant = (value: string) => !value || value === "-";
-const cancelled = (value: string) => key(value) === "none" || isNumberedNocVacancy(value) || value === "휴무";
 const virtual = (value: string) => key(value) === "홍길동";
-const real = (value: string) => !vacant(value) && !cancelled(value) && !virtual(value);
 const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 function shift(name: string, start?: string, end?: string, rest?: number): DistributionShift {
@@ -87,8 +86,11 @@ function compareOvertime(schedule: MonthlyScheduleRecord, entries: PerformanceEn
 
 export function compareDistributionRows(
   schedule: MonthlyScheduleRecord, roster: ReturnedRoster, entries: PerformanceEntryRecord[],
-  employees: Map<string, EmployeeRecord>
+  employees: Map<string, EmployeeRecord>, variant: SchedulePlanTemplateVariant | undefined
 ) {
+  const numbered = numberedVacancyMarker(schedule.siteName, variant);
+  const cancelled = (value: string) => key(value) === "none" || numbered(value) || value === "휴무";
+  const real = (value: string) => !vacant(value) && !cancelled(value) && !virtual(value);
   const slots = distributionSlots(schedule, employees);
   const names = new Map(schedule.items.map(item => [item.employeeCode ?? "", item.employeeName ?? ""]));
   const counts = new Map<string, number>();

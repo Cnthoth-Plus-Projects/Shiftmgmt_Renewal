@@ -1,3 +1,4 @@
+import { lockedReturnGuide } from "../../shared/domain/performance-file";
 import { CorrectionDialog } from "./correction-dialog";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
 import type { PerformanceOverviewRow, WorkConfirmation } from "../../shared/domain/performance-file";
@@ -17,6 +18,7 @@ export interface PerformanceDetailCallbacks {
   onCorrectionChanged:(fileId:string,pending:boolean)=>void;
   onWorkConfirmed?: (entry: WorkConfirmation) => void;
   onOpenGuide: (row: PerformanceOverviewRow) => void;
+  onEditAssignment?: (row: PerformanceOverviewRow) => void;
   onApprove: (row: PerformanceOverviewRow) => void;
   onCompare: (row: PerformanceOverviewRow) => void;
   onHistory: (row: PerformanceOverviewRow) => void;
@@ -166,6 +168,7 @@ export class PerformanceDetailPanel {
         : entry.workType || sectionKo;
     const displayWorkType =
       workTypeKo === sectionKo ? workTypeKo : `${workTypeKo} (${sectionKo})`;
+    const returnLocked = this.fileLocked || row.isChangeLocked;
     const duty = getPerformanceDuty(row, this.dutyContext);
 
     this.container.innerHTML = `
@@ -175,6 +178,7 @@ export class PerformanceDetailPanel {
       </div>
 
       <div class="perf-detail-body">
+        ${returnLocked ? `<section id="perf-return-lock" class="perf-entry-notice" role="status">${escapeHtml(lockedReturnGuide)}</section>` : ""}
         ${row.workChecks?.length ? '<section class="perf-entry-notice" id="perf-work-checks" role="status"></section>' : ""}
         ${overlap ? overlapNotice(row) : entry.alerts.some(alert=>!row.workChecks?.some(c=>c.guide===alert.message)) ? `<section class="perf-entry-notice">
           <div class="perf-notice-title">
@@ -183,6 +187,12 @@ export class PerformanceDetailPanel {
           </div>
           <ul>${entry.alerts.filter(alert=>!row.workChecks?.some(c=>c.guide===alert.message)).map(alert=>`<li>${escapeHtml(alert.message)}</li>`).join("")}</ul>
         </section>` : ""}
+        ${row.assignmentIssue ? `<div class="perf-notice-title">
+          ${this.callbacks.onEditAssignment && row.assignmentEmployeeId
+            ? '<button type="button" class="perf-btn-primary" id="btn-edit-assignment" aria-haspopup="dialog">배정 정보 수정하기</button>'
+            : row.assignmentEmployeeId ? "계획 담당 또는 관리자에게 배정 기간 수정을 요청하세요." : "인력 관리에서 해당 사번을 먼저 확인하세요."}
+          <span role="status" id="assignment-result"></span>
+        </div>` : ""}
         <!-- 기본 정보 -->
         <div class="perf-detail-section">
           <div class="perf-detail-section-title">인력 및 근무 정보</div>
@@ -388,10 +398,10 @@ export class PerformanceDetailPanel {
             row.approvalStatus === "approved" || row.reapprovalStatus === "completed"
               ? `
             <button type="button" class="perf-btn-secondary perf-btn-flex" id="btn-perf-return-pending" ${
-              !this.canPerformAction || this.fileLocked ? "disabled" : ""
+              !this.canPerformAction || returnLocked ? "disabled" : ""
             } title="${escapeHtml(
-                  row.isChangeLocked
-                    ? "품의 완료 잠금으로 되돌릴 수 없습니다"
+                  returnLocked
+                    ? lockedReturnGuide
                     : "취소 전 기록을 이력에 보관하고 파일 전체를 승인대기로 되돌립니다"
                 )}">
               <span class="material-symbols-outlined icon-18" aria-hidden="true">undo</span>
@@ -417,6 +427,7 @@ export class PerformanceDetailPanel {
       if (!steps.hidden) steps.querySelector("button")?.scrollIntoView({block:"nearest"});
     });
     this.container.querySelector("#btn-entry-guide")?.addEventListener("click", () => this.callbacks.onOpenGuide(row));
+    this.container.querySelector("#btn-edit-assignment")?.addEventListener("click", () => this.callbacks.onEditAssignment?.(row));
     this.container.querySelector("#btn-perf-approve")?.addEventListener("click", () => {
       this.callbacks.onApprove(row);
     });

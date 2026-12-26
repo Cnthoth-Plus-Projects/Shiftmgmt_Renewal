@@ -515,6 +515,7 @@ const buildOverviewRow = (
     overtimeConflicts: overlaps.length ? overlaps : undefined,
     approvalStatus,
     assignmentIssue,
+    assignmentEmployeeId: assignmentIssue ? options?.employee?.id : undefined,
     canApprove:
       !assignmentIssue &&
       !overlaps.length &&

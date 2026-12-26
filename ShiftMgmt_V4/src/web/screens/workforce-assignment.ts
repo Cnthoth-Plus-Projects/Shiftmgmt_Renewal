@@ -1,4 +1,6 @@
+import { assignmentContinuity, type ReservationEditor } from "./assignment-continuity";
 import { resolveShiftPatternForDate } from "../../shared/domain/shift-pattern-version";
+import { assignmentEndAfter, isAssignmentOnDate } from "../../shared/domain/employee-employment";
 // 인력 관리 화면: 근무지 및 조 배정 (E4), 배정 해지, 조 안 순서 변경 (E5) 모달
 import type {
   EmployeeRecord,
@@ -56,7 +58,8 @@ export class WorkforceAssignment {
   }
 
   /** E4 근무지 및 조 배정 모달 열기 */
-  public openAssignmentModal(emp: EmployeeRecord, triggerBtn?: HTMLElement | null): void {
+  public openAssignmentModal(emp: EmployeeRecord, triggerBtn?: HTMLElement | null, editor?: ReservationEditor): void {
+    const row = editor?.row;
     const container = document.createElement("div");
     container.className = "workforce-form-container wf-flex-col wf-gap-14";
 
@@ -67,7 +70,7 @@ export class WorkforceAssignment {
         <label class="workforce-form-label workforce-form-label-required" for="modal-e4-site">근무지 선택</label>
         <select class="workforce-select" id="modal-e4-site">
           <option value="">근무지를 선택하세요</option>
-          ${this.sites.map((s) => `<option value="${s.id}" ${emp.currentSiteId === s.id ? "selected" : ""}>${s.name}</option>`).join("")}
+          ${this.sites.map((s) => `<option value="${s.id}" ${(row?.siteId ?? emp.currentSiteId) === s.id ? "selected" : ""}>${this.escape(s.name)}</option>`).join("")}
         </select>
         <div class="workforce-form-error wf-hidden" id="err-e4-site"></div>
       </div>
@@ -93,7 +96,24 @@ export class WorkforceAssignment {
     const groupSelect = container.querySelector<HTMLSelectElement>("#modal-e4-shift-group")!;
     const startInput = container.querySelector<HTMLInputElement>("#modal-e4-start")!;
 
+    const continuity = assignmentContinuity(editor?.history ?? []);
+    if (row) {
+      const summary=document.createElement("div");
+      summary.className="workforce-info-banner";
+      summary.textContent=`기존 예약 · ${row.siteName} ${row.shiftGroup ?? ""} · ${row.startDate} 시작`;
+      container.prepend(summary);
+      startInput.value=row.startDate;
+      startInput.min=getSeoulTodayDateString();
+      container.addEventListener("input",()=>errBanner.classList.add("wf-hidden"));
+      container.append(continuity.box);
+      const preview=()=>continuity.render(row,startInput.value,row.endDate);
+      startInput.addEventListener("input",preview);
+      preview();
+    }
+
     let patternReqGen = 0;
+    let preferred = row?.shiftGroup ?? emp.currentShiftGroup;
+    groupSelect.addEventListener("change",()=>{ preferred = groupSelect.value; });
 
     // UI01-D06: 활성 패턴의 teamSettings만 사용 (fallback 조 생성 금지, 응답 역전 방지)
     const loadTeamsForSite = async (siteId: string) => {
@@ -114,13 +134,13 @@ export class WorkforceAssignment {
         groupSelect.innerHTML = "";
         if (res.ok && res.patterns && res.patterns.length > 0) {
           const activePattern = resolveShiftPatternForDate(res.patterns, startInput.value);
-          const settings = activePattern?.teamSettings || [];
+          const settings = activePattern?.teamSettings.filter(t => t.isActive) ?? [];
           if (settings.length > 0) {
             groupSelect.appendChild(new Option("조를 선택하세요", ""));
             for (const ts of settings) {
               const label = ts.displayName || ts.teamLabel;
               const opt = new Option(label, ts.teamLabel);
-              if (emp.currentShiftGroup && (emp.currentShiftGroup === ts.teamLabel || emp.currentShiftGroup === ts.displayName)) {
+              if (preferred && normalizeTeamLabel(preferred) === normalizeTeamLabel(ts.teamLabel)) {
                 opt.selected = true;
               }
               groupSelect.appendChild(opt);
@@ -144,12 +164,13 @@ export class WorkforceAssignment {
     startInput.addEventListener("input", () => { void loadTeamsForSite(siteSelect.value); });
     startInput.addEventListener("change", () => { void loadTeamsForSite(siteSelect.value); });
     siteSelect.addEventListener("change", () => {
+      preferred = row ? (siteSelect.value === row.siteId ? row.shiftGroup : undefined) : emp.currentShiftGroup;
       void loadTeamsForSite(siteSelect.value);
     });
 
     this.dialog.open({
       id: "modal-e4",
-      title: `근무지 및 조 배정 (${emp.name})`,
+      title: row ? `배정 예약 변경 (${emp.name})` : `근무지 및 조 배정 (${emp.name})`,
       width: "480px",
       content: container,
       initialFocusSelector: "#modal-e4-site",
@@ -163,7 +184,7 @@ export class WorkforceAssignment {
         },
         {
           id: "btn-submit-e4",
-          label: "배정 저장",
+          label: row ? "예약 변경 저장" : "배정 저장",
           variant: "primary",
           onClick: async () => {
             errBanner.classList.add("wf-hidden");
@@ -206,14 +227,28 @@ export class WorkforceAssignment {
               startDate
             };
 
+            if (row) {
+              const fields=continuity.read();
+              if (!fields || startDate < getSeoulTodayDateString()) {
+                errBanner.textContent=!fields ? "기존 조에서 계속 근무할지 미배정으로 둘지 선택하세요." : "오늘 또는 그 이후 날짜로 변경하세요.";
+                errBanner.classList.remove("wf-hidden");
+                return;
+              }
+              payload.siteId=row.siteId;
+              payload.shiftGroup=row.shiftGroup;
+              payload.revision={assignmentId:row.id,expectedStartDate:row.startDate,expectedEndDate:row.endDate,endDate:row.endDate,
+                reservation:{action:"move",siteId,shiftGroup:normalizedGroup},...fields};
+            }
+            container.inert = true;
             const dialogToken = this.dialog.captureToken();
             this.dialog.setProcessing(true, "배정 저장 중...", dialogToken);
             try {
               const res = await this.onSaveAssignment(payload);
-            if (!this.dialog.isCurrent(dialogToken)) return;
+              if (!this.dialog.isCurrent(dialogToken)) return;
               if (res.ok) {
                 this.dialog.close();
-                this.onSuccess();
+                if (editor) editor.onSaved();
+                else this.onSuccess();
               } else {
                 errBanner.textContent = res.message || "배정 저장에 실패했습니다. (정원 초과 또는 날짜 오류)";
                 errBanner.classList.remove("wf-hidden");
@@ -222,6 +257,7 @@ export class WorkforceAssignment {
               errBanner.textContent = err instanceof Error ? err.message : "배정 저장 중 오류가 발생했습니다.";
               errBanner.classList.remove("wf-hidden");
             } finally {
+              container.inert = false;
               this.dialog.setProcessing(false, undefined, dialogToken);
             }
           }
@@ -248,9 +284,9 @@ export class WorkforceAssignment {
       </div>
 
       <div class="workforce-form-group">
-        <label class="workforce-form-label workforce-form-label-required" for="modal-close-assign-date">해지 종료일</label>
+        <label class="workforce-form-label workforce-form-label-required" for="modal-close-assign-date">마지막 근무일</label>
         <input type="date" class="workforce-input" id="modal-close-assign-date" value="${this.todayStr}" min="${assignment.startDate}" />
-        <div class="workforce-form-hint">배정 시작일(${assignment.startDate}) 이후여야 합니다.</div>
+        <div class="workforce-form-hint">선택한 날까지 근무하고 다음 날부터 배정이 해제됩니다.</div>
         <div class="workforce-form-error wf-hidden" id="err-close-assign-date"></div>
       </div>
     `;
@@ -298,7 +334,7 @@ export class WorkforceAssignment {
             try {
               const res = await this.onCloseAssignment({
                 assignmentId: assignment.id,
-                endDate
+                endDate: assignmentEndAfter(endDate)
               });
             if (!this.dialog.isCurrent(dialogToken)) return;
               if (res.ok) {
@@ -326,7 +362,8 @@ export class WorkforceAssignment {
     assignments: EmployeeSiteAssignment[],
     triggerBtn?: HTMLElement | null
   ): void {
-    const activeAssignment = assignments.find((a) => a.status === "active");
+    const today = getSeoulTodayDateString();
+    const activeAssignment = assignments.find(a => isAssignmentOnDate(a, today));
     if (!activeAssignment || !emp.currentSiteId || !emp.currentShiftGroup) {
       return;
     }

@@ -3,6 +3,7 @@ import type { AuthSession, EmployeeRecord } from "../../shared/domain/model";
 import type { EmployeeRetirementChange } from "../../shared/bridge/contracts";
 import { getSeoulTodayDateString } from "../../shared/lib/local-date";
 import { getSqliteDatabase } from "./sqlite-storage-service";
+import { ensureTeamCapacity } from "./employee-assignment-window";
 
 type Employee = Pick<EmployeeRecord, "id" | "employeeCode" | "name" | "status" | "hireDate" | "retireDate">;
 type Actor = Pick<AuthSession, "userId" | "loginId" | "displayName" | "role">;
@@ -75,6 +76,13 @@ export const synchronizeEmployeeRetirement = (previous: Employee | undefined, em
       const nextEnd = future ? originalEnd : originalEnd && originalEnd < (kind === "wage" ? wageEnd : date) ? originalEnd : kind === "wage" ? wageEnd : date;
       const nextStatus = kind === "assignment" ? future || date <= today ? "ended" : originalStatus : null;
       if (!known && !future && nextEnd === currentEnd && nextStatus === currentStatus) continue;
+      if (kind === "assignment" && previous?.retireDate && date > previous.retireDate && !future) {
+        // Extending an automatic closure can reclaim days already given to a replacement.
+        ensureTeamCapacity(db, {
+          employeeId: employee.id, siteId: String(row.site_id), shiftGroup: String(row.shift_group ?? ""),
+          startDate: start > previous.retireDate ? start : previous.retireDate, endDate: nextEnd ?? date
+        });
+      }
       remember(kind,id,currentEnd,currentStatus);
       const changed = currentEnd !== nextEnd || currentStatus !== nextStatus;
       if (kind === "wage" && (changed || future && !known)) {

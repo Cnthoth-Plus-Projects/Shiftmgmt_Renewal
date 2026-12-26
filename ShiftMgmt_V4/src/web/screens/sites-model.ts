@@ -1,5 +1,6 @@
 // sites-model.ts — 근무지 관리 순수 데이터 모델, 정렬, 필터, 페이징, 검토 및 체크포인트
 import { resolveShiftPatternForDate } from "../../shared/domain/shift-pattern-version";
+import { getSeoulTodayDateString } from "../../shared/lib/local-date";
 import type {
   SiteRecord,
   ShiftPatternRecord,
@@ -99,13 +100,13 @@ export function buildSiteListItems(
   employees: EmployeeRecord[]
 ): SiteListItem[] {
   const activePatternMap = new Map<string, ShiftPatternRecord>();
-  const now = new Date(); const today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+  const today = getSeoulTodayDateString();
   for (const site of sites) { const p=resolveShiftPatternForDate(patterns.filter(p=>p.siteId===site.id),today); if(p)activePatternMap.set(site.id,p); }
 
   // siteId -> 배정 인원 집계
   const siteAssignedCount = new Map<string, number>();
   for (const emp of employees) {
-    if (emp.currentSiteId && emp.status === "active") {
+    if (emp.currentSiteId && isCurrentSiteMember(emp, today)) {
       siteAssignedCount.set(
         emp.currentSiteId,
         (siteAssignedCount.get(emp.currentSiteId) ?? 0) + 1
@@ -345,16 +346,36 @@ export function resolvePatternVersionStatus(
 
 
 
+export function isCurrentSiteMember(employee: EmployeeRecord, today = getSeoulTodayDateString()) {
+  return employee.status === "active" ||
+    (employee.status === "retired" && Boolean(employee.retireDate && employee.retireDate > today));
+}
+
+// A place vacated before a planned move is available. The server checks all future bookings as well.
+export function holdsPlaceAtMove(employee: EmployeeRecord, day?: string) {
+  return !day || !employee.currentAssignmentEndDate || day < employee.currentAssignmentEndDate;
+}
+
 export interface AssignmentMovePlan { employeeId:string; fromTeam?:string; toTeam:string; startDate?:string; sortOrder?:number; orderOnly?:boolean }
 /** Match the existing server's check-before-ending order; never invent a temporary move. */
 export function planAssignmentMoves(employees: EmployeeRecord[], siteId: string, capacities: Record<string,number|undefined>, moves: AssignmentMovePlan[]): AssignmentMovePlan[] {
   if(new Set(moves.map(m=>m.employeeId)).size!==moves.length)throw Error("같은 인력의 배정이 중복되어 있습니다. 이동 내역을 다시 확인해 주세요.");
   if(moves.some(m=>!employees.some(e=>e.id===m.employeeId)))throw Error("배정할 인력을 찾지 못했습니다. 인력 목록을 새로 조회해 주세요.");
   const counts: Record<string,number>={}; const placement=new Map<string,string>();
-  for(const e of employees) if(e.currentSiteId===siteId && e.currentShiftGroup){placement.set(e.id,e.currentShiftGroup);counts[e.currentShiftGroup]=(counts[e.currentShiftGroup]||0)+1;}
+  const dates = new Set(moves.filter(m => !m.orderOnly).map(m => m.startDate));
+  const day = dates.size === 1 ? [...dates][0] : undefined;
+  for (const e of employees) {
+    if (e.currentSiteId !== siteId || !e.currentShiftGroup || !holdsPlaceAtMove(e, day)) continue;
+    placement.set(e.id, e.currentShiftGroup);
+    counts[e.currentShiftGroup] = (counts[e.currentShiftGroup] || 0) + 1;
+  }
   const pending=moves.filter(m=>!m.orderOnly).slice(),ordered:AssignmentMovePlan[]=[];
   while(pending.length){const i=pending.findIndex(m=>{const self=placement.get(m.employeeId)===m.toTeam?1:0,limit=capacities[m.toTeam];return !m.toTeam || !limit || (counts[m.toTeam]||0)-self<limit;});
-    if(i<0)throw Error("현재 정원에서는 이동 순서를 정할 수 없습니다. 정원이 찬 조의 맞교환은 한 번에 저장할 수 없으니 배정 순서를 확인해 주세요.");
+    if (i < 0) {
+      const team = pending[0].toTeam;
+      const names = employees.filter(e => placement.get(e.id) === team).map(e => `${e.name} (${e.employeeCode})`);
+      throw Error(`${day || "현재"} ${team} 정원(${capacities[team]}명)이 찼습니다. 배정 인원은 ${names.join(", ")}입니다. 시작일이나 이동 순서를 확인하세요.`);
+    }
     const [m]=pending.splice(i,1);const old=placement.get(m.employeeId);if(old)counts[old]=Math.max(0,(counts[old]||0)-1);if(m.toTeam){counts[m.toTeam]=(counts[m.toTeam]||0)+1;placement.set(m.employeeId,m.toTeam);}else placement.delete(m.employeeId);ordered.push(m);
   }
   for(const [team,max] of Object.entries(capacities))if(max && (counts[team]||0)>max)throw Error(`${team}의 배정 인원이 정원을 넘습니다. 배정이나 정원을 확인해 주세요.`);

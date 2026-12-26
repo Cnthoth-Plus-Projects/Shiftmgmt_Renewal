@@ -1,6 +1,7 @@
 // sites-detail.ts — 우측 380px 근무지 상세, 패턴 버전 이력 및 조별 명단 컴포넌트
 import type { AuthSession, ShiftPatternRecord, EmployeeRecord } from "../../shared/domain/model";
 import {
+  isCurrentSiteMember,
   type SiteListItem,
   type SiteEmployeeIdentity,
   resolvePatternVersionStatus
@@ -234,7 +235,7 @@ export class SitesDetail {
     teamSec.className = "sites-detail-section";
 
     const assignedEmps = this.employees.filter(
-      (e) => e.currentSiteId === this.site?.id && e.status === "active"
+      (e) => e.currentSiteId === this.site?.id && isCurrentSiteMember(e)
     );
 
     const teamTitle = document.createElement("div");

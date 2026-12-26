@@ -85,11 +85,33 @@
 #e2-wage-history th:nth-child(3) { width: 12%; }
 #e2-wage-history th:nth-child(4) { width: 32%; }
 #e2-wage-history td:first-child { white-space: nowrap; }
-#e4-assignment-history th:nth-child(1) { width: 26%; }
-#e4-assignment-history th:nth-child(2) { width: 15%; }
-#e4-assignment-history th:nth-child(3) { width: 43%; }
-#e4-assignment-history th:nth-child(4) { width: 16%; }
+#e4-assignment-history th:nth-child(1) { width: 19%; }
+#e4-assignment-history th:nth-child(2) { width: 10%; }
+#e4-assignment-history th:nth-child(3) { width: 34%; }
+#e4-assignment-history th:nth-child(4) { width: 11%; }
+#e4-assignment-history th:nth-child(5) { width: 26%; }
 #e4-assignment-history td:nth-child(3) { overflow-wrap: normal; }
+.wf-reservation-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+#main-content #workforce-detail-panel .wf-reservation-actions .workforce-btn { padding-inline: 7px; }
+#main-content #workforce-detail-panel [data-reservation="move"] {
+  color: var(--accent); background: var(--accent-subtle); border-color: color-mix(in srgb,var(--accent) 30%,var(--line));
+}
+#main-content #workforce-detail-panel [data-reservation="cancel"]:not(:disabled) { color: var(--danger,#b42318); }
+.wf-continuity:empty, #cancel-reservation-dialog [role="alert"]:empty { display: none; }
+.wf-continuity {
+  padding: 12px; background: var(--accent-subtle); border-radius: 9px;
+  font-size: 14px; line-height: 1.55; color: var(--text);
+}
+.wf-continuity fieldset { min-width: 0; padding: 0; border: 0; margin: 0; }
+.wf-continuity legend { font-weight: 700; padding: 0; }
+.wf-continuity p { margin: 0; }
+.wf-continuity label {
+  display: flex; align-items: center; gap: 10px; margin-top: 7px; padding: 9px 10px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--surface); cursor: pointer; word-break: keep-all;
+}
+.wf-continuity input { flex: 0 0 auto; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.wf-continuity label:has(input:checked), .wf-continuity label:hover { border-color: var(--accent); }
+.wf-continuity label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 #workforce-table-wrapper thead { position: sticky; top: 0; z-index: 1; }
 #workforce-detail-area { position: sticky; top: 0; max-height: calc(100dvh - 300px); overflow: auto; }
 .workforce-action-guide { padding: 14px; border: 1px solid var(--line, #e2e8f0); border-radius: 6px; background: #f8fafc; font-size: 13px; line-height: 1.65; }

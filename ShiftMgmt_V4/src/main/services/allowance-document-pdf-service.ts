@@ -2,6 +2,7 @@ import { payday, payoutKind, payoutLabel, payoutSummary, regularPayoutHeading, w
 import type { AllowanceRateAxis } from "../../shared/domain/allowance-rate-matrix";
 import {
   ALLOWANCE_DOCUMENT_OWNER_DEPARTMENT,
+  sortAttachmentOneRows,
   buildAllowanceAttachmentOneTitle,
   buildAllowanceAttachmentTwoTitle,
   buildAllowanceProposalDocumentNumber
@@ -193,28 +194,15 @@ const renderAttachmentOneTableHtml = (input: {
     totalAllowanceAmount: input.rows.reduce((sum, row) => sum + getPdfRowTotalAllowanceAmount(row), 0)
   };
   let runningIndex = 0;
-  const rowsHtml = [...input.rows]
-    .sort(
-      (left, right) =>
-        input.summaryCategoryOrder[left.summaryCategory] -
-          input.summaryCategoryOrder[right.summaryCategory] ||
-        left.department.localeCompare(right.department, "ko") ||
-        left.workDate.localeCompare(right.workDate) ||
-        left.employeeName.localeCompare(right.employeeName, "ko")
-    )
+  const rowsHtml = sortAttachmentOneRows(input.rows, input.summaryCategoryOrder)
     .reduce(
       (accumulator, row) => {
-        const currentSection =
-          accumulator.sections.find((section) => section.category === row.summaryCategory) ??
-          (() => {
-            const section = {
-              category: row.summaryCategory,
-              rows: [] as PdfExportRow[]
-            };
-            accumulator.sections.push(section);
-            return section;
-          })();
-
+        let currentSection = accumulator.sections.at(-1);
+        if (!currentSection || currentSection.category !== row.summaryCategory ||
+            !!currentSection.rows[0].earlyPayoutDate !== !!row.earlyPayoutDate) {
+          currentSection = { category: row.summaryCategory, rows: [] };
+          accumulator.sections.push(currentSection);
+        }
         currentSection.rows.push(row);
         return accumulator;
       },
@@ -276,7 +264,7 @@ const renderAttachmentOneTableHtml = (input: {
 
       return `${detailRows}
         <tr class="subtotal-row">
-          <td class="center subtotal-label" colspan="8">소계</td>
+          <td class="center subtotal-label" colspan="8">${section.rows[0].earlyPayoutDate ? "조기 소계" : "소계"}</td>
           <td class="center">${escapeHtml(input.formatHoursLabel(totalWorkMinutes))}</td>
           <td class="center">${escapeHtml(input.formatHoursLabel(primaryMinutes))}</td>
           <td class="center">-</td>
@@ -542,7 +530,7 @@ const renderProposalHighlightCardHtml = (input: {
         )}</em>
       </div>
       <div class="proposal-highlight-line">
-        <span class="proposal-highlight-line-label">퇴사자 선지급</span>
+        <span class="proposal-highlight-line-label">조기 지급</span>
         <em class="proposal-highlight-line-value">${escapeHtml(
           input.formatCurrencyLabel(input.earlyPayoutTotalAllowanceAmount)
         )}</em>
@@ -1696,7 +1684,7 @@ export const buildAllowanceProposalHtml = (input: BuildAllowanceProposalHtmlInpu
               "allowance-pdf.proposal.early-table",
               earlyTableDelta
             )}>
-              <h2 class="proposal-section-title">3. 퇴사자 조기 지급 내역 · ${escapeHtml(payoutSummary(earlyPayoutRows))}</h2>
+              <h2 class="proposal-section-title">3. 조기 지급 내역 · ${escapeHtml(payoutSummary(earlyPayoutRows))}</h2>
               ${
                 earlyPayoutSiteSummaries.length > 0
                   ? `<table>
@@ -1804,7 +1792,7 @@ export const buildAllowanceProposalHtml = (input: BuildAllowanceProposalHtmlInpu
                   <em>2번 항목 기준</em>
                 </div>
                 <div class="proposal-summary-card">
-                  <span>퇴사자 선지급</span>
+                  <span>조기 지급</span>
                   <strong>${escapeHtml(input.formatCurrencyLabel(input.earlyPayoutTotalAllowanceAmount))}</strong>
                   <em>3번 항목 기준</em>
                 </div>

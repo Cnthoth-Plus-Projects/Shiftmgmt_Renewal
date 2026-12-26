@@ -99,6 +99,27 @@ describe("W-10 same-code rehire", () => {
     saveStoredEmployee({employeeCode:"W10-CAPACITY",name:"정원 점유 직원",employmentType:"정규",status:"active",hireDate:"2024-01-01",siteId,shiftGroup:"A조",hourlyRate:12000});
     const pattern=listStoredShiftPatterns(siteId)[0];saveStoredShiftPattern({...pattern,teamCapacities:[{teamLabel:"A조",maxHeadcount:1}]});const retired=retire(employee),before=raw();expect(()=>start(retired,"2026-11-10")).toThrow(/정원/);expect(raw()).toEqual(before);
   });
+  it("checks later reservations for a rehire and frees the slot only after cancellation", () => {
+    clock();
+    const employee = listStoredEmployees().find(e => e.employeeCode === "EMP-001")!;
+    const siteId = employee.currentSiteId!;
+    const retired = retire(employee);
+    const pattern = listStoredShiftPatterns(siteId)[0];
+    saveStoredShiftPattern({...pattern, teamCapacities: [{teamLabel: "A조", maxHeadcount: 1}]});
+    const input = {employeeCode: "예약비교", name: "연습후임", employmentType: "정규", status: "active" as const,
+      hireDate: "2026-11-02", siteId, shiftGroup: "A조"};
+    const booking = start(retired, "2026-11-10");
+    const before = raw();
+    expect(() => saveStoredEmployee(input)).toThrow(/정원.*2026-11-10.*EMP-001/);
+    expect(raw()).toEqual(before);
+    manage(booking, "cancel");
+    saveStoredEmployee({...input, hireDate: "2026-11-20"});
+    const after = raw();
+    const restored = listStoredEmployees().find(e => e.id === employee.id)!;
+    expect(() => start(restored, "2026-11-10")).toThrow(/정원.*2026-11-20.*예약비교/);
+    expect(raw()).toEqual(after);
+  });
+
   it("rejects ambiguous NULL history links after multiple periods",()=>{
     clock();const again=retire(start(retire()),"2026-05-01");db().prepare("UPDATE wage_rates SET employment_period_id=NULL WHERE employee_id=?").run(again.id);const before=raw();expect(()=>start(again,"2026-06-01")).toThrow(/어느 기간/);expect(raw()).toEqual(before);
   });

@@ -1,4 +1,6 @@
+import { openCancelReservation } from "./assignment-continuity";
 import type { EmployeeSaveResult } from "../../shared/bridge/contracts";
+import { isAssignmentOnDate } from "../../shared/domain/employee-employment";
 // 인력 관리 화면 메인 스크린 (WorkforceScreen)
 import type { AuthSession } from "../../shared/domain/model";
 import type {
@@ -23,10 +25,12 @@ import {
   arePendingFileSetsEqual,
   calculatePendingPerformanceImpact,
   filterEmployees,
+  getSeoulTodayDateString,
   sortEmployeesByWorksite,
   summarizeWorkforce
 } from "./workforce-model";
 import { WorkforceDialog } from "./workforce-dialog";
+import { openAssignmentPeriod } from "./assignment-period-dialog";
 import { WorkforceList } from "./workforce-list";
 import { WorkforceDetail } from "./workforce-detail";
 import { WorkforceEmployeeForm } from "./workforce-employee-form";
@@ -271,6 +275,15 @@ export class WorkforceScreen {
       onOpenWageRevision: (emp, rate) => this.fromEmployeeDetail(() => this.wageManager?.openRevisionModal(emp, rate)),
       onOpenCloseWageModal: (emp, rate) => this.fromEmployeeDetail(() => this.wageManager?.openCloseWageModal(emp, rate)),
       onOpenAssignmentModal: (emp) => this.fromEmployeeDetail(() => this.assignmentManager?.openAssignmentModal(emp)),
+      onEditPeriod: (assignment,history) => this.fromEmployeeDetail(() => openAssignmentPeriod({
+        dialog:this.dialog, assignments:[assignment], history, save:input => this.handleSaveAssignment(input),
+        onSaved:()=>this.refreshAssignmentDetail(assignment.employeeId)
+      })),
+      onReservation: (emp,row,history,action) => this.fromEmployeeDetail(() => {
+        const editor = {row,history,onSaved:()=>this.refreshAssignmentDetail(emp.id)};
+        if (action === "cancel") openCancelReservation(this.dialog,editor,input=>this.handleSaveAssignment(input));
+        else this.assignmentManager?.openAssignmentModal(emp,undefined,editor);
+      }),
       onOpenReorderModal: (emp, assigns) => this.fromEmployeeDetail(() => this.assignmentManager?.openReorderModal(emp, assigns)),
       onCloseAssignment: (assign) => this.fromEmployeeDetail(() => this.assignmentManager?.openCloseAssignmentModal(assign)),
       onDeleteEmployee: (emp) => this.fromEmployeeDetail(() => this.employeeForm?.openDeleteModal(emp)),
@@ -298,6 +311,12 @@ export class WorkforceScreen {
     const detail = this.detailDialog.querySelector("#workforce-detail-area");
     const grid = this.container.querySelector(".workforce-content-grid");
     if (detail && grid) grid.appendChild(detail);
+  }
+
+  private refreshAssignmentDetail(employeeId:string):void {
+    void this.reloadAllData().then(ok=>{
+      if (ok && !this.isDestroyed && this.selectedEmployeeId===employeeId) this.openEmployeeDetail();
+    });
   }
 
   private fromEmployeeDetail(action: () => void): void {
@@ -522,13 +541,13 @@ export class WorkforceScreen {
   private async handleFetchTeamMembers(siteId: string, shiftGroup: string): Promise<{ ok: boolean; members?: TeamMemberWithAssignment[]; message?: string }> {
     const bridge = window.appBridge;
     if (!bridge) return { ok: false, message: "브리지 연결이 없습니다." };
-    const res = await this.request(() => bridge.listEmployees({ siteId, status: "active" }));
+    const res = await this.request(() => bridge.listEmployees({ siteId }));
     this.checkSession(res);
     if (!res.ok) return { ok: false, message: res.message };
 
     const rawMembers = (res.data || []).filter((e) => e.currentShiftGroup === shiftGroup);
 
-    // 각 조원의 활성 assignmentId 매핑
+    const today = getSeoulTodayDateString();
     const membersWithAssignments: TeamMemberWithAssignment[] = await Promise.all(
       rawMembers.map(async (m) => {
         try {
@@ -536,7 +555,7 @@ export class WorkforceScreen {
           this.checkSession(aRes);
           if (aRes.ok && aRes.data) {
             const active = aRes.data.find(
-              (a) => a.status === "active" && a.siteId === siteId && a.shiftGroup === shiftGroup
+              (a) => isAssignmentOnDate(a, today) && a.siteId === siteId && a.shiftGroup === shiftGroup
             );
             return { ...m, assignmentId: active?.id };
           }

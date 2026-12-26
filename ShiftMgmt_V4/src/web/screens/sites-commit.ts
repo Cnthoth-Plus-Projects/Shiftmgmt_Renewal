@@ -1,4 +1,6 @@
 // sites-commit.ts — 최종 순차 저장 실행기 및 완료 결과 화면 컴포넌트
+import { isAssignmentOnDate } from "../../shared/domain/employee-employment";
+import { getSeoulTodayDateString } from "../../shared/lib/local-date";
 import type { BridgeResult, ShiftPatternUpsertInput } from "../../shared/bridge/contracts";
 import { isValidDateString, planAssignmentMoves } from "./sites-model";
 import { validatePatternDraft } from "./sites-pattern-model";
@@ -182,10 +184,13 @@ export class SitesCommit {
       for(const move of moves.filter(m=>!m.orderOnly && !this.completedMoves.has(m.employeeId))){
         this.requireAlive(run);const history=this.unwrap(await b.listEmployeeAssignments(move.employeeId));this.requireAlive(run);
         const date=move.startDate || this.draft.effectiveFrom!;
-        const current=history.filter(a=>a.status==="active");
+        const current=history.filter(a=>isAssignmentOnDate(a, date));
         const wanted=current.find(a=>a.siteId===siteId && a.shiftGroup===move.toTeam && a.startDate===date);
         if(move.toTeam && wanted){this.completedMoves.add(move.employeeId);continue;}
         const closing=current.find(a=>a.siteId===siteId && (!move.fromTeam || a.shiftGroup===move.fromTeam));
+        if (!move.toTeam && closing?.endDate) {
+          throw Error("이미 마지막 근무일이 정해진 배정입니다. 인력 관리에서 해당 직원의 ‘배정 기간 수정’을 이용하세요.");
+        }
         if(!move.toTeam && !closing){if(!current.length){this.completedMoves.add(move.employeeId);continue;}throw Error("배정 상태가 달라졌습니다. 현재 배정을 다시 조회해 주세요.");}
         const beforeIds=new Set(history.map(a=>a.id));
         const recover=async()=>{const hs=this.unwrap(await b.listEmployeeAssignments(move.employeeId));const done=move.toTeam?hs.some(a=>!beforeIds.has(a.id)&&a.status==="active"&&a.siteId===siteId&&a.shiftGroup===move.toTeam&&a.startDate===date):hs.some(a=>a.id===closing!.id&&a.status==="ended"&&a.endDate===date);if(done)this.completedMoves.add(move.employeeId);return done;};
@@ -193,7 +198,7 @@ export class SitesCommit {
         catch(error){this.requireAlive(run);if(!await this.reconcile(error,recover,"배정 저장 응답이 불명확합니다. 실제 이력을 먼저 확인해 주세요.")){this.failedMovesList.push({employeeId:move.employeeId,reason:error instanceof Error?error.message:String(error)});throw error;}}
       }
       for(const move of moves.filter(m=>m.orderOnly && !this.completedMoves.has(m.employeeId))){
-        const readOrder=async()=>{const employeesResponse=await b.listEmployees({siteId});this.requireAlive(run);const es=this.unwrap(employeesResponse);const lists=await Promise.all(es.filter(e=>e.currentShiftGroup===move.toTeam).map(e=>b.listEmployeeAssignments(e.id)));this.requireAlive(run);return lists.flatMap(r=>this.unwrap(r)).filter(a=>a.status==="active"&&a.siteId===siteId&&a.shiftGroup===move.toTeam).sort((a,b)=>(a.sortOrder??0)-(b.sortOrder??0)||a.id.localeCompare(b.id));};
+        const readOrder=async()=>{const today=getSeoulTodayDateString();const employeesResponse=await b.listEmployees({siteId});this.requireAlive(run);const es=this.unwrap(employeesResponse);const lists=await Promise.all(es.filter(e=>e.currentShiftGroup===move.toTeam).map(e=>b.listEmployeeAssignments(e.id)));this.requireAlive(run);return lists.flatMap(r=>this.unwrap(r)).filter(a=>isAssignmentOnDate(a,today)&&a.siteId===siteId&&a.shiftGroup===move.toTeam).sort((a,b)=>(a.sortOrder??0)-(b.sortOrder??0)||a.id.localeCompare(b.id));};
         let order=await readOrder();this.requireAlive(run);let index=order.findIndex(a=>a.employeeId===move.employeeId);if(index<0)throw Error("순서를 바꿀 현재 배정을 찾지 못했습니다.");const goal=Math.max(0,Math.min(move.sortOrder ?? index,order.length-1));
         while(index!==goal){this.requireAlive(run);const before=order.map(a=>a.id),next=before.slice(),direction=index>goal?"up":"down",to=index+(direction==="up"?-1:1);[next[index],next[to]]=[next[to],next[index]];const recovery=async()=>{const live=await readOrder();if(JSON.stringify(live.map(a=>a.id))===JSON.stringify(next)){order=live;return true;}return false;};
           try{const r=await b.reorderEmployeeAssignment({assignmentId:order[index].id,direction});this.requireAlive(run);order=this.unwrap(r).sort((a,b)=>(a.sortOrder??0)-(b.sortOrder??0));if(JSON.stringify(order.map(a=>a.id))!==JSON.stringify(next))throw Error("조 명단이 변경되었습니다. 현재 순서를 다시 확인해 주세요.");}

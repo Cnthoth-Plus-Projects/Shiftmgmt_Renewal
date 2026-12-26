@@ -1,4 +1,36 @@
+import type { AllowanceSummaryCategory } from "./allowance-rate-matrix";
+import { employeeRankOptions, normalizeEmployeeRank } from "./employee-rank";
+
 export type AllowanceDocumentExportFormat = "xlsx" | "pdf";
+
+interface AttachmentOneOrder {
+  earlyPayoutDate?: string;
+  summaryCategory: AllowanceSummaryCategory;
+  employeeRank?: string;
+  employeeCode: string;
+  workDate: string;
+  employeeName: string;
+  department: string;
+}
+
+// The printed guide specifies work category, senior rank first, then employee number.
+const rankIndex = (row: AttachmentOneOrder) => {
+  const rank = normalizeEmployeeRank(row.employeeRank);
+  return rank ? employeeRankOptions.indexOf(rank) : -1;
+};
+export function sortAttachmentOneRows<T extends AttachmentOneOrder>(
+  rows: readonly T[], order: Record<AllowanceSummaryCategory, number>
+) {
+  return [...rows].sort((a, b) =>
+    Number(!!a.earlyPayoutDate) - Number(!!b.earlyPayoutDate) ||
+    order[a.summaryCategory] - order[b.summaryCategory] ||
+    rankIndex(b) - rankIndex(a) ||
+    a.employeeCode.localeCompare(b.employeeCode, "ko") ||
+    a.workDate.localeCompare(b.workDate) ||
+    a.employeeName.localeCompare(b.employeeName, "ko") ||
+    a.department.localeCompare(b.department, "ko")
+  );
+}
 
 export const allowanceDocumentFolderSettings = {
   proposal: "allowanceProposalExportDir",

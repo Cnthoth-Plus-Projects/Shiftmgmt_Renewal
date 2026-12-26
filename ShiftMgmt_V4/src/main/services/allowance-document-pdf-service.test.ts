@@ -113,7 +113,8 @@ describe("allowance-document-pdf-service", () => {
 
     expect((html.match(/proposal-highlight-line"/g) ?? []).length).toBe(2);
     expect(html).toContain("정규 지급");
-    expect(html).toContain("퇴사자 선지급");
+    expect(html).toContain("조기 지급");
+    expect(html).not.toContain("퇴사자");
     expect(html).not.toContain(" / ");
   });
 

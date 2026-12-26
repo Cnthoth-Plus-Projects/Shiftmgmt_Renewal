@@ -104,6 +104,7 @@ export interface EmployeeRecord extends AuditFields {
   currentAssignmentOrder?: number;
   currentAssignmentStartDate?: string;
   currentAssignmentEndDate?: string;
+  nextAssignmentStartDate?: string;
   currentHourlyRate?: number;
   currentHourlyRateEffectiveFrom?: string;
   currentHourlyRateEffectiveTo?: string;

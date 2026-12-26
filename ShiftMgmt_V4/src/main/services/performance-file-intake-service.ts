@@ -37,7 +37,7 @@ import {
 } from "./performance-file-storage-service";
 import { buildApprovedPerformanceArchiveDirectory } from "./performance-file-archive-service";
 import { findApprovedPerformanceCopy, pendingPerformanceFileId, repairDisplacedApprovalBindings } from "./performance-approved-reimport-service";
-import { getReturnCalendar, monthlyScheduleFileSiteName, parseReturnedSchedulePerformanceFile } from "./schedule-return-performance-parser";
+import { getReturnCalendar, monthlyScheduleFileSiteName, parseFileIdentity, parseReturnedSchedulePerformanceFile } from "./schedule-return-performance-parser";
 import { computeMonthPolicyFingerprint } from "../../shared/domain/policy-history";
 import { getActivePolicyTimeline, isPolicyHistoryInitialized } from "./policy-history-service";
 import { isSqliteStorageReady } from "./sqlite-storage-service";
@@ -110,11 +110,8 @@ const normalizeScheduleMonth = (year: string, month: string | number) =>
 
 const inferScheduleMonthFromPath = (filePath: string, rootDir: string) => {
   const fileName = path.basename(filePath);
-  const fileNameMatch = !monthlyScheduleFileSiteName(fileName) && fileName.match(/^(\d{4})_(\d{1,2})_/);
-
-  if (fileNameMatch) {
-    return normalizeScheduleMonth(fileNameMatch[1]!, fileNameMatch[2]!);
-  }
+  const identity = parseFileIdentity(fileName);
+  if (identity) return identity.scheduleMonth;
 
   const segments = path.relative(rootDir, filePath).split(path.sep);
 
@@ -183,10 +180,10 @@ const hasRejectedAllowanceCalculationForApprovedDetail = (detail: PerformanceFil
       getLatestAllowanceCalculationByApprovalId(approval.id)?.status === "rejected"
   );
 
-const listFilesRecursive = async (directoryPath: string, onReadError?: () => void): Promise<string[]> => {
+const listFilesRecursive = async (directoryPath: string, onReadError?: () => void, required = false): Promise<string[]> => {
   const entries = await readdir(directoryPath, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     // Year/month subdirectories are optional. A permission or I/O error is not an empty month.
-    if (error.code !== "ENOENT") onReadError?.();
+    if (required || error.code !== "ENOENT") onReadError?.();
     return [];
   });
   const files: string[] = [];
@@ -245,34 +242,37 @@ export const listPendingPerformanceFilePaths = async (input: {
   scheduleMonth?: string;
   onReadError?: () => void;
 }) => {
+  let canPruneMissingFiles = true;
+  const incomplete = () => { canPruneMissingFiles = false; input.onReadError?.(); };
   const monthParts = splitScheduleMonth(input.scheduleMonth);
 
   if (monthParts) {
     const yearDirectory = path.join(input.pendingDir, `${monthParts.year}년`);
     const monthDirectories = new Set([`${monthParts.month}월`, `${monthParts.monthNumber}월`]);
     const monthFiles = (await Promise.all(
-      [...monthDirectories].map(folder => listFilesRecursive(path.join(yearDirectory, folder), input.onReadError))
+      [...monthDirectories].map(folder => listFilesRecursive(path.join(yearDirectory, folder), incomplete))
     )).flat();
-    const rootFiles = await listDirectFiles(input.pendingDir, input.onReadError);
+    const rootFiles = await listDirectFiles(input.pendingDir, incomplete);
     const filePaths = createUniqueFileList([...monthFiles, ...rootFiles])
       .filter(isSupportedPerformanceFile)
       .filter(filePath => {
         const month = inferScheduleMonthFromPath(filePath, input.pendingDir);
-        return month ? month === input.scheduleMonth : Boolean(monthlyScheduleFileSiteName(path.basename(filePath)));
+        // A renamed reply can still supply its month and site in the worksheet.
+        return !month || month === input.scheduleMonth;
       });
 
     return {
       filePaths: sortPendingFilePaths(input.pendingDir, filePaths),
-      canPruneMissingFiles: true,
+      canPruneMissingFiles,
       isFullPeriodSync: false
     };
   }
 
-  const filePaths = (await listFilesRecursive(input.pendingDir)).filter(isSupportedPerformanceFile);
+  const filePaths = (await listFilesRecursive(input.pendingDir, incomplete, true)).filter(isSupportedPerformanceFile);
 
   return {
     filePaths: sortPendingFilePaths(input.pendingDir, filePaths),
-    canPruneMissingFiles: true,
+    canPruneMissingFiles,
     isFullPeriodSync: true
   };
 };
@@ -788,6 +788,10 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
   const filePaths = scanResult.filePaths;
   const activeFileIds = new Set<string>();
   const issues = await repairApprovedSources(input.settings, input.scheduleMonth);
+  if (!scanResult.canPruneMissingFiles) issues.push(createSyncIssue({
+    filePath:input.settings.pendingDir, directoryType:"pending", scheduleMonth:input.scheduleMonth,
+    message:"대기 폴더를 모두 읽지 못해 기존 접수 내역을 유지했습니다. 운영 관리에서 폴더 위치와 접근 권한을 확인한 뒤 다시 조회하세요."
+  }));
   const parseLimit = scanResult.isFullPeriodSync ? fullPendingSyncParseLimit : Number.POSITIVE_INFINITY;
   let parsedNewFileCount = 0;
   let parsedFileCount = 0;
@@ -814,7 +818,14 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
         message: `${path.basename(filePath)} 파일을 확인하는 중입니다.`
       });
 
-      const fileStats = await stat(filePath).catch(() => null);
+      const fileStats = await stat(filePath).catch((error:NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") {
+          scanResult.canPruneMissingFiles = false;
+          issues.push(createSyncIssue({filePath, directoryType:"pending", scheduleMonth:input.scheduleMonth,
+            message:"파일을 읽지 못했습니다. 엑셀을 닫고 파일 접근 권한을 확인한 뒤 다시 조회하세요."}));
+        }
+        return null;
+      });
 
       if (!fileStats?.isFile()) {
         skippedCount += 1;
@@ -842,6 +853,11 @@ export const syncPendingPerformanceFilesToStorage = async (input: {
           continue;
         }
         activeFileIds.add(existingPathDetail.id);
+        if (input.scheduleMonth && existingPathDetail.scheduleMonth && existingPathDetail.scheduleMonth !== input.scheduleMonth) {
+          skippedCount++; processedCount++;
+          updatePerformanceFileSyncState(syncId, {processedCount, skippedCount});
+          continue;
+        }
         collectReturnWarnings(issues, existingPathDetail);
 
         if (existingPathDetail.status === "error" && existingPathDetail.errorMessage) {

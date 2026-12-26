@@ -151,6 +151,14 @@ export const registerWorkforceRoutes = (
   // 6. employees:save-assignment
   registry.register("employees:save-assignment", async (args, context) => {
     const input = args[0] as Parameters<typeof saveStoredEmployeeAssignment>[0];
+    if (input?.revision !== undefined) {
+      // The correction and its before/after activity record share one SQL transaction.
+      return runIpcAction({
+        action: () => saveStoredEmployeeAssignment(input, context.session ?? undefined),
+        errorCode: "EMPLOYEE_ASSIGNMENT_SAVE_FAILED",
+        getErrorMessage,
+      });
+    }
     return runIpcAction({
       action: () => saveStoredEmployeeAssignment(input),
       errorCode: "EMPLOYEE_ASSIGNMENT_SAVE_FAILED",

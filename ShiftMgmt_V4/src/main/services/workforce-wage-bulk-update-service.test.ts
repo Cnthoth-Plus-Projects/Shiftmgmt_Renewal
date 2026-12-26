@@ -6,7 +6,7 @@ import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listStoredShiftPatterns } from "./shift-pattern-storage-service";
 
-import { listStoredEmployeeWageRates, saveStoredEmployeeWageRate } from "./employee-history-service";
+import { listStoredEmployeeWageRates, saveStoredEmployeeAssignment, saveStoredEmployeeWageRate } from "./employee-history-service";
 import { listStoredEmployees, resetEmployeeStorageForTest, saveStoredEmployee } from "./employee-storage-service";
 import { listStoredSites } from "./site-storage-service";
 import { getSqliteDatabase, initializeSqliteStorage, resetSqliteStorageForTest } from "./sqlite-storage-service";
@@ -161,6 +161,27 @@ describe("W-01: bulk wage identity and retirement filtering", () => {
     await workbook.xlsx.writeFile(filePath);
     return { filePath, effectiveFrom, mapping: useCode ? codeMapping : mapping };
   };
+
+  it("사번 없는 시급표는 이동 전후 적용일의 근무지로 동명이인을 구별하고 중복이면 반영하지 않음", async () => {
+    const moving = addEmployee("DATE-MOVE");
+    const site = listStoredSites().find(s => s.name === "동탄센터")!;
+    const resident = saveStoredEmployee({employeeCode: "DATE-STAY", name: moving.name, employmentType: "정규",
+      status: "active", hireDate: "2024-01-01", siteId: site.id, shiftGroup: "A조", hourlyRate: 12000});
+    saveStoredEmployeeAssignment({employeeId: moving.id, siteId: site.id, shiftGroup: "B조", startDate: "2027-01-01"});
+    const rows: Array<[string, string, string, number]> = [
+      ["", "보라매DC", moving.name, 14000], ["", site.name, moving.name, 15000]
+    ];
+    const before = await workbookInput(rows, false, "2026-12-31");
+    const preview = await previewWorkforceWageBulkUpdate(before);
+    expect(preview.rows.map(r => [r.status, r.employeeId])).toEqual([["ready", moving.id], ["ready", resident.id]]);
+    expect((await applyWorkforceWageBulkUpdate(before, testAdminSession)).appliedCount).toBe(2);
+    const after = await workbookInput(rows, false, "2027-01-01");
+    expect((await previewWorkforceWageBulkUpdate(after)).rows.map(r => r.status))
+      .toEqual(["employee-not-found", "ambiguous-employee"]);
+    expect((await applyWorkforceWageBulkUpdate(after, testAdminSession)).appliedCount).toBe(0);
+    expect(listStoredEmployeeWageRates(moving.id)[0].hourlyRate).toBe(14000);
+    expect(listStoredEmployeeWageRates(resident.id)[0].hourlyRate).toBe(15000);
+  });
 
   it("W10 bulk rejects the employment gap and compares only the new period, ignoring old future wages",async()=>{
     listStoredShiftPatterns();const employee=addEmployee("W10-BULK");saveStoredEmployeeWageRate({employeeId:employee.id,effectiveFrom:"2026-06-01",hourlyRate:99000});

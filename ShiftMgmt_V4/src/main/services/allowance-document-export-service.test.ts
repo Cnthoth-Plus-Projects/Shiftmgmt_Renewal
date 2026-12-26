@@ -670,6 +670,25 @@ describe("allowance-document-export-service", () => {
       expect(html).toContain("22500");
     }
     expect(pdf.rows.map(row => row.employeeCode)).toEqual(originalOrder);
+    const mixed = [
+      {...rows[1],employeeCode:"T001",employeeRank:"부장",department:"가"},
+      {...rows[0],employeeCode:"T003",employeeRank:"사원",department:"가"},
+      {...rows[0],employeeCode:"T008",employeeRank:"차장",department:"나"},
+      {...rows[0],employeeCode:"T007",employeeRank:"차장",department:"다"},
+      {...rows[0],employeeCode:"T009",employeeRank:"사원",department:"라",summaryCategory:"substitute" as const},
+      {...rows[0],employeeCode:"T002",employeeRank:undefined,department:"마"},
+      {...rows[1],employeeCode:"T004",employeeRank:"사원",department:"바",summaryCategory:"substitute" as const}
+    ];
+    const orderedCodes = ["T009","T007","T008","T003","T002","T004","T001"];
+    const batch = {...data,rows:mixed,regularTotalAllowanceAmount:225000,earlyPayoutTotalAllowanceAmount:45000,totalAllowanceAmount:270000};
+    const workbook = await read("order",outputPath => writeAttachmentOneWorkbookForTest({...batch,outputPath}));
+    const sheetCodes:string[] = [];
+    workbook.eachRow(row => { if (/^T\d{3}$/.test(row.getCell(2).text)) sheetCodes.push(row.getCell(2).text); });
+    expect(sheetCodes).toEqual(orderedCodes);
+    const html = buildAllowanceAttachmentOneHtml({...pdf,...batch,summaryCategoryOrder:{substitute:0,overtime:1,legalHoliday:2}});
+    expect(html.match(/T\d{3}/g)).toEqual(orderedCodes);
+    expect(html).toContain("조기 소계");
+    expect(mixed.map(row=>row.employeeCode)).toEqual(["T001","T003","T008","T007","T009","T002","T004"]);
     const later = { ...data, workMonth: "2026-11", rows: [{
       ...createProposalExportRowForTest({ department: "가상B", amount: 45000 }),
       workDate: "2026-11-26", employeeName: "퇴사대상", employeeCode: "E-002", supplemental: true
@@ -774,7 +793,7 @@ describe("allowance-document-export-service", () => {
     expect(merges.has("B27:D28")).toBe(true);
     expect(merges.has("E27:G27")).toBe(true);
     expect(merges.has("H27:H28")).toBe(true);
-    expect(readCellText(worksheet?.getCell("B26").value)).toContain("퇴사자 조기 지급");
+    expect(readCellText(worksheet?.getCell("B26").value)).toContain("3. 조기 지급 내역");
     expect(readCellText(worksheet?.getCell("B27").value)).toBe("단위 사업 조직");
     expect(readCellText(worksheet?.getCell("B32").value)).toBe("총 합계");
     expect(merges.has("B32:G32")).toBe(true);
@@ -807,7 +826,7 @@ describe("allowance-document-export-service", () => {
       });
 
       const { worksheet } = await readWorkbookMerges(outputPath);
-      const headerRowNumber = findWorksheetRowContainingText(worksheet, "퇴사자 조기 지급");
+      const headerRowNumber = findWorksheetRowContainingText(worksheet, "조기 지급 내역");
 
       expect(headerRowNumber, `${regularSiteCount}곳/${earlyPayoutSiteCount}곳`).toBeGreaterThan(0);
     }
@@ -836,7 +855,7 @@ describe("allowance-document-export-service", () => {
     expect(readCellText(worksheet?.getCell("A11").value)).toContain("제  목");
     expect(readCellText(worksheet?.getCell("B18").value)).toBe("2. 5월 지급 요청 내역");
     expect(merges.has("B24:D24")).toBe(true);
-    expect(readCellText(worksheet?.getCell("B26").value)).toContain("퇴사자 조기 지급");
+    expect(readCellText(worksheet?.getCell("B26").value)).toContain("3. 조기 지급 내역");
     expect(merges.has("B27:D28")).toBe(true);
     expect(readCellText(worksheet?.getCell("B27").value)).toBe("단위 사업 조직");
     expect(merges.has("B30:D30")).toBe(true);
@@ -879,7 +898,7 @@ describe("allowance-document-export-service", () => {
 
       // Early-payout section: title, then a 3-row header band with its merges.
       const headerTopRow = 9 + renderedRegular;
-      expect(findWorksheetRowContainingText(worksheet, "퇴사자 조기 지급 내역"), label).toBe(
+      expect(findWorksheetRowContainingText(worksheet, "조기 지급 내역"), label).toBe(
         headerTopRow - 1
       );
       expect(merges.has(`A${headerTopRow}:A${headerTopRow + 2}`), label).toBe(true);
@@ -1677,7 +1696,7 @@ describe("allowance-document-export-service", () => {
     const sampleAttachment1Worksheet = sampleAttachment1Workbook.getWorksheet("별첨1");
     const earlyPayoutTitleRowNumber = findWorksheetRowContainingText(
       attachment1Worksheet,
-      "퇴사자 조기 지급 내역"
+      "조기 지급 내역"
     );
 
     expect(attachment1Workbook.worksheets.map((worksheet) => worksheet.name)).toEqual(["별첨1"]);
@@ -1868,7 +1887,7 @@ describe("allowance-document-export-service", () => {
       { length: proposalWorksheet?.rowCount ?? 0 },
       (_, index) => index + 1
     ).find((rowNumber) =>
-      String(proposalWorksheet?.getCell(`B${rowNumber}`).value ?? "").includes("퇴사자 조기 지급 내역")
+      String(proposalWorksheet?.getCell(`B${rowNumber}`).value ?? "").includes("조기 지급 내역")
     );
     const proposalMerges = new Set(((proposalWorksheet?.model.merges ?? []) as string[]).map(String));
 
@@ -1902,7 +1921,7 @@ describe("allowance-document-export-service", () => {
     const sampleAttachment1Worksheet = sampleAttachment1Workbook.getWorksheet("별첨1");
     const attachmentEarlyPayoutTitleRowNumber = findWorksheetRowContainingText(
       attachment1Worksheet,
-      "퇴사자 조기 지급 내역"
+      "조기 지급 내역"
     );
 
     expect(attachment1Workbook.worksheets.map((worksheet) => worksheet.name)).toEqual(["별첨1"]);
@@ -2046,7 +2065,7 @@ describe("allowance-document-export-service", () => {
     const proposalMerges = new Set(((proposalWorksheet?.model.merges ?? []) as string[]).map(String));
     const earlyPayoutTitleRowNumber = findWorksheetRowContainingText(
       proposalWorksheet,
-      "퇴사자 조기 지급 내역"
+      "조기 지급 내역"
     );
 
     expect(earlyPayoutTitleRowNumber).toBe(30);
@@ -2182,7 +2201,7 @@ describe("allowance-document-export-service", () => {
     );
     const earlyPayoutTitleRowNumber = findWorksheetRowContainingText(
       proposalWorksheet,
-      "퇴사자 조기 지급 내역"
+      "조기 지급 내역"
     );
 
     // 12 regular summaries push the regular total to row 33 (21 + 12), so the
@@ -2314,7 +2333,7 @@ describe("allowance-document-export-service", () => {
     expect(worksheet?.getCell("H22").value).toBe(0);
 
     // 2. Early payout section
-    const earlyTitleRow = findWorksheetRowContainingText(worksheet, "퇴사자 조기 지급");
+    const earlyTitleRow = findWorksheetRowContainingText(worksheet, "조기 지급 내역");
     expect(earlyTitleRow).toBe(24);
     expect(merges.has("B25:D26")).toBe(true);
     expect(readCellText(worksheet?.getCell("B27").value)).toBe("SK텔레콤");
@@ -2349,7 +2368,7 @@ describe("allowance-document-export-service", () => {
     expect(readCellText(worksheet?.getCell("B22").value).replace(/\s+/g, "")).toBe("합계");
 
     // 2. Early payout 0-site section: "해당 없음" label, B27:D27 merge, and empty amounts ("-")
-    const earlyTitleRow = findWorksheetRowContainingText(worksheet, "퇴사자 조기 지급");
+    const earlyTitleRow = findWorksheetRowContainingText(worksheet, "조기 지급 내역");
     expect(earlyTitleRow).toBe(24);
     expect(merges.has("B25:D26")).toBe(true);
     expect(merges.has("B27:D27")).toBe(true);

@@ -591,6 +591,24 @@ export interface EmployeeAssignmentInput {
   sortOrder?: number;
   teamName?: string;
   startDate: string;
+  /** Correct dates in place. End dates are the first day outside the assignment. */
+  revision?: {
+    assignmentId: string;
+    expectedStartDate: string;
+    expectedEndDate?: string;
+    endDate?: string;
+    /** Only for an assignment that has not started. The outer site and team identify the original. */
+    reservation?: { action: "move"; siteId: string; shiftGroup: string } | { action: "cancel" };
+    /** The adjoining assignment ends on expectedStartDate (exclusive). */
+    previous?: {
+      id: string;
+      siteId: string;
+      shiftGroup?: string;
+      startDate: string;
+      mode: "join" | "gap";
+    };
+    confirmGapBefore?: string;
+  };
 }
 
 export interface EmployeeWageRateCloseInput {

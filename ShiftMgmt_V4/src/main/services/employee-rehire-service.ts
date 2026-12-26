@@ -8,7 +8,8 @@ import { resolveShiftPatternForDate } from "../../shared/domain/shift-pattern-ve
 import { getSeoulTodayDateString, validateHireDate } from "../../shared/lib/local-date";
 import { getSqliteDatabase } from "./sqlite-storage-service";
 import { listStoredShiftPatterns } from "./shift-pattern-storage-service";
-import { historyEmploymentSql, listEmploymentPeriods, readScheduledRehire, reservationMoneyBlock } from "./employee-employment-service";
+import { listEmploymentPeriods, readScheduledRehire, reservationMoneyBlock } from "./employee-employment-service";
+import { ensureTeamCapacity, nextAssignmentOrder } from "./employee-assignment-window";
 
 const one = (result: {changes:number|bigint}, message: string) => { if(Number(result.changes)!==1)throw new Error(message); };
 const validDate = (value: unknown): value is string => typeof value==="string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value+"T00:00:00Z")) && new Date(value+"T00:00:00Z").toISOString().slice(0,10)===value;
@@ -86,19 +87,12 @@ export const saveEmployeeRehire = (input: EmployeeUpsertInput, actor: AuthSessio
     const bp=isBpEmploymentType(String(employee.employment_type));
     if(bp && request.hourlyRate!==undefined)throw new Error("BP는 수당 지급 대상이 아니므로 재입사 시급을 등록하지 않습니다.");
     if(!bp && (typeof request.hourlyRate!=="number"||!Number.isFinite(request.hourlyRate)||request.hourlyRate<0||request.hourlyRate>Number.MAX_SAFE_INTEGER))throw new Error("새 시급을 0 이상의 유효한 숫자로 입력해 주세요. 0원과 미입력은 다릅니다.");
-    const daySql="'"+request.startDate+"'";
-    const capacity=pattern.teamCapacities?.find(t=>normalizeTeamLabel(t.teamLabel)===group)?.maxHeadcount;
-    const count=db.prepare(`SELECT COUNT(DISTINCT a.employee_id) AS n FROM employee_site_assignments a JOIN employees e ON e.id=a.employee_id
-      WHERE a.site_id=? AND a.shift_group=? AND a.employee_id<>? AND a.status='active' AND a.start_date<=? AND (a.end_date IS NULL OR a.end_date>?)
-      AND (e.status<>'retired' OR e.retire_date IS NULL OR e.retire_date>?) AND ${historyEmploymentSql("a",daySql)}`).get(site.id,group,id,request.startDate,request.startDate,request.startDate) as {n:number};
-    if(capacity&&capacity>0&&Number(count.n)>=capacity)throw new Error(`재입사일 기준 ${group} 정원(${capacity}명)을 초과합니다. 근무조를 다시 확인해 주세요.`);
-    const order=db.prepare(`SELECT COALESCE(MAX(a.sort_order),0) AS n FROM employee_site_assignments a JOIN employees e ON e.id=a.employee_id WHERE a.site_id=? AND a.shift_group=? AND a.status='active'
-      AND (a.end_date IS NULL OR a.end_date>?) AND (e.status<>'retired' OR e.retire_date IS NULL OR e.retire_date>?)
-      AND NOT EXISTS(SELECT 1 FROM employee_employment_periods pp WHERE pp.id=a.employment_period_id AND pp.end_date IS NOT NULL AND pp.end_date<=?)`).get(site.id,group,request.startDate,request.startDate,request.startDate) as {n:number};
+    ensureTeamCapacity(db, {employeeId: id, siteId: site.id, shiftGroup: group, startDate: request.startDate});
+    const order = nextAssignmentOrder(db, site.id, group, request.startDate);
     const periodId=randomUUID(),wageId=bp?undefined:randomUUID(),assignmentId=randomUUID();
     one(db.prepare("INSERT INTO employee_employment_periods(id,employee_id,start_date,end_date,closure_provenance_complete,created_at) VALUES(?,?,?,NULL,1,?)").run(periodId,id,request.startDate,now),"새 재직기간을 저장하지 못했습니다.");
     if(wageId)one(db.prepare("INSERT INTO wage_rates(id,employee_id,employment_period_id,hourly_rate,effective_from,effective_to,reason,created_at) VALUES(?,?,?,?,?,NULL,?,?)").run(wageId,id,periodId,request.hourlyRate!,request.startDate,reason||"재입사 시급",now),"새 시급을 저장하지 못했습니다.");
-    one(db.prepare("INSERT INTO employee_site_assignments(id,employee_id,employment_period_id,site_id,team_name,shift_group,sort_order,start_date,end_date,status,created_at) VALUES(?,?,?,?,?,?,?,?,NULL,'active',?)").run(assignmentId,id,periodId,site.id,group,group,Number(order.n)+1,request.startDate,now),"새 근무 배정을 저장하지 못했습니다.");
+    one(db.prepare("INSERT INTO employee_site_assignments(id,employee_id,employment_period_id,site_id,team_name,shift_group,sort_order,start_date,end_date,status,created_at) VALUES(?,?,?,?,?,?,?,?,NULL,'active',?)").run(assignmentId,id,periodId,site.id,group,group,order,request.startDate,now),"새 근무 배정을 저장하지 못했습니다.");
     one(db.prepare("UPDATE employees SET status='active',retire_date=NULL,updated_at=? WHERE id=?").run(now,id),"직원 재입사 상태를 저장하지 못했습니다.");
     event(periodId,"rehired",request.startDate,previousRetireDate,{operation:request.operation,previousRetireDate,previousPeriodId,cancelledPeriodId,wageId,assignmentId,linkedHistories,reason});
     const saved=readSaved(id);if(!saved)throw new Error("저장한 재입사 정보를 확인하지 못했습니다.");

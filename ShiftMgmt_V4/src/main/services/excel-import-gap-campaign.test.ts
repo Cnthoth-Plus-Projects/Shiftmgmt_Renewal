@@ -373,9 +373,14 @@ describe("excel-import gap campaign — 시급 일괄 등록 가드", () => {
     // Zero is not a valid hourly rate even though it parses as a number.
     expect(preview.rows[4]?.status).toBe("invalid-hourly-rate");
 
-    // 소급 인상을 위해 지난 날짜로도 일괄 적용할 수 있어야 한다.
+    // 적용일에 같은 근무지에서 근무한 직원만 이름으로 소급 적용할 수 있다.
+    const veteran = saveStoredEmployee({
+      employeeCode: "GAP-EARLY", name: "소급검사", employmentType: "정규", status: "active",
+      hireDate: "1999-12-01", siteId: site!.id, shiftGroup: "B조", hourlyRate: 12000
+    });
     const backdatedPath = path.resolve(paths.rootDir, "시급소급적용.xlsx");
     await writeWageWorkbook(backdatedPath, [
+      { siteName: "보라매DC", employeeName: veteran.name, hourlyRate: "15,000" },
       { siteName: "보라매DC", employeeName: "김현우", hourlyRate: "15,000" }
     ]);
 
@@ -386,6 +391,13 @@ describe("excel-import gap campaign — 시급 일괄 등록 가드", () => {
     });
 
     expect(backdatedPreview.rows[0]?.status).toBe("ready");
+    expect(backdatedPreview.rows[0]?.employeeId).toBe(veteran.id);
+    expect(backdatedPreview.rows[1]?.status).toBe("employee-not-found");
+    expect(backdatedPreview.rows[1]?.employeeId).toBeUndefined();
+    const employedPreview = await previewWorkforceWageBulkUpdate({
+      filePath: backdatedPath, effectiveFrom: "2023-03-01", mapping: wageMapping
+    });
+    expect(employedPreview.rows[1]).toMatchObject({status: "ready", employeeCode: "EMP-001"});
   });
 });
 

@@ -1,3 +1,4 @@
+import { assignmentOnSql, ensureTeamCapacity, nextAssignmentOrder } from "./employee-assignment-window";
 import { attachEmploymentState, historyEmploymentSql, historyEmploymentOverlapSql, hasManagedEmployment } from "./employee-employment-service";
 import { matchesEmployeeEmploymentStatus } from "../../shared/domain/employee-employment";
 import { saveEmployeeRehire } from "./employee-rehire-service";
@@ -74,25 +75,7 @@ const createCurrentDateValue = () => {
   ).padStart(2, "0")}`;
 };
 
-const getNextAssignmentSortOrder = (
-  database: DatabaseSync,
-  siteId: string,
-  teamLabel?: string
-) => {
-  if (!teamLabel) {
-    return 0;
-  }
 
-  const row = database.prepare(`
-    SELECT COALESCE(MAX(sort_order), -1) + 1 as next_sort_order
-    FROM employee_site_assignments
-    WHERE site_id = ?
-      AND shift_group = ?
-      AND status = 'active'
-  `).get(siteId, teamLabel) as { next_sort_order?: number } | undefined;
-
-  return Math.max(Number(row?.next_sort_order ?? 0), 0);
-};
 
 const generateInternalBpEmployeeCode = (database: DatabaseSync) => {
   const rows = database.prepare(`
@@ -131,6 +114,7 @@ const toEmployeeRecord = (row: Record<string, unknown>): EmployeeRecord => ({
   deletedAt: row.deleted_at ? String(row.deleted_at) : undefined,
   currentSiteId: row.current_site_id ? String(row.current_site_id) : undefined,
   currentSiteName: row.current_site_name ? String(row.current_site_name) : undefined,
+  ...(row.next_assignment_start ? {nextAssignmentStartDate: String(row.next_assignment_start)} : {}),
   currentSiteDeletedAt: row.current_site_deleted_at
     ? String(row.current_site_deleted_at)
     : undefined,
@@ -245,7 +229,7 @@ const ensureEmployeeSeed = () => {
         targetSite.id,
         null,
         employee.shiftGroup ?? null,
-        getNextAssignmentSortOrder(database, targetSite.id, normalizeTeamLabel(employee.shiftGroup)),
+        nextAssignmentOrder(database, targetSite.id, normalizeTeamLabel(employee.shiftGroup), employee.hireDate ?? "2026-01-01"),
         employee.hireDate ?? "2026-01-01",
         employee.retireDate ?? null,
         employee.status === "retired" ? "ended" : "active",
@@ -278,12 +262,11 @@ export const listStoredEmployees = (query?: StoredEmployeeListQuery): EmployeeRe
 
   const includeHistoricalAssignments = Boolean(query?.includeHistoricalAssignments);
   const wageAsOfDate = getSeoulTodayDateString();
-  const assignmentStatusFilter = includeHistoricalAssignments ? "" : `AND (
-    employees.status <> 'retired' AND latest_assignments.status = 'active'
-    OR employees.status = 'retired' AND (employees.retire_date IS NULL OR employees.retire_date > '${wageAsOfDate}')
-      AND latest_assignments.status = 'active'
-      AND latest_assignments.start_date <= '${wageAsOfDate}' AND (latest_assignments.end_date IS NULL OR latest_assignments.end_date > '${wageAsOfDate}')
-  )`;
+  const assignmentFilter = assignmentOnSql("latest_assignments", "'"+wageAsOfDate+"'");
+  // Historical lookups may use the last known site, but must never cross a managed rehire gap.
+  const assignmentStatusFilter = includeHistoricalAssignments
+    ? `AND (NOT EXISTS(SELECT 1 FROM employee_employment_period_events me WHERE me.employee_id=employees.id AND me.event_type='rehired') OR ${assignmentFilter})`
+    : `AND ${assignmentFilter}`;
 
   const rows = database.prepare(`
     SELECT
@@ -298,6 +281,9 @@ export const listStoredEmployees = (query?: StoredEmployeeListQuery): EmployeeRe
       CASE WHEN EXISTS (SELECT 1 FROM wage_rate_history h WHERE h.wage_rate_id=wage_rates.id AND h.action_type='invalidated') THEN NULL ELSE wage_rates.hourly_rate END as current_hourly_rate,
       CASE WHEN EXISTS (SELECT 1 FROM wage_rate_history h WHERE h.wage_rate_id=wage_rates.id AND h.action_type='invalidated') THEN NULL ELSE wage_rates.effective_from END as current_hourly_rate_effective_from,
       CASE WHEN EXISTS (SELECT 1 FROM wage_rate_history h WHERE h.wage_rate_id=wage_rates.id AND h.action_type='invalidated') THEN NULL ELSE wage_rates.effective_to END as current_hourly_rate_effective_to,
+      (SELECT MIN(upcoming.start_date) FROM employee_site_assignments upcoming
+        WHERE upcoming.employee_id = employees.id AND upcoming.start_date > '${wageAsOfDate}'
+          AND ${assignmentOnSql("upcoming", "upcoming.start_date")}) AS next_assignment_start,
       ? as current_hourly_rate_as_of_date
     FROM employees
     LEFT JOIN employee_site_assignments as assignments
@@ -306,10 +292,6 @@ export const listStoredEmployees = (query?: StoredEmployeeListQuery): EmployeeRe
         FROM employee_site_assignments as latest_assignments
         WHERE latest_assignments.employee_id = employees.id
           ${assignmentStatusFilter}
-          AND (NOT EXISTS(SELECT 1 FROM employee_employment_period_events me WHERE me.employee_id=employees.id AND me.event_type='rehired') OR (
-            latest_assignments.start_date <= '${wageAsOfDate}' AND (latest_assignments.end_date IS NULL OR latest_assignments.end_date > '${wageAsOfDate}')
-            AND ${historyEmploymentSql("latest_assignments", "'"+wageAsOfDate+"'")}
-          ))
         ORDER BY
           CASE latest_assignments.status WHEN 'active' THEN 0 ELSE 1 END ASC,
           latest_assignments.start_date DESC,
@@ -506,6 +488,9 @@ export const saveStoredEmployee = (input: EmployeeUpsertInput, actor?: AuthSessi
   const normalizedShiftGroup = normalizeTeamLabel(input.shiftGroup);
   const shouldCreateInitialAssignment = Boolean(input.siteId && normalizedShiftGroup);
   const assignmentSiteId = shouldCreateInitialAssignment ? input.siteId ?? null : null;
+  if (existing && assignmentSiteId) {
+    throw new Error("기존 직원의 배정은 인력 상세의 ‘근무지 및 조 배정’에서 등록하거나 수정하세요.");
+  }
 
   if (normalizedEmployeeCode.length === 0) {
     if (!isBpEmployee) {
@@ -572,14 +557,11 @@ export const saveStoredEmployee = (input: EmployeeUpsertInput, actor?: AuthSessi
   if (Number(storedEmployee.changes) !== 1) throw new Error("인력 기본 정보를 저장하지 못했습니다.");
 
   if (assignmentSiteId) {
-    database.prepare(`
-      UPDATE employee_site_assignments
-      SET status = 'ended',
-          end_date = COALESCE(end_date, ?)
-      WHERE employee_id = ?
-        AND status = 'active'
-    `).run(updatedAt.slice(0, 10), id);
-
+    const startDate = input.hireDate || getSeoulTodayDateString();
+    ensureTeamCapacity(database, {
+      employeeId: id, siteId: assignmentSiteId, shiftGroup: normalizedShiftGroup, startDate,
+      endDate: input.status === "retired" ? input.retireDate : undefined
+    });
     database.prepare(`
       INSERT INTO employee_site_assignments (
         id,
@@ -599,8 +581,8 @@ export const saveStoredEmployee = (input: EmployeeUpsertInput, actor?: AuthSessi
       assignmentSiteId,
       null,
       normalizedShiftGroup ?? null,
-      getNextAssignmentSortOrder(database, assignmentSiteId, normalizedShiftGroup),
-      input.hireDate ?? updatedAt.slice(0, 10),
+      nextAssignmentOrder(database, assignmentSiteId, normalizedShiftGroup, startDate),
+      startDate,
       null,
       "active",
       updatedAt

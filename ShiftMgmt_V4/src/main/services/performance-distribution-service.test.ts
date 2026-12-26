@@ -40,12 +40,20 @@ describe("배포본과 회신 비교", () => {
         { day:1, column:1, regular:"이하늘", changed:"김가람" }],
       substitutes: []
     };
-    const run = () => compareDistributionRows(schedule, roster, [], new Map());
+    const run = () => compareDistributionRows(schedule, roster, [], new Map(), "sample1");
     expect(run().map(row => [row.change, row.duplicate])).toEqual([["same", true], ["replacement", true]]);
     schedule.items[1].startTime = "08:00";
     expect(run().filter(row => row.duplicate)).toHaveLength(0);
     roster.cells[1].changed = "None";
     expect(run()[1]).toMatchObject({change: "cancelled", actual: undefined});
+    roster.cells[1].changed = "None_A3";
+    const read = (siteName: string, variant?: "sample1"|"sample2") =>
+      compareDistributionRows({...schedule,siteName,templateVersionId:"template-schedule-sample1-2026-1"},roster,[],new Map(),variant)[1];
+    expect(read("판교NOC","sample2")).toMatchObject({change:"cancelled",actual:undefined});
+    expect(read("판교NOC","sample1").actual?.name).toBe("None_A3");
+    expect(read("판교NOC").actual?.name).toBe("None_A3");
+    expect(read("일반 근무지","sample2").actual?.name).toBe("None_A3");
+    roster.cells[1].changed = "None";
     roster.dates[1].date = "2026-03-03";
     expect(run()[1]).toMatchObject({change: "missing", issue: expect.stringContaining("Y13")});
   });

@@ -1,4 +1,10 @@
-import { employmentHistoryColumns, historyEmploymentSql, writableEmploymentPeriod, assertEmploymentHistoryEditable } from "./employee-employment-service";
+import { resolveShiftPatternForDate } from "../../shared/domain/shift-pattern-version";
+import { listStoredShiftPatterns } from "./shift-pattern-storage-service";
+import { assignmentOnSql, ensureTeamCapacity, nextAssignmentOrder } from "./employee-assignment-window";
+import { committedWorkBlock, employmentHistoryColumns, writableEmploymentPeriod, assertEmploymentHistoryEditable } from "./employee-employment-service";
+import { adjacentAssignments, assignmentEmploymentBounds, lastAssignmentDay } from "../../shared/domain/employee-employment";
+import { isValidIsoDateString } from "../../shared/domain/policy-history";
+import { recordAccessLog } from "./access-log-service";
 import { getSeoulTodayDateString } from "../../shared/lib/local-date";
 import { createHash, randomUUID } from "node:crypto";
 import { canPerformAction } from "../../shared/domain/authorization";
@@ -132,51 +138,7 @@ const requireSite = (siteId: string) => {
   }
 };
 
-const getActiveTeamCapacity = (siteId: string, teamLabel?: string) => {
-  if (!teamLabel) {
-    return undefined;
-  }
 
-  const database = requireReadyDatabase();
-  const row = database.prepare(`
-    SELECT shift_pattern_team_capacities.max_headcount
-    FROM shift_pattern_team_capacities
-    INNER JOIN shift_patterns
-      ON shift_patterns.id = shift_pattern_team_capacities.pattern_id
-    WHERE shift_patterns.site_id = ?
-      AND shift_patterns.status = 'active'
-      AND shift_pattern_team_capacities.team_label = ?
-    ORDER BY COALESCE(shift_patterns.updated_at, shift_patterns.created_at) DESC
-    LIMIT 1
-  `).get(siteId, teamLabel) as { max_headcount: number } | undefined;
-
-  return row && Number(row.max_headcount) > 0 ? Number(row.max_headcount) : undefined;
-};
-
-const ensureTeamCapacity = (siteId: string, teamLabel: string | undefined, employeeId: string) => {
-  const maxHeadcount = getActiveTeamCapacity(siteId, teamLabel);
-
-  if (!maxHeadcount || !teamLabel) {
-    return;
-  }
-
-  const database = requireReadyDatabase();
-  const row = database.prepare(`
-    SELECT COUNT(*) as count
-    FROM employee_site_assignments
-    WHERE site_id = ?
-      AND shift_group = ?
-      AND status = 'active'
-      AND NOT EXISTS (SELECT 1 FROM employees retired_employee WHERE retired_employee.id=employee_site_assignments.employee_id AND retired_employee.status='retired' AND retired_employee.retire_date <= '${getSeoulTodayDateString()}')
-      AND ${historyEmploymentSql("employee_site_assignments", "'"+getSeoulTodayDateString()+"'")}
-      AND (NOT EXISTS(SELECT 1 FROM employee_employment_period_events em WHERE em.employee_id=employee_site_assignments.employee_id AND em.event_type='rehired') OR (start_date<='${getSeoulTodayDateString()}' AND (end_date IS NULL OR end_date>'${getSeoulTodayDateString()}')))
-      AND employee_id <> ?
-  `).get(siteId, teamLabel, employeeId) as { count: number };
-
-  if (Number(row.count) >= maxHeadcount) {
-    throw new Error(`${teamLabel} 정원(${maxHeadcount}명)을 초과할 수 없습니다.`);
-  }
-};
 
 const requireWageRate = (wageRateId: string) => {
   const database = requireReadyDatabase();
@@ -239,37 +201,10 @@ const listActiveAssignmentsForTeam = (
   return database.prepare(`
     SELECT id, employee_id, sort_order, created_at
     FROM employee_site_assignments
-    WHERE site_id = ?
-      AND shift_group = ?
-      AND status = 'active'
-      AND NOT EXISTS (SELECT 1 FROM employees retired_employee WHERE retired_employee.id=employee_site_assignments.employee_id AND retired_employee.status='retired' AND retired_employee.retire_date <= '${getSeoulTodayDateString()}')
-      AND ${historyEmploymentSql("employee_site_assignments", "'"+getSeoulTodayDateString()+"'")}
-      AND (NOT EXISTS(SELECT 1 FROM employee_employment_period_events em WHERE em.employee_id=employee_site_assignments.employee_id AND em.event_type='rehired') OR (start_date<='${getSeoulTodayDateString()}' AND (end_date IS NULL OR end_date>'${getSeoulTodayDateString()}')))
+    WHERE site_id = ? AND shift_group = ?
+      AND ${assignmentOnSql("employee_site_assignments", "'"+getSeoulTodayDateString()+"'")}
     ORDER BY sort_order ASC, created_at ASC
   `).all(siteId, teamLabel) as unknown as TeamAssignmentOrderRow[];
-};
-
-const getNextAssignmentSortOrder = (
-  database: ReturnType<typeof requireReadyDatabase>,
-  siteId: string,
-  teamLabel?: string
-) => {
-  if (!teamLabel) {
-    return 0;
-  }
-
-  const row = database.prepare(`
-    SELECT COALESCE(MAX(sort_order), -1) + 1 as next_sort_order
-    FROM employee_site_assignments
-    WHERE site_id = ?
-      AND shift_group = ?
-      AND status = 'active'
-      AND NOT EXISTS (SELECT 1 FROM employees retired_employee WHERE retired_employee.id=employee_site_assignments.employee_id AND retired_employee.status='retired' AND retired_employee.retire_date <= '${getSeoulTodayDateString()}')
-      AND ${historyEmploymentSql("employee_site_assignments", "'"+getSeoulTodayDateString()+"'")}
-      AND (NOT EXISTS(SELECT 1 FROM employee_employment_period_events em WHERE em.employee_id=employee_site_assignments.employee_id AND em.event_type='rehired') OR (start_date<='${getSeoulTodayDateString()}' AND (end_date IS NULL OR end_date>'${getSeoulTodayDateString()}')))
-  `).get(siteId, teamLabel) as { next_sort_order?: number } | undefined;
-
-  return sanitizeAssignmentSortOrder(Number(row?.next_sort_order ?? 0));
 };
 
 const normalizeActiveTeamSortOrders = (
@@ -321,10 +256,7 @@ const listStoredTeamAssignments = (
       ON sites.id = employee_site_assignments.site_id
     WHERE employee_site_assignments.site_id = ?
       AND employee_site_assignments.shift_group = ?
-      AND employee_site_assignments.status = 'active'
-      AND NOT EXISTS (SELECT 1 FROM employees retired_employee WHERE retired_employee.id=employee_site_assignments.employee_id AND retired_employee.status='retired' AND retired_employee.retire_date <= '${getSeoulTodayDateString()}')
-      AND ${historyEmploymentSql("employee_site_assignments", "'"+getSeoulTodayDateString()+"'")}
-      AND (NOT EXISTS(SELECT 1 FROM employee_employment_period_events em WHERE em.employee_id=employee_site_assignments.employee_id AND em.event_type='rehired') OR (start_date<='${getSeoulTodayDateString()}' AND (end_date IS NULL OR end_date>'${getSeoulTodayDateString()}')))
+      AND ${assignmentOnSql("employee_site_assignments", "'"+getSeoulTodayDateString()+"'")}
     ORDER BY employee_site_assignments.sort_order ASC, employee_site_assignments.created_at ASC
   `).all(siteId, teamLabel) as unknown as EmployeeAssignmentRow[];
 
@@ -583,48 +515,214 @@ export const saveStoredEmployeeWageRate = (
   return listStoredEmployeeWageRates(input.employeeId).find((item) => item.id === id) as WageRateRecord;
 };
 
+type AssignmentActor = Pick<AuthSession, "userId" | "loginId" | "displayName" | "role">;
+
+function changeAssignment<T>(write: () => T): T {
+  const db = requireReadyDatabase();
+  db.exec("SAVEPOINT change_assignment");
+  try {
+    const result = write();
+    db.exec("RELEASE change_assignment");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK TO change_assignment");
+    db.exec("RELEASE change_assignment");
+    throw error;
+  }
+}
+
+function checkAssignmentWindow(employeeId: string, start: string, end?: string, periodId?: string | null) {
+  if (typeof start !== "string" || !isValidIsoDateString(start) ||
+      (end !== undefined && (typeof end !== "string" || !isValidIsoDateString(end) || end <= start))) {
+    throw new Error("배정 시작일과 마지막 근무일을 확인하세요. 마지막 근무일은 시작일보다 빠를 수 없습니다.");
+  }
+  const employee = requireReadyDatabase().prepare(
+    "SELECT employee_code, hire_date, retire_date, status FROM employees WHERE id=? AND deleted_at IS NULL"
+  ).get(employeeId) as { employee_code:string; hire_date?:string; retire_date?:string; status:string } | undefined;
+  if (!employee) throw new Error("직원 정보를 확인할 수 없습니다. 인력 목록을 다시 조회하세요.");
+  const period = assertEmploymentHistoryEditable(employeeId, periodId);
+  const first = period?.startDate ?? employee.hire_date;
+  const stop = period ? period.endDate : employee.status === "retired" ? employee.retire_date : undefined;
+  if ((first && start < first) || (stop && (start >= stop || !end || end > stop))) {
+    throw new Error("재직기간 안에서만 배정할 수 있습니다. 인력 상세에서 입사일과 퇴사일을 확인하세요.");
+  }
+  return employee.employee_code;
+}
+
+function ensureNoAssignmentOverlap(history: EmployeeSiteAssignment[], exceptId: string | undefined, start: string, end?: string) {
+  const conflict = history.find(row => {
+    if (row.id === exceptId) return false;
+    const bounds = assignmentEmploymentBounds(row);
+    return !bounds.excluded && (!end || bounds.startDate < end) && (!bounds.endDate || bounds.endDate > start);
+  });
+  if (conflict) throw new Error(`${conflict.siteName} ${conflict.shiftGroup ?? ""}의 배정(${conflict.startDate} 시작)과 겹칩니다. 기존 배정 기간을 먼저 확인하세요.`);
+}
+
+function protectCommittedWork(code: string, affects: (day: string) => boolean) {
+  const message = committedWorkBlock(code, affects, "assignment");
+  if (message) throw new Error(message);
+}
+
+function ensureManualAssignment(id: string) {
+  if (requireReadyDatabase().prepare(
+    "SELECT 1 FROM employee_retirement_history_closures WHERE history_kind='assignment' AND history_id=?"
+  ).get(id)) throw new Error("퇴사 처리로 자동 종료된 배정입니다. 기본정보 수정에서 퇴사일을 확인하세요.");
+}
+
+type AssignmentRevision = NonNullable<EmployeeAssignmentInput["revision"]>;
+
+function reservationTarget(reservation: AssignmentRevision["reservation"], current: EmployeeSiteAssignment, start: string) {
+  if (!reservation) return current;
+  const today = getSeoulTodayDateString();
+  if (current.startDate <= today || assignmentEmploymentBounds(current).excluded) {
+    throw new Error("이미 시작했거나 적용할 수 없는 배정입니다. 배정 이력을 다시 조회하세요.");
+  }
+  if (reservation.action === "cancel") {
+    if (start !== current.startDate) throw new Error("취소할 예약의 시작일을 다시 확인하세요.");
+    return current;
+  }
+  if (reservation.action !== "move" || !reservation.siteId || start < today) {
+    throw new Error("예약 변경은 오늘 이후의 근무지와 조를 선택하세요.");
+  }
+  const site = requireReadyDatabase().prepare("SELECT name FROM sites WHERE id=? AND status='active' AND deleted_at IS NULL").get(reservation.siteId);
+  if (!site) throw new Error("사용 가능한 근무지를 선택하세요.");
+  if (!requireReadyDatabase().prepare("SELECT 1 FROM shift_patterns WHERE site_id=? LIMIT 1").get(reservation.siteId)) {
+    throw new Error("근무지 관리에서 해당 근무지의 근무조를 먼저 설정하세요.");
+  }
+  const team = normalizeTeamLabel(reservation.shiftGroup);
+  const pattern = resolveShiftPatternForDate(listStoredShiftPatterns(reservation.siteId), start);
+  if (!team || !pattern?.teamSettings?.some(t => t.isActive && normalizeTeamLabel(t.teamLabel) === team)) {
+    throw new Error("시작일에 사용할 수 없는 조입니다. 근무지 관리에서 해당 날짜의 조 구성을 확인하세요.");
+  }
+  return {...current, siteId:reservation.siteId, siteName:String(site.name), shiftGroup:team};
+}
+
+function updatePreviousBoundary(history: EmployeeSiteAssignment[], current: EmployeeSiteAssignment,
+  change: AssignmentRevision, start: string, cancel: boolean) {
+  const {previous, following} = adjacentAssignments(history, current);
+  const link = change.previous;
+  const end = cancel ? current.endDate : start;
+  if (following && !cancel && change.endDate && change.endDate < following.startDate &&
+      change.confirmGapBefore !== following.id) {
+    throw new Error(`${change.endDate} ~ ${lastAssignmentDay(following.startDate)}에 미배정 기간이 생깁니다. 다음 배정 시작일을 확인하세요.`);
+  }
+  if (link && (!previous || previous.id !== link.id || previous.siteId !== link.siteId ||
+      previous.shiftGroup !== link.shiftGroup || previous.startDate !== link.startDate ||
+      (link.mode !== "join" && link.mode !== "gap") || (!cancel && start === current.startDate))) {
+    throw new Error("이전 배정이 변경되었습니다. 다시 조회한 뒤 수정하세요.");
+  }
+  if (!previous || (!cancel && start === current.startDate)) return "";
+  if (!link && (cancel || start > current.startDate)) {
+    throw new Error("기존 조에 이어서 배정할지 미배정으로 둘지 선택하세요.");
+  }
+  if (!link || link.mode === "gap") {
+    if (!cancel && start < current.startDate) throw new Error("이전 배정과 겹칩니다. 기존 조의 마지막 근무일을 확인하세요.");
+    return " · 미배정 유지";
+  }
+
+  ensureManualAssignment(previous.id);
+  checkAssignmentWindow(previous.employeeId, previous.startDate, end, previous.employmentPeriodId);
+  ensureNoAssignmentOverlap(history.filter(row => row.id !== current.id), previous.id, previous.startDate, end);
+  const db = requireReadyDatabase();
+  ensureTeamCapacity(db, {...previous, endDate:end}, previous);
+  const result = db.prepare(`
+    UPDATE employee_site_assignments SET end_date=?, status=?
+    WHERE id=? AND employee_id=? AND start_date=? AND end_date=? AND status='ended'
+  `).run(end ?? null, end ? "ended" : "active", previous.id, previous.employeeId, previous.startDate, current.startDate);
+  if (result.changes !== 1) throw new Error("기존 조의 종료일을 변경하지 못했습니다. 배정 이력을 다시 조회하세요.");
+  return ` · ${previous.siteName} ${previous.shiftGroup ?? ""} ${end ? lastAssignmentDay(end) + "까지" : "계속"} 배정`;
+}
+
+function reviseAssignment(input: EmployeeAssignmentInput, actor?: AssignmentActor) {
+  const change = input.revision;
+  if (!actor?.userId || !actor.loginId || !canPerformAction(actor.role, "employee-write")) {
+    throw new Error("배정 기간을 수정할 권한이 없습니다.");
+  }
+  const history = listStoredEmployeeAssignments(input.employeeId);
+  const current = history.find(row => row.id === change?.assignmentId);
+  if (!change || !current || current.siteId !== input.siteId || current.shiftGroup !== normalizeTeamLabel(input.shiftGroup) ||
+      current.startDate !== change.expectedStartDate || current.endDate !== change.expectedEndDate) {
+    throw new Error("배정 이력이 변경되었습니다. 다시 조회한 뒤 수정하세요.");
+  }
+  ensureManualAssignment(current.id);
+  const start = input.startDate, end = change.endDate;
+  if (current.status === "active" ? end !== undefined : !end) {
+    throw new Error("종료된 배정은 마지막 근무일을 입력하세요. 현재 배정을 종료하려면 ‘배정 해제’를 누르세요.");
+  }
+  if (change.reservation && end !== current.endDate) throw new Error("예약의 종료일을 다시 확인하세요.");
+  const code = checkAssignmentWindow(current.employeeId, start, end, current.employmentPeriodId);
+  const target = reservationTarget(change.reservation, current, start);
+  const moving = target.siteId !== current.siteId || target.shiftGroup !== current.shiftGroup;
+  const cancel = change.reservation?.action === "cancel";
+  if (!moving && !cancel && start === current.startDate && end === current.endDate) throw new Error("변경할 날짜나 근무조를 선택하세요.");
+  protectCommittedWork(code, day => {
+    const wasAssigned = current.startDate <= day && (!current.endDate || day < current.endDate);
+    const willBeAssigned = !cancel && start <= day && (!end || day < end);
+    return wasAssigned !== willBeAssigned || (moving && wasAssigned);
+  });
+
+  // Both boundaries, the reservation and the audit event share changeAssignment's savepoint.
+  const notice = updatePreviousBoundary(history, current, change, start, cancel);
+  const db = requireReadyDatabase();
+  if (!cancel) {
+    const updatedHistory = change.previous?.mode === "join" ? listStoredEmployeeAssignments(current.employeeId) : history;
+    ensureNoAssignmentOverlap(updatedHistory, current.id, start, end);
+    ensureTeamCapacity(db, {...target, startDate:start, endDate:end}, moving ? undefined : current);
+  }
+  const where = "WHERE id=? AND employee_id=? AND start_date=? AND end_date IS ?";
+  const keys = [current.id, current.employeeId, current.startDate, current.endDate ?? null];
+  const updated = cancel
+    ? db.prepare("DELETE FROM employee_site_assignments " + where).run(...keys)
+    : moving
+      ? db.prepare("UPDATE employee_site_assignments SET site_id=?,team_name=?,shift_group=?,sort_order=?,start_date=? " + where)
+        .run(target.siteId, target.shiftGroup!, target.shiftGroup!, nextAssignmentOrder(db,target.siteId,target.shiftGroup,start), start, ...keys)
+      : db.prepare("UPDATE employee_site_assignments SET start_date=?,end_date=? " + where).run(start, end ?? null,...keys);
+  if (updated.changes !== 1) throw new Error("배정 저장에 실패했습니다. 다시 조회하세요.");
+
+  const range = (from:string, to?:string) => `${from} ~ ${to ? lastAssignmentDay(to) : "계속"}`;
+  const after = cancel ? "예약 취소" : (moving ? `${target.siteName} ${target.shiftGroup} · ` : "") + range(start,end);
+  recordAccessLog({
+    actionType:"employee-assignment-save", routeKey:"workforce", routeLabel:"인력 관리",
+    actionLabel:cancel ? "배정 예약 취소" : change.reservation ? "배정 예약 변경" : "배정 기간 수정",
+    details:`${current.employeeName} (${code}) · ${current.siteName} ${current.shiftGroup ?? ""} · ${range(current.startDate, current.endDate)} → ${after}${notice}`
+  }, actor);
+  // Cancellation returns the cancelled snapshot. Callers reload the remaining assignments.
+  return cancel ? current : listStoredEmployeeAssignments(current.employeeId).find(row => row.id === current.id)!;
+}
+
 export const saveStoredEmployeeAssignment = (
-  input: EmployeeAssignmentInput
-): EmployeeSiteAssignment => {
+  input: EmployeeAssignmentInput, actor?: AssignmentActor
+): EmployeeSiteAssignment => changeAssignment(() => {
+  if (input.revision !== undefined) return reviseAssignment(input, actor);
   const database = requireReadyDatabase();
   const normalizedShiftGroup = normalizeTeamLabel(input.shiftGroup);
   requireEmployee(input.employeeId);
   const period = writableEmploymentPeriod(input.employeeId, input.startDate);
-  if(period?.endDate)throw new Error("종료한 재직기간에는 새 배정을 등록하지 않습니다. 기존 배정 이력을 확인해 주세요.");
+  if (period?.endDate) throw new Error("종료한 재직기간에는 새 배정을 등록하지 않습니다. 기존 배정 이력을 확인해 주세요.");
+  const code = checkAssignmentWindow(input.employeeId, input.startDate, undefined, period?.id);
   requireSite(input.siteId);
-  ensureTeamCapacity(input.siteId, normalizedShiftGroup, input.employeeId);
-
-  const previousActiveAssignment = database.prepare(`
-    SELECT site_id, shift_group
-    FROM employee_site_assignments
-    WHERE employee_id = ?
-      AND status = 'active'
-      AND NOT EXISTS (SELECT 1 FROM employees retired_employee WHERE retired_employee.id=employee_site_assignments.employee_id AND retired_employee.status='retired' AND retired_employee.retire_date <= '${getSeoulTodayDateString()}')
-      AND ${historyEmploymentSql("employee_site_assignments", "'"+getSeoulTodayDateString()+"'")}
-      AND (NOT EXISTS(SELECT 1 FROM employee_employment_period_events em WHERE em.employee_id=employee_site_assignments.employee_id AND em.event_type='rehired') OR (start_date<='${getSeoulTodayDateString()}' AND (end_date IS NULL OR end_date>'${getSeoulTodayDateString()}')))
-      ${period ? "AND employment_period_id = ?" : ""}
-    ORDER BY start_date DESC, sort_order ASC, created_at DESC
-    LIMIT 1
-  `).get(input.employeeId, ...(period ? [period.id] : [])) as { site_id: string; shift_group?: string | null } | undefined;
-
+  const history = listStoredEmployeeAssignments(input.employeeId);
+  const previous = history.find(row => row.status === "active" && row.employmentPeriodId === period?.id);
+  if (previous && input.startDate <= previous.startDate) {
+    if (previous.startDate > getSeoulTodayDateString()) throw new Error(`${previous.startDate}에 이미 배정이 예정되어 있습니다. 인력 상세의 예정 행에서 ‘예약 변경’ 또는 ‘예약 취소’를 선택하세요.`);
+    throw new Error(`기존 배정이 ${previous.startDate}부터 시작합니다. 같은 날 또는 더 이른 날로 변경하려면 기존 이력의 ‘배정 기간 수정’을 누르세요.`);
+  }
+  ensureNoAssignmentOverlap(history, previous?.id, input.startDate);
+  ensureTeamCapacity(database, input);
+  protectCommittedWork(code, day => day >= input.startDate);
   const createdAt = new Date().toISOString();
   const id = randomUUID();
-  const nextSortOrder =
-    typeof input.sortOrder === "number"
-      ? sanitizeAssignmentSortOrder(input.sortOrder)
-      : getNextAssignmentSortOrder(database, input.siteId, normalizedShiftGroup);
+  const nextSortOrder = typeof input.sortOrder === "number"
+    ? sanitizeAssignmentSortOrder(input.sortOrder)
+    : nextAssignmentOrder(database, input.siteId, normalizedShiftGroup, input.startDate);
 
-  database.prepare(`
-    UPDATE employee_site_assignments
-    SET status = 'ended',
-        end_date = COALESCE(end_date, ?)
-    WHERE employee_id = ?
-      AND status = 'active'
-      AND NOT EXISTS (SELECT 1 FROM employees retired_employee WHERE retired_employee.id=employee_site_assignments.employee_id AND retired_employee.status='retired' AND retired_employee.retire_date <= '${getSeoulTodayDateString()}')
-      AND ${historyEmploymentSql("employee_site_assignments", "'"+getSeoulTodayDateString()+"'")}
-      AND (NOT EXISTS(SELECT 1 FROM employee_employment_period_events em WHERE em.employee_id=employee_site_assignments.employee_id AND em.event_type='rehired') OR (start_date<='${getSeoulTodayDateString()}' AND (end_date IS NULL OR end_date>'${getSeoulTodayDateString()}')))
-      ${period ? "AND employment_period_id = ?" : ""}
-  `).run(input.startDate, input.employeeId, ...(period ? [period.id] : []));
+  if (previous) {
+    ensureManualAssignment(previous.id);
+    const closed = database.prepare(
+      "UPDATE employee_site_assignments SET status='ended', end_date=? WHERE id=? AND status='active' AND start_date<?"
+    ).run(input.startDate, previous.id, input.startDate);
+    if (closed.changes !== 1) throw new Error("기존 배정이 변경되었습니다. 다시 조회하세요.");
+  }
 
   database.prepare(`
     INSERT INTO employee_site_assignments (
@@ -654,19 +752,10 @@ export const saveStoredEmployeeAssignment = (
     createdAt
   );
 
-  if (previousActiveAssignment) {
-    normalizeActiveTeamSortOrders(
-      database,
-      previousActiveAssignment.site_id,
-      normalizeTeamLabel(previousActiveAssignment.shift_group)
-    );
-  }
+  if (previous) normalizeActiveTeamSortOrders(database, previous.siteId, previous.shiftGroup);
   normalizeActiveTeamSortOrders(database, input.siteId, normalizedShiftGroup);
-
-  return listStoredEmployeeAssignments(input.employeeId).find(
-    (item) => item.id === id
-  ) as EmployeeSiteAssignment;
-};
+  return listStoredEmployeeAssignments(input.employeeId).find(item => item.id === id)!;
+});
 
 export const closeStoredEmployeeWageRate = (
   input: EmployeeWageRateCloseInput
@@ -699,19 +788,19 @@ export const closeStoredEmployeeWageRate = (
 
 export const closeStoredEmployeeAssignment = (
   input: EmployeeAssignmentCloseInput
-): EmployeeSiteAssignment => {
+): EmployeeSiteAssignment => changeAssignment(() => {
   const database = requireReadyDatabase();
   const assignment = requireAssignment(input.assignmentId);
-  assertEmploymentHistoryEditable(assignment.employee_id, assignment.employment_period_id);
+  ensureManualAssignment(assignment.id);
+  const code = checkAssignmentWindow(assignment.employee_id, assignment.start_date, input.endDate, assignment.employment_period_id);
   const normalizedShiftGroup = normalizeTeamLabel(assignment.shift_group);
 
   if (assignment.status !== "active") {
     throw new Error("Closed assignment cannot be updated.");
   }
 
-  if (input.endDate < assignment.start_date) {
-    throw new Error("Close date cannot be earlier than start_date.");
-  }
+  if (!input.endDate) throw new Error("마지막 근무일을 입력하세요.");
+  protectCommittedWork(code, day => day >= input.endDate && (!assignment.end_date || day < assignment.end_date));
 
   database.prepare(`
     UPDATE employee_site_assignments
@@ -725,7 +814,7 @@ export const closeStoredEmployeeAssignment = (
   return listStoredEmployeeAssignments(assignment.employee_id).find(
     (item) => item.id === input.assignmentId
   ) as EmployeeSiteAssignment;
-};
+});
 
 export const reorderStoredEmployeeAssignment = (
   input: EmployeeAssignmentReorderInput
@@ -734,9 +823,7 @@ export const reorderStoredEmployeeAssignment = (
   const assignment = requireAssignment(input.assignmentId);
   assertEmploymentHistoryEditable(assignment.employee_id, assignment.employment_period_id);
 
-  if (assignment.status !== "active") {
-    throw new Error("Closed assignment cannot be reordered.");
-  }
+  // The dated team query below also covers a member whose transfer is scheduled for tomorrow.
 
   const normalizedShiftGroup = normalizeTeamLabel(assignment.shift_group);
 

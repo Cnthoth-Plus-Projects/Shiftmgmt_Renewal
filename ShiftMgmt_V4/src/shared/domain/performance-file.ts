@@ -9,6 +9,8 @@ import type { TeamWorkType } from "./team-work-type";
 import { isBpDisplayName } from "./employment-type";
 import type { PolicyApplicationSnapshot } from "./policy-history";
 
+export const lockedReturnGuide = "파일에 품의가 승인된 실적이 있어 승인대기로 되돌릴 수 없습니다. ‘품의·문서 출력’에서 해당 근무월의 승인 내역을 확인하세요. 정정이 필요하면 근무일과 사번을 정산 담당자에게 알려 주세요.";
+
 export type ExcelTemplateKind =
   | "schedule-plan"
   | "attachment1"
@@ -523,6 +525,7 @@ export interface PerformanceOverviewRow {
   approvalStatus: PerformanceOverviewApprovalStatus;
   canApprove: boolean;
   assignmentIssue?: string;
+  assignmentEmployeeId?: string;
   needsReapproval: boolean;
   reapprovalStatus: PerformanceReapprovalStatus;
   isChangeLocked: boolean;

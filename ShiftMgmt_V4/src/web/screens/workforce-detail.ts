@@ -1,6 +1,6 @@
 // 인력 관리 화면: 우측 상세 패널 (E2), 시급/배정 이력 표시
 import { appendEmploymentPanel, type RehireMode } from "./workforce-rehire-view";
-import { assignmentEmploymentBounds } from "../../shared/domain/employee-employment";
+import { assignmentEmploymentBounds, isAssignmentOnDate, lastAssignmentDay } from "../../shared/domain/employee-employment";
 import { employeeStatusLabel } from "./workforce-model";
 import { createEmployeeHireDateGuidance } from "./employee-hire-date-review";
 import type {
@@ -27,6 +27,8 @@ export interface WorkforceDetailOptions {
   onOpenWageRevision?: (employee: EmployeeRecord, rate: WageRateRecord) => void;
   onOpenCloseWageModal?: (employee: EmployeeRecord, rate: WageRateRecord) => void;
   onOpenAssignmentModal: (employee: EmployeeRecord) => void;
+  onEditPeriod: (assignment: EmployeeSiteAssignment, history: EmployeeSiteAssignment[]) => void;
+  onReservation: (employee: EmployeeRecord, assignment: EmployeeSiteAssignment, history: EmployeeSiteAssignment[], action:"move"|"cancel") => void;
   onOpenReorderModal: (employee: EmployeeRecord, assignments: EmployeeSiteAssignment[]) => void;
   onCloseAssignment: (assignment: EmployeeSiteAssignment) => void;
   onDeleteEmployee: (employee: EmployeeRecord) => void;
@@ -43,6 +45,8 @@ export class WorkforceDetail {
   private onOpenWageRevision?: (employee: EmployeeRecord, rate: WageRateRecord) => void;
   private onOpenCloseWageModal?: (employee: EmployeeRecord, rate: WageRateRecord) => void;
   private onOpenAssignmentModal: (employee: EmployeeRecord) => void;
+  private onReservation: WorkforceDetailOptions["onReservation"];
+  private onEditPeriod: WorkforceDetailOptions["onEditPeriod"];
   private onOpenReorderModal: (employee: EmployeeRecord, assignments: EmployeeSiteAssignment[]) => void;
   private onCloseAssignment: (assignment: EmployeeSiteAssignment) => void;
   private onDeleteEmployee: (employee: EmployeeRecord) => void;
@@ -66,6 +70,8 @@ export class WorkforceDetail {
     this.onOpenWageRevision = options.onOpenWageRevision;
     this.onOpenCloseWageModal = options.onOpenCloseWageModal;
     this.onOpenAssignmentModal = options.onOpenAssignmentModal;
+    this.onReservation = options.onReservation;
+    this.onEditPeriod = options.onEditPeriod;
     this.onOpenReorderModal = options.onOpenReorderModal;
     this.onCloseAssignment = options.onCloseAssignment;
     this.onDeleteEmployee = options.onDeleteEmployee;
@@ -461,7 +467,11 @@ export class WorkforceDetail {
     assignSection.appendChild(assignHeader);
 
     // 현재 배정 박스
-    const currentAssignment = this.assignments.find((a) => {const bounds=assignmentEmploymentBounds(a);return a.status === "active"&&!bounds.excluded&&(emp.employmentPeriods||emp.status==="retired"?bounds.startDate<=this.todayStr&&(!bounds.endDate||this.todayStr<bounds.endDate):true);}) || null;
+    const currentAssignment = this.assignments.find(a => isAssignmentOnDate(a, this.todayStr));
+    const upcoming = this.assignments.filter(a => {
+      const bounds = assignmentEmploymentBounds(a);
+      return bounds.startDate > this.todayStr && isAssignmentOnDate(a, bounds.startDate);
+    }).sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
     const assignBox = document.createElement("div");
     assignBox.className = "workforce-rate-box wf-flex-col wf-gap-4";
 
@@ -471,12 +481,18 @@ export class WorkforceDetail {
           <strong>${this.escape(currentAssignment.siteName || emp.currentSiteName || "-")} · ${this.escape(currentAssignment.shiftGroup || emp.currentShiftGroup || "-")}</strong>
           <span class="workforce-status-badge workforce-status-active">현재 배정</span>
         </div>
-        <div class="wf-text-sm">배정 시작일: ${currentAssignment.startDate} ~ ${currentAssignment.endDate || ""}</div>
+        <div class="wf-text-sm">배정 기간: ${currentAssignment.startDate} ~ ${currentAssignment.endDate ? lastAssignmentDay(currentAssignment.endDate) : "계속"}</div>
       `;
     } else {
       assignBox.innerHTML = `
         <div class="wf-text-md wf-text-muted">현재 배정된 근무지가 없습니다.</div>
       `;
+    }
+    if (upcoming) {
+      const next = document.createElement("div");
+      next.className = "wf-text-sm";
+      next.textContent = `배정 예정 · ${assignmentEmploymentBounds(upcoming).startDate}부터 ${upcoming.siteName ?? "-"} · ${upcoming.shiftGroup ?? "-"}`;
+      assignBox.appendChild(next);
     }
     assignSection.appendChild(assignBox);
 
@@ -491,25 +507,48 @@ export class WorkforceDetail {
           <th scope="col">조</th>
           <th scope="col">적용 기간</th>
           <th scope="col">상태</th>
+          <th scope="col">관리</th>
         </tr>
       </thead>
     `;
 
     const assignTbody = document.createElement("tbody");
     if (this.assignments.length === 0) {
-      assignTbody.innerHTML = `<tr><td colspan="4" class="wf-text-center wf-text-muted">배정 이력이 없습니다.</td></tr>`;
+      assignTbody.innerHTML = `<tr><td colspan="5" class="wf-text-center wf-text-muted">배정 이력이 없습니다.</td></tr>`;
     } else {
       for (const a of this.assignments) {
         const tr = document.createElement("tr");
         const bounds=assignmentEmploymentBounds(a);
-        const isCurrent = a.status === "active"&&!bounds.excluded&&bounds.startDate<=this.todayStr&&(!bounds.endDate||this.todayStr<bounds.endDate);
+        const isCurrent = isAssignmentOnDate(a, this.todayStr);
         tr.className = isCurrent ? "wf-text-lg" : "wf-text-muted";
         tr.innerHTML = `
           <td>${this.escape(a.siteName || "-")}</td>
           <td>${this.escape(a.shiftGroup || "-")}</td>
-          <td>${a.startDate} ~ ${a.endDate || ""}</td>
-          <td>${a.employmentPeriodCancelled ? "취소한 예약 · 미적용" : bounds.excluded ? "퇴사로 적용 제외" : a.startDate>this.todayStr ? "예정" : isCurrent ? "현재" : "종료"}</td>
+          <td>${a.startDate} ~ ${a.endDate ? lastAssignmentDay(a.endDate) : "계속"}</td>
+          <td>${a.employmentPeriodCancelled ? "취소한 예약 · 미적용" : a.retirementExcluded ? "퇴사로 적용 제외" : bounds.excluded ? "기간 확인" : bounds.startDate > this.todayStr && isAssignmentOnDate(a, bounds.startDate) ? "예정" : isCurrent ? "현재" : "종료"}</td>
         `;
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "workforce-btn workforce-btn-secondary workforce-btn-sm";
+        edit.textContent = "배정 기간 수정";
+        edit.setAttribute("aria-haspopup", "dialog");
+        edit.disabled = !this.canWrite || !!a.employmentPeriodCancelled || !!a.retirementExcluded;
+        if (edit.disabled) edit.title = !this.canWrite ? "계획 담당 또는 관리자 권한이 필요합니다." : "재직기간을 먼저 확인하세요.";
+        edit.addEventListener("click", () => this.onEditPeriod(a,this.assignments));
+        const actions = document.createElement("div");
+        actions.className = "wf-reservation-actions";
+        const upcoming = !bounds.excluded && a.startDate > this.todayStr && isAssignmentOnDate(a,a.startDate);
+        if (upcoming) {
+          for (const action of ["move","cancel"] as const) {
+            const button = edit.cloneNode(false) as HTMLButtonElement;
+            button.textContent = action === "move" ? "예약 변경" : "예약 취소";
+            button.dataset.reservation = action;
+            button.addEventListener("click",()=>this.onReservation(emp,a,this.assignments,action));
+            actions.append(button);
+          }
+        }
+        if (!upcoming || a.endDate) actions.append(edit);
+        tr.insertCell().append(actions);
         assignTbody.appendChild(tr);
       }
     }
@@ -529,15 +568,18 @@ export class WorkforceDetail {
     closeAssignBtn.className = "workforce-btn workforce-btn-secondary";
     closeAssignBtn.textContent = "배정 해제";
 
-    if (!this.canWrite || !currentAssignment) {
+    const hasLastDay = Boolean(currentAssignment?.endDate);
+    if (hasLastDay) closeAssignBtn.textContent = "마지막 근무일 수정";
+    if (!this.canWrite || !currentAssignment || (hasLastDay && currentAssignment.retirementDate === currentAssignment.endDate)) {
       closeAssignBtn.disabled = true;
-      closeAssignBtn.title = !this.canWrite ? "기획자 또는 관리자 권한이 필요합니다." : "현재 활성 배정이 없습니다.";
+      closeAssignBtn.title = !this.canWrite ? "기획자 또는 관리자 권한이 필요합니다."
+        : !currentAssignment ? "현재 배정이 없습니다." : "퇴사일에 맞춰 종료됩니다. 기본정보 수정에서 퇴사일을 확인하세요.";
     }
 
     closeAssignBtn.addEventListener("click", () => {
-      if (this.canWrite && currentAssignment) {
-        this.onCloseAssignment(currentAssignment);
-      }
+      if (!this.canWrite || !currentAssignment || closeAssignBtn.disabled) return;
+      if (hasLastDay) this.onEditPeriod(currentAssignment,this.assignments);
+      else this.onCloseAssignment(currentAssignment);
     });
     footerActions.appendChild(closeAssignBtn);
 

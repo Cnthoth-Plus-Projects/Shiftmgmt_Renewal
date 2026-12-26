@@ -1,6 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { isNumberedNocVacancy } from "../../shared/domain/noc-roster";
+import { numberedVacancyMarker } from "../../shared/domain/noc-roster";
 
 import ExcelJS from "exceljs";
 
@@ -103,7 +103,7 @@ const normalizeLookupKey = (value: unknown) =>
 const isEmptyWorkerCell = (value: string) => {
   const normalized = value.trim().toUpperCase();
 
-  return normalized.length === 0 || normalized === "-" || normalized === "NONE" || isNumberedNocVacancy(value) || normalized === "휴무";
+  return normalized.length === 0 || normalized === "-" || normalized === "NONE" || normalized === "휴무";
 };
 
 const readWorkbook = async (filePath: string) => {
@@ -203,11 +203,11 @@ const resolveWorkDateFromCell = (
   return `${scheduleMonth}-${String(Number(dayMatched[1])).padStart(2, "0")}`;
 };
 
-const parseWorkerNames = (value: ExcelJS.CellValue | undefined | null) =>
+const parseWorkerNames = (value: ExcelJS.CellValue | undefined | null, numbered: ReturnType<typeof numberedVacancyMarker>) =>
   normalizeText(value)
     .split(/[/,\n]/)
     .map((item) => item.trim())
-    .filter((item) => !isEmptyWorkerCell(item));
+    .filter((item) => !isEmptyWorkerCell(item) && !numbered(item));
 
 const buildUniqueEmployeeDisplayNameMap = (employees: EmployeeRecord[]) => {
   const candidates = new Map<string, EmployeeRecord[]>();
@@ -404,6 +404,7 @@ const findExportedPlanFile = async (input: {
 
 const parseMonthlyScheduleItemsFromExportedPlan = async (input: {
   filePath: string;
+  siteName: string;
   scheduleMonth: string;
   employeesByName: Map<string, EmployeeRecord>;
   assignmentsByEmployeeId: Map<string, EmployeeSiteAssignment[]>;
@@ -418,6 +419,7 @@ const parseMonthlyScheduleItemsFromExportedPlan = async (input: {
   // Such items are skipped (never persisted with a 0-length window) and surfaced as a warning so
   // the resulting holiday/substitute 0-minute outcome is visible rather than silent.
   const unresolvedDutyCodes = new Set<string>();
+  const numbered = numberedVacancyMarker(input.siteName, layout.variant);
 
   const items = layout.rescheduleDateCells.flatMap((dateAddress, dayIndex) => {
     const rowNumber = Number(dateAddress.match(/\d+$/)?.[0] ?? dayIndex + 12);
@@ -436,7 +438,7 @@ const parseMonthlyScheduleItemsFromExportedPlan = async (input: {
       const regularColumns = layout.regularPlanColumns[dutyCode] ?? [];
 
       return regularColumns.flatMap((columnLetter, slotIndex) =>
-        parseWorkerNames(worksheet.getCell(`${columnLetter}${rowNumber}`).value).flatMap(
+        parseWorkerNames(worksheet.getCell(`${columnLetter}${rowNumber}`).value, numbered).flatMap(
           (workerName) => {
             const employee = input.employeesByName.get(normalizeLookupKey(workerName));
 
@@ -475,6 +477,8 @@ const parseMonthlyScheduleItemsFromExportedPlan = async (input: {
 
   return { items, unresolvedDutyCodes: [...unresolvedDutyCodes] };
 };
+
+export const parseExportedPlanForTest = parseMonthlyScheduleItemsFromExportedPlan;
 
 const buildMissingScheduleTargets = (): RestoreScheduleTarget[] => {
   const sitesByName = new Map(
@@ -600,6 +604,7 @@ export const restoreMissingMonthlySchedulesFromExportedPlans = async (
     const employeesByName = buildUniqueEmployeeDisplayNameMap(employees);
     const { items, unresolvedDutyCodes } = await parseMonthlyScheduleItemsFromExportedPlan({
       filePath: exportedPlanPath,
+      siteName: target.site.name,
       scheduleMonth: target.scheduleMonth,
       employeesByName,
       assignmentsByEmployeeId:new Map(employees.filter(employee=>employee.employmentPeriods).map(employee=>[employee.id,listStoredEmployeeAssignments(employee.id).filter(assignment=>assignment.siteId===target.site.id)])),

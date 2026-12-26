@@ -1,3 +1,4 @@
+import { lockedReturnGuide } from "../../shared/domain/performance-file";
 import { needsCorrectionReview, hasAcceptedCorrection } from "./performance-correction";
 import { parsePolicyApplicationSnapshot, computePolicyApplicationFingerprint } from "../../shared/domain/policy-history";
 import { canPerformAction } from "../../shared/domain/authorization";
@@ -828,7 +829,7 @@ const returnApprovedPerformanceFileToPendingUnlocked = async (
   const ownApprovals = () => listPerformanceApprovalHistory().filter(a => a.fileId === detail.id);
   const hasLockedCalculation = () => Boolean(database.prepare(`SELECT c.id FROM allowance_calculations c JOIN performance_approvals a ON a.id = c.performance_approval_id WHERE a.file_id = ? AND c.status = 'proposal-approved' LIMIT 1`).get(detail.id));
   const fileApprovals = ownApprovals();
-  if (fileApprovals.some(isChangeLockedApproval) || hasLockedCalculation()) return buildReturnToPendingBlockedResult("수당 품의가 승인된 실적은 되돌릴 수 없습니다. 먼저 수당 관리에서 품의 승인을 취소한 뒤 다시 시도하세요.");
+  if (fileApprovals.some(isChangeLockedApproval) || hasLockedCalculation()) return buildReturnToPendingBlockedResult(lockedReturnGuide);
   const settingsInput = { userDataPath: context.userDataPath, env: context.env };
   const folders = () => { const s = getStoredAppSettingsSnapshot(settingsInput); return JSON.stringify([s.pendingDir, s.approvedDir]); };
   const originalFolders = folders(), fileBinding = JSON.stringify(detail), approvalBinding = JSON.stringify(fileApprovals);
@@ -847,7 +848,7 @@ const returnApprovedPerformanceFileToPendingUnlocked = async (
   try {
     if (context.isSessionCurrent && !context.isSessionCurrent()) return failAndRestore("파일을 옮기는 동안 로그인 권한이 변경되었습니다. 다시 로그인해 주세요.", "AUTH_SESSION_REQUIRED");
     const currentApprovals = ownApprovals();
-    if (currentApprovals.some(isChangeLockedApproval) || hasLockedCalculation()) return failAndRestore("파일을 옮기는 동안 품의가 승인되어 되돌릴 수 없습니다.");
+    if (currentApprovals.some(isChangeLockedApproval) || hasLockedCalculation()) return failAndRestore(lockedReturnGuide);
     if (folders() !== originalFolders || JSON.stringify(getStoredPerformanceFileDetail(detail.id)) !== fileBinding || JSON.stringify(currentApprovals) !== approvalBinding) return failAndRestore("파일을 옮기는 동안 실적·승인 또는 폴더 설정이 변경되었습니다. 다시 확인해 주세요.");
   } catch (error) {
     return failAndRestore(error instanceof Error ? error.message : "복귀 전 승인 상태를 확인하지 못했습니다.");

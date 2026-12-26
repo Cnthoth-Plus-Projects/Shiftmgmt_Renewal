@@ -17,6 +17,7 @@ import type {
 
 import {
   ALLOWANCE_DOCUMENT_OWNER_DEPARTMENT,
+  sortAttachmentOneRows,
   buildAllowanceAttachmentOneTitle,
   buildAllowanceAttachmentTwoTitle,
   buildAllowanceProposalDocumentNumber
@@ -1323,16 +1324,6 @@ const syncUpdatedProposalTitleFonts = (
   });
 };
 
-const sortCompactAttachmentOneRows = (rows: ResolvedAllowanceExportRow[]) =>
-  [...rows].sort(
-    (left, right) =>
-      summaryCategoryOrder[left.summaryCategory] - summaryCategoryOrder[right.summaryCategory] ||
-      left.employeeCode.localeCompare(right.employeeCode, "ko") ||
-      left.workDate.localeCompare(right.workDate) ||
-      left.employeeName.localeCompare(right.employeeName, "ko") ||
-      left.department.localeCompare(right.department, "ko")
-  );
-
 const calculateAttachmentOneTotals = (rows: ResolvedAllowanceExportRow[]) => ({
   totalWorkMinutes: rows.reduce(
     (sum, row) => sum + row.calculation.snapshot.breakdown.totalWorkMinutes,
@@ -1519,7 +1510,7 @@ export const writeUpdatedProposalWorkbook = async (input: {
   const earlyPayoutDetailStartRowNumber = earlyPayoutTitleRowNumber + 3;
 
   worksheet.getCell(`B${earlyPayoutTitleRowNumber}`).value =
-    `3. 퇴사자 조기 지급 내역 · ${payoutSummary(sections.earlyPayoutRows)}`;
+    `3. 조기 지급 내역 · ${payoutSummary(sections.earlyPayoutRows)}`;
   syncUpdatedProposalTitleFonts(
     worksheet,
     [`B${anchorRow(14)}`, `B${anchorRow(18)}`, `B${earlyPayoutTitleRowNumber}`],
@@ -1694,8 +1685,9 @@ const writeCompactAttachmentOneWorkbook = async (input: {
   for (const [column, width] of Object.entries({ B: 12, C: 11, E: 19, F: 13, G: 22 })) {
     input.worksheet.getColumn(column).width = width;
   }
-  const regularRows = sortCompactAttachmentOneRows(input.rows.filter((row) => !row.earlyPayoutDate));
-  const earlyPayoutRows = sortCompactAttachmentOneRows(input.rows.filter((row) => Boolean(row.earlyPayoutDate)));
+  const sorted = sortAttachmentOneRows(input.rows, summaryCategoryOrder);
+  const regularRows = sorted.filter(row => !row.earlyPayoutDate);
+  const earlyPayoutRows = sorted.filter(row => !!row.earlyPayoutDate);
   const regularDetailRows = regularRows.length > 0 ? regularRows : null;
   const earlyDetailRows = earlyPayoutRows.length > 0 ? earlyPayoutRows : null;
   const regularRenderedRowCount = Math.max(regularRows.length, 1);
@@ -1792,7 +1784,7 @@ const writeCompactAttachmentOneWorkbook = async (input: {
   });
   applyCapturedWorksheetRowStyle(input.worksheet, earlyTitleRowNumber, earlyTitleRowStyle);
   input.worksheet.getCell(`A${earlyTitleRowNumber}`).value =
-    `※ 퇴사자 조기 지급 내역 · ${payoutSummary(earlyPayoutRows)}`;
+    `※ 조기 지급 내역 · ${payoutSummary(earlyPayoutRows)}`;
   writeAttachmentOneHeaderRows(input.worksheet, earlyHeaderTopRowNumber, earlyHeaderRowStyles);
 
   if (earlyDetailRows) {

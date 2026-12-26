@@ -2,6 +2,7 @@ import { getDateDifferenceInDays, calculateRotationIndexFromOffset } from "./rot
 import { parseScheduleTiming, resolveDateScheduleExceptions } from "./schedule-exceptions";
 import type { ScheduleTiming, DateScheduleException } from "./schedule-exceptions";
 import type { EmployeeRecord } from "./model";
+import type { SchedulePlanTemplateVariant } from "./schedule-plan";
 import { formatEmployeeDisplayName } from "./employment-type";
 import type { MonthlyScheduleDraftItem } from "./monthly-schedule-draft";
 
@@ -12,8 +13,11 @@ export const isLegacyNoc = (schedule: {siteName?: string; templateVersionId?: st
   isPangyoNoc(schedule.siteName) && schedule.templateVersionId === LEGACY_NOC_TEMPLATE;
 export const NOC_CAPACITY_NOTICE = "기존 판교NOC 1번 양식에 모든 인원을 넣을 수 없습니다.";
 export const NOC_TITLE = "판교NOC 전용 · 기본조 / 주말조";
-/** Legacy template 2 uses numbered vacancies such as None_A3. */
-export const isNumberedNocVacancy = (value?:string|null) => /^none_[a-h][1-9]\d*$/i.test(value?.trim() ?? "");
+/** A legacy NOC plan can be re-exported in template 2. Use the actual workbook's layout. */
+export function numberedVacancyMarker(siteName: string | undefined, variant: SchedulePlanTemplateVariant | undefined) {
+  const enabled = variant === "sample2" && isPangyoNoc(siteName);
+  return (value?:string|null) => enabled && /^none_[a-h][1-9]\d*$/i.test(value?.trim() ?? "");
+}
 export const NOC_GROUPS = "ABCDEFGH";
 export const NOC_SETUP_HINT = "근무지 관리에서 판교NOC 설정을 열고 근무시간 설정 단계의 ‘판교NOC 조 편성’에서 기본조와 주말조를 정한 뒤 저장하세요. 기존 저장본은 그대로 열 수 있습니다.";
 export function nocTeamLabels(roster:NocRoster) {

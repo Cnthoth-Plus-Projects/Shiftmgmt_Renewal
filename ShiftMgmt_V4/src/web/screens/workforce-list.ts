@@ -420,7 +420,8 @@ export class WorkforceList {
           <td>${this.escape(empTypeLabel)}</td>
           <td><span class="workforce-status-badge ${statusClass}">${statusLabel}</span></td>
           <td>${this.escape(emp.hireDate || "-")}</td>
-          <td>${this.escape(emp.currentSiteName || "-")}</td>
+          <td>${emp.currentSiteName ? this.escape(emp.currentSiteName) : emp.nextAssignmentStartDate
+            ? `<span class="workforce-status-badge workforce-status-scheduled" title="${this.escape(emp.nextAssignmentStartDate)}부터 배정">배정 예정</span>` : "-"}</td>
           <td>${this.escape(emp.currentShiftGroup || "-")}</td>
           <td class="employee-current-wage">${this.escape(rateLabel)}<span class="wf-text-muted employee-wage-effective-from">${this.escape(rateStart)}</span></td>
           <td>${this.escape(emp.contact || "-")}</td>

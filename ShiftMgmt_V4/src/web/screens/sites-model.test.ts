@@ -73,6 +73,16 @@ describe("Sol review regressions", () => {
     const errors = validatePatternDraft(d, "사업장", [other]);
     expect(errors.isValid).toBe(false); expect(errors.issues.length).toBeGreaterThanOrEqual(4);
   });
+  it("조 이동 초안에서 마지막 근무일 다음 날 빈자리를 사용하고 당일에는 충돌 인원을 안내", () => {
+    const people = [
+      {id: "1", employeeCode: "QA11", name: "기존", currentSiteId: "s", currentShiftGroup: "A조", currentAssignmentEndDate: "2027-01-01"},
+      {id: "2", employeeCode: "QA12", name: "후임"}
+    ] as EmployeeRecord[];
+    const plan = (startDate: string) => planAssignmentMoves(people, "s", {"A조": 1}, [{employeeId: "2", toTeam: "A조", startDate}]);
+    expect(() => plan("2026-12-31")).toThrow(/2026-12-31.*A조.*기존.*QA11/);
+    expect(plan("2027-01-01")).toHaveLength(1);
+  });
+
   it("blocks full-team swaps and orders feasible moves using live occupancy", () => {
     const people = ["A조", "B조"].map((team, i) => ({ id: String(i), employeeCode: String(i), name: String(i), employmentType: "정규", status: "active", currentSiteId: "s", currentShiftGroup: team, createdAt: "", updatedAt: "" } as EmployeeRecord));
     const moves = [{ employeeId: "0", fromTeam: "A조", toTeam: "B조" }, { employeeId: "1", fromTeam: "B조", toTeam: "A조" }];

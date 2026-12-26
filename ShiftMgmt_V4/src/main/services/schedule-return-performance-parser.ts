@@ -2,7 +2,7 @@ import { createEntryRange } from "../../shared/domain/overtime-overlap";
 import { resolveWageRateForDate } from "../../shared/domain/wage-rate";
 import { assignmentEmploymentBounds, isManagedEmployeeEmployedOnDate } from "../../shared/domain/employee-employment";
 import path from "node:path";
-import { isNumberedNocVacancy, isPangyoNoc } from "../../shared/domain/noc-roster";
+import { numberedVacancyMarker } from "../../shared/domain/noc-roster";
 import ExcelJS from "exceljs";
 
 import {
@@ -211,10 +211,10 @@ const isVirtualOriginalWorker = (value: string | undefined | null) =>
 
 // 판교NOC 전용 양식만 번호 빈자리를 None으로 읽는다. 일반 양식의 과거 근무분은
 // 변경후 우선 정책의 적용일과 기존 사번 누락 경고를 그대로 유지한다.
-const createWorkerMarkers = (numberedVacancies: boolean) => {
+const createWorkerMarkers = (isNumberedVacancy: ReturnType<typeof numberedVacancyMarker>) => {
   const isNoneActualWorker = (value: string | undefined | null) =>
     normalizeLookupKey(value) === NONE_ACTUAL_WORKER_KEY ||
-    (numberedVacancies && isNumberedNocVacancy(value));
+    isNumberedVacancy(value);
   const isRealEmployeeCell = (value: string | undefined | null) =>
     normalizeText(value).length > 0 &&
     !isEmptyMarker(value) &&
@@ -260,7 +260,8 @@ export function monthlyScheduleFileSiteName(fileName: string): string | undefine
   return /^(.+) 근무표(?:_dup\d+|_\d+)?\.xlsx$/i.exec(fileName)?.[1];
 }
 
-const parseFileIdentity = (fileName: string): ParsedFileIdentity | null => {
+export const parseFileIdentity = (fileName: string): ParsedFileIdentity | null => {
+  if (monthlyScheduleFileSiteName(fileName)) return null;
   const yyyyUnderscoreMatched = fileName.match(/^(\d{4})_(\d{1,2})_(.+)\.(xlsx|xlsm|xls)$/i);
 
   if (yyyyUnderscoreMatched) {
@@ -291,7 +292,7 @@ const resolveFileIdentityFromWorksheet = (
 ): ParsedFileIdentity => {
   const worksheetSiteName = normalizeCellText(worksheet.getCell(layout.siteNameCell).value);
   const namedSite = monthlyScheduleFileSiteName(fileName);
-  const fileIdentity = namedSite ? null : parseFileIdentity(fileName);
+  const fileIdentity = parseFileIdentity(fileName);
   const worksheetScheduleMonth = resolveScheduleMonthFromCell(
     worksheet.getCell(layout.monthTitleCell).value
   );
@@ -2047,7 +2048,7 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
   const resolvedSiteName = scheduleContext.schedule?.siteName ?? identity.siteName;
   const scheduleKey = `${identity.scheduleMonth}:${normalizeLookupKey(resolvedSiteName)}`;
   const context: RowParseContext = {
-    workerMarkers: createWorkerMarkers(layout.variant === "sample2" && isPangyoNoc(resolvedSiteName)),
+    workerMarkers: createWorkerMarkers(numberedVacancyMarker(resolvedSiteName, layout.variant)),
     fileId: input.fileId,
     scheduleMonth: identity.scheduleMonth,
     scheduleKey,

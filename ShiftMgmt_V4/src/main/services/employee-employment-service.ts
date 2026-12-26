@@ -32,7 +32,15 @@ export const historyEmploymentOverlapSql = (alias: string, startColumn: string, 
 )`;
 
 /** Approved snapshots and calculations survive cache replacement. Never rely on current entries alone. */
-export const reservationMoneyBlock = (employeeCode: string, startDate: string): string | undefined => {
+export const reservationMoneyBlock = (employeeCode: string, startDate: string): string | undefined =>
+  committedWorkBlock(employeeCode, day => day >= startDate, "reservation");
+
+export const committedWorkBlock = (
+  employeeCode: string, affects: (day: string) => boolean, purpose: "assignment" | "reservation"
+): string | undefined => {
+  const unknown = purpose === "assignment"
+    ? "승인·계산 이력의 직원과 근무일을 확인할 수 없습니다. 배정을 변경하지 않았습니다. 실적 관리에서 보관 이력을 확인해 주세요."
+    : undefined;
   const db=database(),target=employeeCode.trim().toLowerCase();
   const rows=[...db.prepare("SELECT 'approval' AS proof_kind,id,employee_code,work_date,snapshot_json FROM performance_approvals WHERE decision='approved'").all(),...db.prepare(`SELECT 'calculation' AS proof_kind,c.id,c.employee_code,c.work_date,c.snapshot_json,c.performance_approval_id,a.id AS linked_id,a.employee_code AS linked_code,a.work_date AS linked_date,a.snapshot_json AS linked_snapshot FROM allowance_calculations c LEFT JOIN performance_approvals a ON a.id=c.performance_approval_id`).all()] as Array<Record<string, unknown>>;
   for(const row of rows){
@@ -40,15 +48,19 @@ export const reservationMoneyBlock = (employeeCode: string, startDate: string): 
     const snapshot=parse(row.snapshot_json),entry=record(snapshot?.entry),linked=row.linked_id?parse(row.linked_snapshot):undefined,linkedEntry=record(linked?.entry);
     const claims=[{code:row.employee_code,date:row.work_date},{code:snapshot?.employeeCode,date:snapshot?.workDate},{code:entry?.employeeCode,date:entry?.workDate},...(row.linked_id?[{code:row.linked_code,date:row.linked_date},{code:linkedEntry?.employeeCode,date:linkedEntry?.workDate}]:[])];
     const identified=claims.filter(claim=>typeof claim.code==="string"&&claim.code.trim().length>0),codes=new Set(identified.map(claim=>(claim.code as string).trim().toLowerCase()));
-    if(!codes.size)return "승인·계산 이력의 직원과 근무일을 확인할 수 없어 예약 변경·취소를 진행하지 않았습니다. 실적 관리에서 보관 이력을 확인해 주세요.";
+    if(!codes.size)return unknown ?? "승인·계산 이력의 직원과 근무일을 확인할 수 없어 예약 변경·취소를 진행하지 않았습니다. 실적 관리에서 보관 이력을 확인해 주세요.";
     if(!codes.has(target))continue;
     // Calculation snapshots store their calculation/approval IDs, breakdown and amount, not employee/date.
     // Their independent archive columns provide identity/date; compare any linked approval proof as well.
     const validSnapshot=row.proof_kind==="approval"?Boolean(entry&&typeof entry.employeeCode==="string"&&entry.employeeCode.trim()&&iso(entry.workDate)):Boolean(snapshot&&snapshot.id===row.id&&snapshot.performanceApprovalId===row.performance_approval_id&&record(snapshot.breakdown)&&Array.isArray(snapshot.lines)&&typeof snapshot.totalAllowanceAmount==="number"&&Number.isFinite(snapshot.totalAllowanceAmount)&&iso(row.work_date));
     const dates=claims.map(claim=>claim.date).filter(value=>value!==undefined&&value!==null&&value!=="");
     const validLinked=!row.linked_id||Boolean(linkedEntry&&typeof linkedEntry.employeeCode==="string"&&linkedEntry.employeeCode.trim()&&iso(linkedEntry.workDate));
-    if(!validSnapshot||!validLinked||codes.size>1||!dates.length||new Set(dates).size!==1||dates.some(value=>!iso(value)))return "해당 직원의 승인·계산 보관 이력이 누락·손상되었거나 직원·근무일 정보가 서로 다릅니다. 예약을 변경하지 않았습니다. 실적 관리에서 보관 이력을 먼저 확인해 주세요.";
-    if(dates.some(value=>iso(value)&&value>=startDate))return "해당 재입사 기간에 승인·계산 이력이 있어 예약을 변경하거나 취소할 수 없습니다. 실적 관리에서 관련 이력을 확인해 주세요.";
+    if (purpose === "assignment" && dates.length && dates.every(value => iso(value) && !affects(value))) continue;
+    if(!validSnapshot||!validLinked||codes.size>1||!dates.length||new Set(dates).size!==1||dates.some(value=>!iso(value)))return unknown ?? "해당 직원의 승인·계산 보관 이력이 누락·손상되었거나 직원·근무일 정보가 서로 다릅니다. 예약을 변경하지 않았습니다. 실적 관리에서 보관 이력을 먼저 확인해 주세요.";
+    const conflict = dates.find(value => iso(value) && affects(value));
+    if (conflict) return purpose === "assignment"
+      ? `${conflict}에 이미 승인된 실적 또는 계산된 수당이 있어 이 날짜의 배정을 바꿀 수 없습니다. 실적 관리에서 해당 근무일을 확인하세요.`
+      : "해당 재입사 기간에 승인·계산 이력이 있어 예약을 변경하거나 취소할 수 없습니다. 실적 관리에서 관련 이력을 확인해 주세요.";
   }
   return undefined;
 };

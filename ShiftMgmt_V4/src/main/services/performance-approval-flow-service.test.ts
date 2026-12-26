@@ -362,6 +362,20 @@ describe("performance-approval-flow-service", () => {
     expect(getStoredPerformanceFileDetail(detail.id)?.directoryType).toBe("approved"); expect(existsSync(detail.filePath)).toBe(true);
   });
 
+  it("품의 잠금은 실제 확인 경로를 안내하고 원본과 정산 기록을 유지한다", async () => {
+    const {fixture,detail} = await prepareApprovedReturn();
+    getSqliteDatabase()!.prepare("UPDATE allowance_calculations SET status='proposal-approved' WHERE file_id=?").run(detail.id);
+    const before = returnFinancial(), bytes = readFileSync(detail.filePath);
+    const result = await returnApprovedPerformanceFileToPending({fileId:detail.id,reason:"승인된 품의 보호 확인"},testAdminSession,{userDataPath:fixture.userDataPath});
+    expect(result).toMatchObject({ok:false,errorCode:"PERFORMANCE_RETURN_TO_PENDING_BLOCKED"});
+    if (result.ok) throw new Error("승인된 품의를 되돌렸습니다.");
+    expect(result.message).toContain("품의·문서 출력");
+    expect(result.message).not.toContain("승인을 취소");
+    expect(returnFinancial()).toEqual(before);
+    expect(readFileSync(detail.filePath)).toEqual(bytes);
+    expect(getStoredPerformanceFileDetail(detail.id)?.directoryType).toBe("approved");
+  });
+
   it.each(["ABORT", "ROLLBACK"])("W-07: failed wage replacement (%s) restores financial records and physical source", async failure => {
     const { fixture, detail } = await prepareApprovedReturn(); const before = returnFinancial();
     const db = getSqliteDatabase()!;

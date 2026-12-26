@@ -61,7 +61,7 @@ export function compareDistribution(
   if (roster.parsedScheduleId && roster.parsedScheduleId !== schedule.id) {
     report.notice = "회신에 연결된 배포본과 실적 계산에 사용한 근무표가 다릅니다. 승인 전에 근무 시간과 근무표 버전을 확인하세요.";
   }
-  report.rows = compareDistributionRows(schedule, roster, file.entries, employees);
+  report.rows = compareDistributionRows(schedule, roster, file.entries, employees, file.templateVariant);
   return report;
 }
 

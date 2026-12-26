@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { listStoredEmployees, resetEmployeeStorageForTest } from "./employee-storage-service";
+import { listStoredEmployees, resetEmployeeStorageForTest, saveStoredEmployee } from "./employee-storage-service";
+import { assignmentEndAfter, isAssignmentOnDate, lastAssignmentDay } from "../../shared/domain/employee-employment";
 import {
   closeStoredEmployeeAssignment,
   closeStoredEmployeeWageRate,
@@ -393,6 +394,268 @@ describe("employee-history-service", () => {
       firstEmployee!.id
     ]);
     expect(reordered.map((assignment) => assignment.sortOrder)).toEqual([0, 1]);
+  });
+});
+
+describe("배정 효력일과 기간별 정원", () => {
+  const today = "2026-12-31", tomorrow = "2027-01-01";
+  const actor = {userId: "qa", loginId: "qa", displayName: "검수", role: "admin" as const};
+  const person = (code: string) => listStoredEmployees().find(e => e.employeeCode === code)!;
+  const original = () => person("EMP-001");
+  const add = (employeeCode: string, hireDate = "2024-01-01", shiftGroup?: string) => saveStoredEmployee({
+    employeeCode, name: "연습" + employeeCode, employmentType: "정규", status: "active", hireDate,
+    siteId: shiftGroup ? siteId : undefined, shiftGroup
+  });
+  const move = (employeeId: string, startDate: string, shiftGroup = "A조") =>
+    saveStoredEmployeeAssignment({employeeId, siteId, shiftGroup, startDate});
+  const limit = (n: number) => saveStoredShiftPattern({
+    ...listStoredShiftPatterns(siteId)[0], teamCapacities: [{teamLabel: "A조", maxHeadcount: n}]
+  });
+  const close = (employeeId: string, endDate: string) =>
+    closeStoredEmployeeAssignment({assignmentId: listStoredEmployeeAssignments(employeeId)[0].id, endDate});
+  const snapshot = () => ["employees","employee_site_assignments","access_logs"].map(table =>
+    getSqliteDatabase()!.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all());
+  let siteId: string;
+  beforeEach(() => {
+    vi.useFakeTimers({toFake: ["Date"]});
+    vi.setSystemTime(new Date("2026-12-31T14:59:59Z"));
+    initializeSqliteStorage({dbPath: path.resolve("artifacts", "tests", "assignment-windows.sqlite")});
+    siteId = original().currentSiteId!;
+  });
+  afterEach(() => {vi.useRealTimers(); resetEmployeeStorageForTest(); resetSqliteStorageForTest();});
+
+  const reservation = (id: string, startDate = tomorrow, group = "B조") => {
+    const next = move(id, startDate, group);
+    const prev = listStoredEmployeeAssignments(id).find(r=>r.endDate === startDate);
+    const request = (action: "move"|"cancel"|"dates", date = startDate, mode?: "join"|"gap", shiftGroup = "C조") => ({
+      employeeId:id, siteId, shiftGroup:next.shiftGroup, startDate:date,
+      revision:{
+        assignmentId:next.id,expectedStartDate:startDate,
+        ...(mode && prev ? {previous:{id:prev.id,siteId:prev.siteId,shiftGroup:prev.shiftGroup,startDate:prev.startDate,mode}} : {}),
+        ...(action === "dates" ? {} : {reservation:action === "cancel" ? {action} : {action,siteId,shiftGroup}})
+      }
+    });
+    return {next,prev,request};
+  };
+
+  it.each(["join","gap"] as const)("예약 연기 시 빈 기간을 명시적으로 정하고 저장한다 · %s", mode => {
+    const id = original().id, {request,prev} = reservation(id);
+    const late = "2027-01-05", before = snapshot();
+    expect(()=>saveStoredEmployeeAssignment(request("dates",late),actor)).toThrow(/미배정/);
+    expect(snapshot()).toEqual(before);
+    const req = request("dates",late,mode);
+    saveStoredEmployeeAssignment(req,actor);
+    const rows = listStoredEmployeeAssignments(id);
+    expect(rows.find(r=>r.id===prev!.id)?.endDate).toBe(mode==="join" ? late : tomorrow);
+    for (const day of ["01","02","03","04","05"]) {
+      const dayRows = rows.filter(r=>isAssignmentOnDate(r,"2027-01-"+day));
+      expect(dayRows.map(r=>r.shiftGroup)).toEqual(day==="05" ? ["B조"] : mode==="join" ? ["A조"] : []);
+    }
+    expect(()=>saveStoredEmployeeAssignment(req,actor)).toThrow("다시 조회");
+  });
+
+  it("예약 변경은 같은 날 다른 조로 옮기고 기존 기록을 확인하며 취소는 원래 조를 복원한다", () => {
+    expect(listStoredShiftPatterns(siteId)[0].teamSettings.some(t=>t.teamLabel === "C조" && t.isActive)).toBe(true);
+    const id = original().id, {request,prev,next} = reservation(id);
+    const before = snapshot();
+    expect(()=>saveStoredEmployeeAssignment(request("move",tomorrow,undefined,"없는조"),actor)).toThrow(/조/);
+    expect(()=>saveStoredEmployeeAssignment(request("cancel",tomorrow,"join"))).toThrow("권한");
+    expect(snapshot()).toEqual(before);
+    const changed = saveStoredEmployeeAssignment(request("move"),actor);
+    expect(changed).toMatchObject({id:next.id,shiftGroup:"C조",startDate:tomorrow});
+    expect(()=>saveStoredEmployeeAssignment(request("cancel",tomorrow,"join"),actor)).toThrow("다시 조회");
+    const cancel = {...request("cancel",tomorrow,"join"),shiftGroup:"C조"};
+    saveStoredEmployeeAssignment(cancel,actor);
+    expect(listStoredEmployeeAssignments(id)).toEqual([{...prev,status:"active",endDate:undefined}]);
+    expect(()=>saveStoredEmployeeAssignment(cancel,actor)).toThrow("다시 조회");
+    expect(getSqliteDatabase()!.prepare("SELECT action_label FROM access_logs WHERE action_label LIKE '배정 예약 %' ORDER BY rowid").all())
+      .toEqual([{action_label:"배정 예약 변경"},{action_label:"배정 예약 취소"}]);
+  });
+
+  it("예약 변경·취소는 정원, 오래된 이전 배정, 기록 실패와 서울 기준 당일 시작을 보호한다", () => {
+    const id=original().id, {request}=reservation(id);
+    limit(1);
+    move(add("후임").id,tomorrow);
+    const before=snapshot();
+    expect(()=>saveStoredEmployeeAssignment(request("cancel",tomorrow,"join"),actor)).toThrow(/정원/);
+    expect(()=>saveStoredEmployeeAssignment(request("dates","2027-01-04","join"),actor)).toThrow(/정원/);
+    expect(()=>saveStoredEmployeeAssignment(request("move",tomorrow,undefined,"A조"),actor)).toThrow(/정원/);
+    const stale=request("cancel",tomorrow,"gap");
+    stale.revision.previous!.id = "stale";
+    expect(()=>saveStoredEmployeeAssignment(stale,actor)).toThrow("다시 조회");
+    expect(snapshot()).toEqual(before);
+    const db=getSqliteDatabase()!;
+    db.exec("CREATE TEMP TRIGGER reject_cancel BEFORE INSERT ON access_logs BEGIN SELECT RAISE(ABORT, 'log failure'); END");
+    expect(()=>saveStoredEmployeeAssignment(request("cancel",tomorrow,"gap"),actor)).toThrow("log failure");
+    db.exec("DROP TRIGGER reject_cancel");
+    expect(snapshot()).toEqual(before);
+    vi.setSystemTime(new Date("2026-12-31T15:00:00Z"));
+    for (const op of ["move","cancel"] as const) expect(()=>saveStoredEmployeeAssignment(request(op,tomorrow,op==="cancel"?"gap":undefined),actor)).toThrow(/시작/);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("예약을 앞당기면 연결된 이전 조의 종료일로 겹침을 다시 판단한다", () => {
+    const id=original().id;
+    const {request}=reservation(id,"2027-01-05");
+    saveStoredEmployeeAssignment(request("dates",tomorrow,"join"),actor);
+    const [next,prev]=listStoredEmployeeAssignments(id);
+    expect([prev.endDate,next.startDate]).toEqual([tomorrow,tomorrow]);
+    expect(original().currentShiftGroup).toBe("A조");
+    expect(original().nextAssignmentStartDate).toBe(tomorrow);
+  });
+
+  it("예약 취소 시 미배정을 선택하면 앞선 근무를 늘리지 않고 다음 예약도 유지한다", () => {
+    const id=original().id, {request,prev}=reservation(id);
+    const later=move(id,"2027-01-08","C조");
+    const cancel=request("cancel",tomorrow,"gap");
+    saveStoredEmployeeAssignment({...cancel,revision:{...cancel.revision,expectedEndDate:later.startDate,endDate:later.startDate}},actor);
+    expect(listStoredEmployeeAssignments(id)).toEqual([later,prev]);
+    const first=reservation(add("첫예약").id);
+    saveStoredEmployeeAssignment(first.request("cancel"),actor);
+    expect(listStoredEmployeeAssignments(first.next.employeeId)).toEqual([]);
+  });
+
+  it("이동 전까지 원래 조에서만 조회·순서 변경, 서울 자정부터 새 조에서만 조회", () => {
+    const id = original().id, second = add("동료", today, "A조");
+    const transfer = move(id, tomorrow, "B조");
+    const rows = listStoredEmployeeAssignments(id);
+    const current = rows.find(a => isAssignmentOnDate(a, today))!;
+    expect(current).toMatchObject({shiftGroup: "A조", status: "ended", endDate: tomorrow});
+    expect(original()).toMatchObject({currentShiftGroup: "A조", nextAssignmentStartDate: tomorrow});
+    expect(reorderStoredEmployeeAssignment({assignmentId: current.id, direction: "down"}).map(a => a.employeeId))
+      .toEqual([second.id, id]);
+    expect(() => reorderStoredEmployeeAssignment({assignmentId: transfer.id, direction: "up"})).toThrow("현재 배정");
+    vi.setSystemTime(new Date("2026-12-31T15:00:00Z"));
+    expect(original().currentShiftGroup).toBe("B조");
+    expect(original().nextAssignmentStartDate).toBeUndefined();
+    expect(rows.filter(a => isAssignmentOnDate(a, tomorrow))).toEqual([transfer]);
+    expect(() => reorderStoredEmployeeAssignment({assignmentId: current.id, direction: "up"})).toThrow("현재 배정");
+  });
+
+  it("예정자는 현재 근무지 조회에서 제외하고 실제 시작일에 포함", () => {
+    const id = add("대기").id;
+    move(id, tomorrow, "B조");
+    expect(person("대기").currentSiteId).toBeUndefined();
+    expect(person("대기").nextAssignmentStartDate).toBe(tomorrow);
+    expect(listStoredEmployees({siteId}).some(e => e.id === id)).toBe(false);
+    vi.setSystemTime(new Date("2026-12-31T15:00:00Z"));
+    expect(listStoredEmployees({siteId}).some(e => e.id === id)).toBe(true);
+    expect(person("대기").currentShiftGroup).toBe("B조");
+  });
+
+  it("마지막 날 신규 배정과 신규 인력 동시 등록은 거절하고 바로 다음 날은 허용", () => {
+    limit(1);
+    const id = original().id, next = add("후임");
+    close(id, tomorrow);
+    const before = snapshot();
+    expect(() => move(next.id, today, "a")).toThrow(/A조 정원.*2026-12-31.*김현우.*EMP-001/);
+    expect(() => add("신규", today, "A조")).toThrow(/정원.*EMP-001/);
+    expect(snapshot()).toEqual(before);
+    move(next.id, tomorrow);
+    expect(original().currentSiteId).toBe(siteId);
+    expect(person("후임").currentSiteId).toBeUndefined();
+    vi.setSystemTime(new Date("2026-12-31T15:00:00Z"));
+    expect(original().currentSiteId).toBeUndefined();
+    expect(person("후임").currentSiteId).toBe(siteId);
+  });
+
+  it("과거의 하루짜리 배정과 맞닿는 수정은 허용하고, 양쪽에서 하루씩 겹치는 수정은 거절", () => {
+    limit(1);
+    const id = original().id;
+    const first = close(id, "2026-09-29");
+    const mid = add("중간", "2026-09-30", "A조");
+    close(mid.id, "2026-10-01");
+    const next = add("후임");
+    move(next.id, "2026-10-01");
+    const change = (row: typeof first, startDate: string, endDate?: string) =>
+      saveStoredEmployeeAssignment({employeeId: row.employeeId, siteId, shiftGroup: row.shiftGroup, startDate,
+        revision: {assignmentId: row.id, expectedStartDate: row.startDate, expectedEndDate: row.endDate, endDate}}, actor);
+    const updated = change(first, first.startDate, "2026-09-30");
+    const before = snapshot();
+    expect(() => change(updated, first.startDate, "2026-10-01")).toThrow(/정원.*2026-09-30.*중간/);
+    expect(() => change(listStoredEmployeeAssignments(next.id)[0], "2026-09-30")).toThrow(/정원.*2026-09-30.*중간/);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("시작일에는 비어 있어도 이후 예약이 차면 거절하고, 같은 날 교체 인원을 중복 집계하지 않음", () => {
+    limit(2);
+    close(original().id, tomorrow);
+    add("교체", tomorrow, "A조");
+    const later = add("예약").id;
+    move(later, "2027-02-10");
+    const id = add("충돌").id;
+    expect(() => move(id, today)).toThrow(/정원.*2027-02-10.*교체.*예약/);
+    expect(listStoredEmployeeAssignments(id)).toHaveLength(0);
+  });
+
+  it("정원 변경일에 처음 발생하는 초과를 찾아내고 이후 무제한 버전도 반영", () => {
+    const pattern = limit(2);
+    const version = (effectiveFrom: string, maxHeadcount?: number) => saveStoredShiftPattern({
+      ...pattern, id: undefined, name: effectiveFrom, effectiveFrom,
+      teamCapacities: [{teamLabel: "A조", maxHeadcount}]
+    });
+    version("2027-02-01", 1);
+    version("2027-03-01");
+    const id = add("새배정").id;
+    expect(() => move(id, today)).toThrow(/정원.*2027-02-01.*EMP-001/);
+    expect(move(id, "2027-03-01").startDate).toBe("2027-03-01");
+  });
+});
+
+describe("배정 기간 정정", () => {
+  const actor = {userId:"qa",loginId:"qa",displayName:"검수",role:"admin" as const};
+  let employeeId:string, siteId:string;
+  const input = (startDate:string) => ({employeeId,siteId,shiftGroup:"A조",startDate});
+  const history = () => listStoredEmployeeAssignments(employeeId);
+  const revise = (startDate:string, row=history()[0], endDate?:string) => ({
+    ...input(startDate),revision:{assignmentId:row.id,expectedStartDate:row.startDate,expectedEndDate:row.endDate,endDate}
+  });
+  beforeEach(() => {
+    initializeSqliteStorage({dbPath:path.resolve("artifacts","tests","assignment-corrections.sqlite")});
+    siteId = listStoredSites()[0].id;
+    employeeId = saveStoredEmployee({employeeCode:"QA-129",name:"연습직원",employmentType:"정규",status:"active",hireDate:"2024-01-01"}).id;
+    saveStoredEmployeeAssignment(input("2026-09-01"));
+  });
+  afterEach(() => {resetEmployeeStorageForTest(); resetSqliteStorageForTest();});
+
+  it("역전·같은 날 재배정·잘못된 날짜·입사 전·권한 없는 수정 차단",()=>{
+    const before=history();
+    for (const start of ["2026-08-15","2026-09-01","2026-09-31"]) {
+      expect(()=>saveStoredEmployeeAssignment(input(start))).toThrow();
+    }
+    expect(()=>saveStoredEmployeeAssignment(revise("2026-08-15"))).toThrow("권한");
+    expect(()=>saveStoredEmployeeAssignment(revise("2023-01-01"),actor)).toThrow("재직기간");
+    expect(()=>saveStoredEmployeeAssignment({...revise("2026-08-15"),siteId:"other"},actor)).toThrow("다시 조회");
+    expect(()=>closeStoredEmployeeAssignment({assignmentId:before[0].id,endDate:before[0].startDate})).toThrow();
+    expect(history()).toEqual(before);
+  });
+
+  it("동일 이력과 조 순서 유지, 전후 감사 기록, 중복 저장 방지, 기록 실패 시 롤백",()=>{
+    const before=history()[0], request=revise("2026-08-15");
+    saveStoredEmployeeAssignment(request,actor);
+    expect(history()).toEqual([{...before,startDate:"2026-08-15"}]);
+    expect(()=>saveStoredEmployeeAssignment(request,actor)).toThrow("다시 조회");
+    const db=getSqliteDatabase()!;
+    expect(db.prepare("SELECT login_id,details FROM access_logs WHERE action_label='배정 기간 수정'").all())
+      .toEqual([{login_id:"qa",details:expect.stringContaining("2026-09-01 ~ 계속 → 2026-08-15 ~ 계속")}]);
+    db.exec("CREATE TEMP TRIGGER reject_log BEFORE INSERT ON access_logs BEGIN SELECT RAISE(ABORT, 'log failure'); END");
+    expect(()=>saveStoredEmployeeAssignment(revise("2026-08-10"),actor)).toThrow("log failure");
+    expect(history()).toEqual([{...before,startDate:"2026-08-15"}]);
+  });
+
+  it("종료된 이력과 진행 중인 이력의 기간 중복을 양방향으로 막고 맞닿는 하루 배정을 보존",()=>{
+    saveStoredEmployeeAssignment(input("2026-10-01"));
+    const [current,old]=history();
+    expect(()=>saveStoredEmployeeAssignment(revise("2026-09-30",current),actor)).toThrow("겹칩니다");
+    expect(()=>saveStoredEmployeeAssignment(revise("2026-09-01",old,"2026-10-02"),actor)).toThrow("겹칩니다");
+    expect(()=>saveStoredEmployeeAssignment(revise("2026-09-01",old,"2026-08-20"),actor)).toThrow("마지막 근무일");
+    saveStoredEmployeeAssignment(revise("2026-09-30",old,"2026-10-01"),actor);
+    expect(lastAssignmentDay(history()[1].endDate!)).toBe("2026-09-30");
+    closeStoredEmployeeAssignment({assignmentId:current.id,endDate:assignmentEndAfter("2026-10-01")});
+    expect(()=>saveStoredEmployeeAssignment(input("2026-10-01"))).toThrow("겹칩니다");
+    expect(saveStoredEmployeeAssignment(input("2026-10-02")).status).toBe("active");
+    expect(assignmentEndAfter("2024-02-29")).toBe("2024-03-01");
+    expect(lastAssignmentDay("2027-01-01")).toBe("2026-12-31");
   });
 });
 
