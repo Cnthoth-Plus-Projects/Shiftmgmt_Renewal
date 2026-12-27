@@ -465,6 +465,7 @@ export interface PerformanceFileDetail extends PerformanceFileMetadataRecord {
 }
 
 export interface WorkConfirmation {
+  noPaymentCode?: string;
   key: string;
   /** Older backups identify a confirmation by its original timestamp. */
   confirmationId?: string;

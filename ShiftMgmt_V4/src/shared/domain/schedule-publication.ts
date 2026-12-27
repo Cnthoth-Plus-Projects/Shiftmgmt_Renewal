@@ -122,41 +122,47 @@ export function checkRoster(schedule: MonthlyScheduleRecord, pattern: ShiftPatte
     if (previous > startMinute(s)) flag("overlap",s.workDate+" "+(s.employeeName||s.employeeCode)+" · 앞 근무와 시간이 겹칩니다.",true);
     end.set(s.employeeCode,Math.max(previous,endMinute(s)));
   }
-  checkMonthBoundary(schedule,valid,adjacent,rules.minimumRestMinutes ?? defaultScheduleRuleWarningSettings.minimumRestMinutes,flag);
+  checkOtherRosters(schedule,valid,adjacent,rules.minimumRestMinutes ?? defaultScheduleRuleWarningSettings.minimumRestMinutes,flag);
   for (const w of buildScheduleRuleWarnings(valid,rules).warnings)
     flag("hours",w.dates[0]+" "+(w.employeeName || w.employeeCode)+" · "+w.message);
   return Array.from(checks.values());
 }
 
 // Compare actual shifts (including covers and extras), never two historical shifts with each other.
-function checkMonthBoundary(schedule:MonthlyScheduleRecord, shifts:Shift[], neighbors:MonthlyScheduleRecord[],
+function checkOtherRosters(schedule:MonthlyScheduleRecord, shifts:Shift[], neighbors:MonthlyScheduleRecord[],
   minimumRest:number, flag:(key:CheckKey,detail:string,blocked?:boolean)=>void) {
-  const first = new Map<string,Shift>(), last = new Map<string,Shift>();
+  const workers = new Map<string,Array<{shift:Shift;start:number;end:number}>>();
   for (const shift of shifts) {
-    const code = shift.employeeCode;
-    if (!first.has(code)) first.set(code,shift); // Sorted by start above.
-    if (!last.has(code) || endMinute(last.get(code)!)<endMinute(shift)) last.set(code,shift);
+    const rows = workers.get(shift.employeeCode) ?? [];
+    rows.push({shift,start:startMinute(shift),end:endMinute(shift)});
+    workers.set(shift.employeeCode,rows);
   }
   for (const neighbor of neighbors) {
-    if (neighbor.scheduleMonth===schedule.scheduleMonth || !neighbor.items.some(i=>first.has(i.employeeCode || i.employeeId))) continue;
-    const previous = neighbor.scheduleMonth < schedule.scheduleMonth;
-    const site = neighbor.siteName ?? "인접 월";
+    if (neighbor.siteId===schedule.siteId && neighbor.scheduleMonth===schedule.scheduleMonth) continue;
+    if (!neighbor.items.some(i=>workers.has(i.employeeCode || i.employeeId))) continue;
+    const site = neighbor.siteName ?? neighbor.siteId;
     let others:Shift[];
     try { others = materialize(planFor(neighbor)); }
     catch {
-      flag("hours",neighbor.scheduleMonth+" "+site+"의 대체·추가 근무를 읽지 못했습니다. 월 경계의 근무시간을 확인하세요.");
+      flag("hours",neighbor.scheduleMonth+" "+site+"의 대체·추가 근무를 읽지 못했습니다. 해당 근무표의 근무시간을 확인하세요.");
       continue;
     }
     for (const outside of others) {
-      const inside=(previous ? first : last).get(outside.employeeCode);
-      if (!inside || !work(outside) || outside.startTime===outside.endTime) continue;
-      const [earlier,later]=previous ? [outside,inside] : [inside,outside];
-      const gap=startMinute(later)-endMinute(earlier);
-      if (gap>=minimumRest) continue;
-      const line=(inside.employeeName || inside.employeeCode)+" · "+earlier.workDate+" "+earlier.startTime+"~"+earlier.endTime+
-        " / "+later.workDate+" "+later.startTime+"~"+later.endTime+" ("+neighbor.scheduleMonth+" "+site+")";
-      if (gap<0) flag("overlap",line+" · "+(-gap)+"분 겹칩니다. 두 달의 근무표를 확인하세요.",true);
-      else flag("hours",line+" · 휴식 "+gap+"분으로 설정한 최소 "+minimumRest+"분보다 짧습니다.");
+      const rows=workers.get(outside.employeeCode);
+      if (!rows || !work(outside) || outside.startTime===outside.endTime) continue;
+      const start=startMinute(outside), end=endMinute(outside);
+      for (const row of rows) {
+        if (row.start>=end+minimumRest) break; // Current shifts are sorted by start.
+        if (row.end+minimumRest<=start) continue;
+        const gap=Math.max(row.start,start)-Math.min(row.end,end);
+        if (gap>=minimumRest) continue;
+        const label=(place:string,s:Shift)=>place+" "+s.workDate+" "+s.startTime+"~"+s.endTime;
+        const pair=[label(schedule.siteName ?? schedule.siteId,row.shift),label(site,outside)];
+        if (start<row.start) pair.reverse();
+        const line=(row.shift.employeeName || outside.employeeCode)+" · "+pair.join(" / ");
+        if (gap<0) flag("overlap",line+" · "+(-gap)+"분 겹칩니다. 두 근무표의 배정을 확인하세요.",true);
+        else flag("hours",line+" · 휴식 "+gap+"분으로 설정한 최소 "+minimumRest+"분보다 짧습니다.");
+      }
     }
   }
 }

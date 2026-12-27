@@ -52,7 +52,7 @@ export const listStoredSchedulePlanExports = (scheduleId?: string): SchedulePlan
     SELECT *
     FROM schedule_plan_exports
     ${scheduleId ? "WHERE schedule_id = ?" : ""}
-    ORDER BY exported_at DESC
+    ORDER BY exported_at DESC, published_at DESC, rowid DESC
   `).all(...(scheduleId ? [scheduleId] : [])) as unknown as SchedulePlanExportRow[];
 
   return rows.map(toSchedulePlanExportRecord);
@@ -83,8 +83,8 @@ export const saveStoredSchedulePlanExport = (
       update_count,
       publish_status,
       published_path,
-      exported_at, output_sha256
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      exported_at, output_sha256, published_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     input.scheduleId,
@@ -98,7 +98,7 @@ export const saveStoredSchedulePlanExport = (
     input.updateCount,
     input.publishStatus ?? "draft",
     input.publishedPath ?? null,
-    input.exportedAt, input.outputSha256 ?? null
+    input.exportedAt, input.outputSha256 ?? null, input.publishedAt ?? null
   );
 
   return listStoredSchedulePlanExports(input.scheduleId).find((item) => item.id === id) as SchedulePlanExportRecord;
@@ -114,12 +114,24 @@ export const markStoredSchedulePlanExportPublished = (input: {
     throw new Error("SQLite storage is not initialized.");
   }
 
+  const previous = database.prepare("SELECT * FROM schedule_plan_exports WHERE id = ?")
+    .get(input.exportId) as unknown as SchedulePlanExportRow | undefined;
+  if (!previous) return null;
+  const publishedAt = new Date().toISOString();
+  // A repost creates another file. Keep the original publication and its time intact.
+  if (previous.publish_status === "published" || previous.published_path) {
+    return saveStoredSchedulePlanExport({
+      ...toSchedulePlanExportRecord(previous),
+      publishStatus: "published", publishedPath: input.publishedPath, publishedAt
+    });
+  }
+
   database.prepare(`
     UPDATE schedule_plan_exports
     SET publish_status = 'published',
         published_path = ?, published_at = ?
     WHERE id = ?
-  `).run(input.publishedPath, new Date().toISOString(), input.exportId);
+  `).run(input.publishedPath, publishedAt, input.exportId);
 
   return (
     listStoredSchedulePlanExports().find((item) => item.id === input.exportId) ?? null

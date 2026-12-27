@@ -183,6 +183,44 @@ describe("allowance-proposal-approval-service", () => {
     resetPreparedReturnedScheduleRoot(testRoot);
   });
 
+  it("이번 달 대상 없음은 권한과 현재 자료를 검증하고 취소 및 새 회신 시 재확인하며 결재 원본을 보존한다", async()=>{
+    const {fixture,calculatedIds}=await prepareApprovedAllowanceProposalFixture();
+    const userDataPath=fixture.userDataPath;
+    expect((await approveAllowanceProposal({calculationIds:calculatedIds,outputFormat:"xlsx"},testAdminSession,{userDataPath})).ok).toBe(true);
+    const history=listAllowanceProposalApprovalHistory();
+    const month="2026-04";
+    const read=()=>getMonthCloseCheck(month,userDataPath);
+    const first=(await read()).missingPerformance![0];
+    expect(first?.reviewKey).toBeTruthy();
+    const request={month,key:first.reviewKey!,noPayment:true};
+    const confirm=()=>confirmWorkWarning(request,testAdminSession,userDataPath);
+    const operator={...testAdminSession,role:"operator" as const};
+    expect((await confirmWorkWarning(request,operator,userDataPath)).ok).toBe(false);
+    expect((await confirmWorkWarning({...request,month:"2026-05"},testAdminSession,userDataPath)).ok).toBe(false);
+    const result=await confirm();
+    if(!result.ok) throw Error(result.message);
+    expect(result.data.noPaymentCode).toBe(first.code);
+    expect((await read()).confirmedNoPayment).toContain(request.key);
+    expect((await read()).missingPerformance?.some(r=>r.code===first.code)).toBe(false);
+    expect((await confirm()).ok).toBe(false);
+    const undo={...request,confirmationId:result.data.confirmationId};
+    expect(cancelWorkConfirmation(undo,operator).ok).toBe(false);
+    expect(cancelWorkConfirmation(undo,testAdminSession).ok).toBe(true);
+    expect((await read()).missingPerformance?.find(r=>r.code===first.code)?.reviewKey).toBe(request.key);
+    expect((await confirm()).ok).toBe(true);
+    expect(cancelWorkConfirmation(undo,testAdminSession).ok).toBe(false);
+    const db=getSqliteDatabase()!;
+    db.prepare("UPDATE performance_files SET schedule_month=?,site_name=?").run(month,"다른 근무지");
+    expect((await read()).confirmedNoPayment).toContain(request.key);
+    db.prepare("UPDATE performance_files SET site_name=?").run(fixture.siteName);
+    const reopened=await read();
+    const updated=reopened.missingPerformance?.find(r=>r.code===first.code);
+    expect(updated?.recheck).toBe(true);
+    expect(updated?.reviewKey).not.toBe(request.key);
+    expect((await confirm()).ok).toBe(false);
+    expect(listAllowanceProposalApprovalHistory()).toEqual(history);
+  });
+
   it("급여 대조는 결재한 인원과 금액을 그대로 출력하고 자료가 바뀌면 출력을 막는다", async () => {
     const { fixture, calculatedIds } = await prepareApprovedAllowanceProposalFixture();
     expect((await approveAllowanceProposal({calculationIds:calculatedIds,outputFormat:"xlsx"},

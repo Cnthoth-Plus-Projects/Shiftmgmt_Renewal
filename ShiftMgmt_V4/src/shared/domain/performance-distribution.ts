@@ -34,7 +34,7 @@ export interface DistributionComparison {
   fileName: string;
   month: string;
   site: string;
-  baseline?: { name: string; exportedAt: string; legacy: boolean; published: boolean };
+  baseline?: { scheduleId?: string; name: string; exportedAt: string; legacy: boolean; published: boolean };
   notice?: string;
   rows: DistributionRow[];
 }

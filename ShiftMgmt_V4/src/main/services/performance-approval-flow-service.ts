@@ -457,6 +457,12 @@ export const approvePerformanceFile = async (
       scheduleMonth:detail.scheduleMonth,siteName:detail.siteName,scheduleKey:detail.scheduleKey}))
       return buildApprovalBlockedResult("확인한 회신이 다시 변경됐습니다. 수정본을 다시 읽고 비교한 뒤 승인하세요.");
     const freshEntry = current.entries.find(candidate => candidate.id === entry.id);
+    const source = current.intakeReview?.roster;
+    if (source && (entry.section === "legal-holiday" || entry.section === "substitute") &&
+      (!source.parsedScheduleId || (detail.intakeReview?.roster?.parsedScheduleId &&
+        detail.intakeReview.roster.parsedScheduleId !== source.parsedScheduleId))) {
+      return buildApprovalBlockedResult("회신 원본 근무표가 달라졌거나 확인되지 않습니다. 실적 관리에서 다시 조회하고 배포본 비교를 확인해 주세요.");
+    }
     if (freshEntry && isNonPayablePerformanceEntry(freshEntry)) {
       return buildApprovalBlockedResult(buildNonPayablePerformanceMessage(freshEntry));
     }

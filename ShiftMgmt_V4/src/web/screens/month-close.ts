@@ -1,3 +1,4 @@
+import { payChangeDetail } from "./pay-change-detail";
 import { closeStages, comparisonRule, payChangeLine, pendingPayLine } from "../../shared/domain/month-close-progress";
 import { mountPayroll, mountHistory } from "./close-tools";
 import type { CloseReturn, CloseToolState } from "./workflow-guide";
@@ -114,7 +115,7 @@ export class MonthCloseDialog {
       const focused=items.findIndex(r=>r.contains(document.activeElement));
       cursor=((focused>=0?focused:cursor)+offset+items.length)%items.length;
       const row=items[cursor];
-      const parent=row.closest<HTMLDetailsElement>(".close-check-site");if(parent)parent.open=true;
+      const parent=row.closest<HTMLDetailsElement>("details");if(parent)parent.open=true;
       for(const item of items) item.classList.toggle("close-current",item===row);
       row.querySelector<HTMLElement>("[data-work-toggle],button:not(:disabled)")?.focus({preventScroll:true});
       row.scrollIntoView({block:"nearest"});
@@ -201,14 +202,16 @@ export class MonthCloseDialog {
       next.disabled=true;progress.textContent="";cursor=-1;
       if (historyOpen) {
         const cancelledCount = records.filter(entry=>entry.cancelled).length;
-        summary.replaceChildren(node("p",month.value+" 정상 근무 확인 이력 · 총 "+records.length+
+        summary.replaceChildren(node("p",month.value+" 근무 및 지급 대상 확인 이력 · 총 "+records.length+
           "건 중 취소 "+cancelledCount+"건. 확인을 취소하거나 실적을 수정해도 이전 기록은 남습니다.","close-check-summary"));
         list.replaceChildren();
-        if (!records.length) list.append(node("p","아직 확인한 근무가 없습니다. 점검 목록에서 근무시간 경고의 ‘조치하기’를 누르세요."));
+        if (!records.length) list.append(node("p","확인한 항목이 없습니다. 점검 목록에서 ‘이번 달 대상 없음’ 또는 근무시간 경고의 ‘조치하기’를 누르세요."));
         for (const entry of records) {
           const item=node("div","","close-check-step");
           const text=node("div");
           text.append(node("strong",confirmationLine(entry)),node("p",entry.label+" · "+entry.guide));
+          if (entry.noPaymentCode && !entry.cancelled && !snapshot.confirmedNoPayment?.includes(entry.key))
+            text.append(node("p","자료가 바뀌어 이 확인은 현재 점검에 적용되지 않습니다."));
           addCancellation(text,entry,canPerformAction(role,"allowance-approval"),saved=>{
             if (this.modal.isCurrent(token) && saved.months.includes(month.value)) void load(saved.key);
           },month.value);
@@ -220,13 +223,17 @@ export class MonthCloseDialog {
       }
       const remaining = sites.filter(site => site.issues.length > 0);
       const unresolved=sites.reduce((n,s)=>n+s.issues.length,notices.length);
-      progress.textContent="근무지 "+(sites.length-remaining.length)+"/"+sites.length+"곳 점검 완료 · 남은 문제 "+unresolved+"건";
-      next.disabled=!unresolved;
+      const absent=snapshot.missingPerformance ?? [];
+      progress.textContent=[
+        "근무지 "+(sites.length-remaining.length)+"/"+sites.length+"곳 점검 완료",
+        unresolved || !absent.length ? "남은 문제 "+unresolved+"건" : "",
+        absent.length ? "실적 미확인 "+absent.length+"명" : "",
+        snapshot.confirmedNoPayment?.length ? "대상 없음 확인 "+snapshot.confirmedNoPayment.length+"명" : ""
+      ].filter(Boolean).join(" · ");
       const total = sites.reduce((sum,site) => sum + site.amount,0);
       const finalized = sites.reduce((sum,site) => sum + site.finalizedAmount,0);
-      const absent=snapshot.missingPerformance ?? [];
       const ready = sites.length > 0 && !remaining.length && !notices.length && !absent.length;
-      const title = !sites.length && !notices.length ? "점검할 자료가 없습니다" : ready ? "확인할 항목이 없습니다"
+      const title = !sites.length && !notices.length && !absent.length ? "점검할 자료가 없습니다" : ready ? "확인할 항목이 없습니다"
         : [remaining.length ? "근무지 " + remaining.length + "곳 확인 필요" : "",
           notices.length ? "별도 확인 " + notices.length + "건" : "",
           absent.length ? "전월 품의자 중 실적 미확인 "+absent.length+"명" : ""].filter(Boolean).join(" · ");
@@ -245,13 +252,33 @@ export class MonthCloseDialog {
         const panel=node("details","","close-print-checks");
         panel.open=true;
         panel.append(node("summary","지난달에 품의했지만 이번 달 실적이 없는 직원 "+absent.length+"명"),
-          node("p","전체 근무지에서 확인했습니다. ‘실적 확인’을 누르고 ‘조회’한 뒤 회신 엑셀과 비교하세요. 이번 달 수당 대상 근무가 없었다면 추가 작업은 필요 없습니다."));
+          node("p","전체 근무지에서 확인했습니다. ‘실적 확인’을 누르고 ‘조회’한 뒤 회신 엑셀과 비교하세요. 수당을 지급할 근무가 없었다면 ‘이번 달 대상 없음’을 누르세요. 확인 이력에서 취소할 수 있습니다."));
         for (const item of absent) {
           const row=node("div","","close-check-step");
-          row.append(node("span",item.name+" ("+item.code+") · "+item.previousMonth+" 품의 "+item.amount.toLocaleString("ko-KR")+"원"),
-            guideButton("실적 확인",()=>{
+          row.dataset.issue=JSON.stringify(["missing-performance",month.value,item.code]);
+          row.addEventListener("focusin",()=>{cursor=rows().indexOf(row);});
+          const description=node("div");
+          if (item.recheck) description.append(node("strong","자료가 바뀌었습니다. 다시 확인해 주세요. "));
+          description.append(node("span",item.name+" ("+item.code+") · "+item.previousMonth+" 품의 "+item.amount.toLocaleString("ko-KR")+"원"));
+          row.append(description,guideButton("실적 확인",()=>{
               if (this.modal.isCurrent(token)) depart({menu:"performance-intake",month:month.value,employeeCode:item.code},row);
             }));
+          if (item.reviewKey) {
+            row.dataset.reviewKey=item.reviewKey;
+            const atMonth=month.value;
+            addConfirmationButton(row,{reviewKey:item.reviewKey},canPerformAction(role,"allowance-approval"),entry=>{
+              if (!this.modal.isCurrent(token) || !snapshot || month.value!==atMonth || snapshot.month!==atMonth) return;
+              const index=rows().indexOf(row);
+              snapshot.missingPerformance=absent.filter(r=>r.reviewKey!==entry.key);
+              (snapshot.confirmedNoPayment??=[]).push(entry.key);
+              (snapshot.reviewHistory??=[]).unshift(entry);
+              render();
+              feedback.hidden=false;
+              feedback.textContent=item.name+"님의 지급 대상 없음 확인을 저장했습니다. ‘확인 이력 보기’에서 취소할 수 있습니다.";
+              if (rows().length) { cursor=Math.max(0,Math.min(index,rows().length-1)); move(0); }
+              else history.focus();
+            },atMonth,true);
+          }
           panel.append(row);
         }
         list.append(panel);
@@ -293,6 +320,7 @@ export class MonthCloseDialog {
             const desc=node("div");
             desc.append(node("span",payChangeLine(change)));
             for (const item of change.pending ?? []) desc.append(node("p",pendingPayLine(item)+" · 비교 금액에서 제외"));
+            desc.append(payChangeDetail(change,snapshot.payChangeDetails?.find(d=>d.code===change.code && d.month===change.month)));
             row.append(desc,guideButton("수당 내역 확인",()=>{
               if (!this.modal.isCurrent(token)) return;
               depart({menu:"allowance-calc",month:month.value,employeeCode:change.code,status:"all"},row);
@@ -322,6 +350,7 @@ export class MonthCloseDialog {
         list.append(card);
       }
       linkWorkSteps(list);
+      next.disabled=rows().length===0;
       list.scrollTop = 0;
     };
     const load = async (cancelledKey?: string) => {
@@ -374,8 +403,8 @@ export class MonthCloseDialog {
         if (cancelledKey) {
           const restored = Array.from(list.querySelectorAll<HTMLElement>("[data-review-key]"))
             .find(row => row.dataset.reviewKey === cancelledKey);
-          feedback.textContent = restored ? "확인을 취소했습니다. 아래 근무시간을 다시 확인하세요." :
-            "확인을 취소했습니다. 이 달의 현재 실적에는 같은 경고가 없습니다.";
+          feedback.textContent = restored ? "확인을 취소했습니다. 아래 항목을 다시 확인하세요." :
+            "확인을 취소했습니다. 이번 달에 다시 확인할 같은 항목은 없습니다.";
           feedback.hidden = false;
           const card = restored?.closest("details");
           if (card) card.open = true;

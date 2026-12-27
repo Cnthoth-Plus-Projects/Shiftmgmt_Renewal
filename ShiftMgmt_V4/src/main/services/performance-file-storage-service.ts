@@ -376,7 +376,7 @@ function validRoster(value: ReturnedRoster | null | undefined) {
 }
 
 // 구판은 이 열이 비어 있다. 인식하지 못하는 형식은 다음 대기 조회 때 원본을 다시 읽는다.
-function readIntakeReview(raw: unknown): PerformanceFileDetail["intakeReview"] {
+export function readIntakeReview(raw: unknown): PerformanceFileDetail["intakeReview"] {
   if (typeof raw !== "string") return;
   try {
     const review = JSON.parse(raw);

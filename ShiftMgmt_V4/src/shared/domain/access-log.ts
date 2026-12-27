@@ -68,6 +68,8 @@ export const accessLogActionLabels = {
   "performance-correction": "회신 수정 요청 처리",
   "work-warning-confirm": "정상 근무 확인",
   "work-warning-cancel": "정상 근무 확인 취소",
+  "no-payment-confirm": "지급 대상 없음 확인",
+  "no-payment-cancel": "지급 대상 없음 확인 취소",
   "allowance-reject": "수당 반려",
   "allowance-early-payout": "선지급 지정",
   "allowance-export": "품의 출력",

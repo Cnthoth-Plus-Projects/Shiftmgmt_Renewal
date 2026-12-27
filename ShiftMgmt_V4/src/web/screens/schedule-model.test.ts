@@ -1,3 +1,4 @@
+import { scheduleDifferences,receiptLabel } from "./schedule-receipts";
 import { describe, expect, it } from "vitest";
 import type {
   EmployeeRecord,
@@ -497,6 +498,12 @@ describe("schedule-model", () => {
       expect(history[0].status).toBe("생성 완료");
 
       const filtered = filterScheduleHistory(history, { keyword: "여의도" });
+      const posted=joinSchedulePlanExports(["표.xlsx","표_dup01.xlsx"].map((file,i)=>({
+        ...exportsList[0],id:"exp-"+i,publishStatus:"published" as const,
+        publishedAt:"2026-05-02T10:0"+i+":00Z",publishedPath:"C:\\배포\\"+file
+      })),schedules,sites);
+      expect(filterScheduleHistory(posted,{}).map(row=>row.publishedFileName)).toEqual(["표_dup01.xlsx","표.xlsx"]);
+      expect(filterScheduleHistory(posted,{keyword:"dup01"}).map(row=>row.exportId)).toEqual(["exp-1"]);
       expect(filtered).toHaveLength(1);
     });
   });
@@ -561,4 +568,29 @@ describe("Sol regression: complete roster and saved presentation", () => {
 it("sorts history by month and newest export with invalid dates last", () => {
   const rows = [{ exportId: "old", scheduleMonth: "2026-05", exportedAt: "2026-05-01" }, { exportId: "invalid", scheduleMonth: "2026-05", exportedAt: "잘못된 날짜" }, { exportId: "june", scheduleMonth: "2026-06", exportedAt: "2026-01-01" }, { exportId: "latest", scheduleMonth: "2026-05", exportedAt: "2026-05-02" }].map(row => ({ ...row, siteId: "s", publishStatus: "draft", siteName: "시험", fileName: "표.xlsx", generatedBy: "시험" })) as Parameters<typeof filterScheduleHistory>[0];
   expect(filterScheduleHistory(rows, {}).map(r => r.exportId)).toEqual(["june", "latest", "old", "invalid"]);
+});
+
+it("최신 근무표 차이는 같은 근무지·월에서만 찾고 시간·휴게·추가근무 변경을 직원과 날짜별로 비교한다",()=>{
+  const first:MonthlyScheduleRecord={id:"one",siteId:"here",scheduleMonth:"2026-12",generatedAt:"2026-12-01T00:00:00Z",patternId:"p",generatedBy:"tester",
+    items:[{id:"1",employeeId:"e",employeeCode:"E",employeeName:"직원",teamLabel:"A조",workDate:"2026-12-10",dutyCode:"D",startTime:"09:00",endTime:"18:00",breakMinutes:60}]};
+  const later={...first,id:"two",generatedAt:"2026-12-02T00:00:00Z"};
+  const other={...first,id:"other",siteId:"there",generatedAt:"2026-12-03T00:00:00Z"};
+  expect(scheduleDifferences(first.id,[other,later,first])).toMatchObject({latest:{id:"two"},changes:[]});
+  expect(scheduleDifferences("unknown",[later,first])).toBeUndefined();
+  const latest={...later,items:[{...later.items[0],breakMinutes:75}],simulation:{history:[],covers:[],extras:[{date:"2026-12-10",worker:"E",start:"19:00",end:"21:00"}]}};
+  const changed=scheduleDifferences(first.id,[latest,first,other])!.changes;
+  expect(changed).toHaveLength(1);
+  expect(changed[0].before).toContain("휴게 60분");
+  expect(changed[0].after).toContain("휴게 75분");
+  expect(changed[0].after).toContain("연장 19:00");
+});
+it("회신 파일명으로 이력을 찾으며 다른 버전과 미확정은 접수 건수에 포함하지 않는다",()=>{
+  const receipt={fileId:"id",fileName:"직원 회신.xlsx",receivedAt:"",entries:3,scope:"approved" as const,source:"matched" as const};
+  const receipts=[receipt,{...receipt,source:"other" as const},{...receipt,source:"unknown" as const}];
+  expect(receiptLabel(receipts)).toBe("승인 1건");
+  expect(receiptLabel(receipts.slice(1))).toBe("원본 확인");
+  const exp={scheduleId:"s",siteName:"지점",scheduleMonth:"2026-11",outputFileName:"원본.xlsx",receipts} as SchedulePlanExportRecord;
+  const rows=joinSchedulePlanExports([{...exp,id:"1"},{...exp,id:"2"}],[],[]);
+  expect(rows[0].exportCount).toBe(2);
+  expect(filterScheduleHistory(rows,{keyword:"직원 회신"})).toHaveLength(2);
 });

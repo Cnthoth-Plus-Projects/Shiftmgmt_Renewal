@@ -24,6 +24,7 @@ export function validateCloseEvidence(key: string, value: string) {
       data.every(v => typeof v === "string" && hashPattern.test(v))) return;
   } else if (key.startsWith(workPrefix) && data && typeof data.key === "string" &&
     hashPattern.test(data.key) &&
+    (data.noPaymentCode === undefined || (nonempty(data.noPaymentCode) && data.months?.length === 1)) &&
     (data.confirmationId === undefined || (typeof data.confirmationId === "string" &&
       /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(data.confirmationId))) &&
     Array.isArray(data.months) && data.months.length >= 1 && data.months.length <= 2 &&
@@ -63,6 +64,11 @@ export function documentHashes(record: AllowanceDocumentExportRecord) {
     if (binding === documentBinding(record)) return hashes;
   } catch { /* A damaged binding cannot be treated as a legacy print. */ }
   return null;
+}
+
+// A no-payment note belongs to this person and these exact prior payments and returns.
+export function noPaymentReviewKey(month:string, personId:string, code:string, prior:string[], replies:string[]) {
+  return digest(["no-payment-v1",month,personId,code,prior.sort(),replies.sort()]);
 }
 
 export function saveWorkConfirmation(value: WorkConfirmation) {

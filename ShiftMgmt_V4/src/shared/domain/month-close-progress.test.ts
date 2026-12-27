@@ -1,3 +1,4 @@
+import { explainPayChanges } from "./pay-change-detail";
 import { it,expect } from "vitest";
 import type { AllowanceCalculationResultRecord } from "./allowance-service";
 import type { MonthCloseSite } from "./month-close";
@@ -54,4 +55,28 @@ it("separates complete absence from a received zero, a return at another site, p
   expect(check([prior],[],[{...people[0],status:"retired",retireDate:"2027-01-01"}])).toEqual([]);
   expect(check([prior],[],[{...people[0],status:"leave"}])).toEqual([]);
   expect(check([prior],[],[{...people[0],status:"retired",retireDate:"2027-01-09"}])).toHaveLength(1);
+});
+
+it("keeps approved dates, sites, split rates and early payout visible without changing the reviewed totals",()=>{
+  const detail=(id:string,amount:number,month:string,rate:number,siteName:string,status="approved")=>{
+    const item=row(id,amount,month,status);
+    item.siteName=siteName;
+    item.hourlyRate=rate;
+    item.workType="holiday";
+    item.snapshot.breakdown={totalWorkMinutes:120} as typeof item.snapshot.breakdown;
+    return item;
+  };
+  const old=detail("base",200000,"2026-12",10000,"서쪽","proposal-approved");
+  const advance=detail("advance",50000,"2027-01",10000,"동쪽","proposal-approved");
+  advance.earlyPayoutDate="2027-01-25";
+  const now=detail("now",60000,"2027-01",12000,"서쪽");
+  now.workDate="2027-01-26";
+  now.workType="overtime";
+  const rows=[old,now,now,advance,detail("ignored",999999,"2027-01",20000,"북쪽","pending"),row("bad",50000,"2027-01","rejected")];
+  const changes=payChanges(rows,[now]);
+  const [result]=explainPayChanges(rows,changes);
+  expect(changes[0]).toMatchObject({previous:200000,current:110000});
+  expect(result.previous).toMatchObject([{date:"2026-12-01",minutes:120,amount:200000}]);
+  expect(result.current).toMatchObject([{site:"동쪽",early:"2027-01-25",rate:10000,type:"holiday",amount:50000},
+    {date:"2027-01-26",site:"서쪽",rate:12000,type:"overtime",amount:60000}]);
 });

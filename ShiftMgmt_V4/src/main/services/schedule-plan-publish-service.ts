@@ -49,16 +49,17 @@ function reviewPublication(exportId: string, directory: string,
   const saved = schedules.find(s=>s.id===file.scheduleId && s.scheduleMonth===month);
   if (!saved) throw new Error("저장한 근무표를 찾지 못했습니다. 저장본을 다시 선택하세요.");
   const pattern = listStoredShiftPatterns(saved.siteId).find(p=>p.id===saved.patternId);
-  // A re-published older roster supersedes newer drafts. The old schema only recorded export time.
+  // Compare the last publication for each other site, never an unissued draft.
+  // For this site's neighboring months keep the saved roster as a fallback.
   const published = new Map<string,string>();
   for (const entry of history) {
-    if (entry.publishStatus !== "published" || (entry.scheduleMonth !== from && entry.scheduleMonth !== to)) continue;
+    if (entry.publishStatus !== "published" || entry.scheduleMonth < from || entry.scheduleMonth > to) continue;
     const at = entry.publishedAt ?? entry.exportedAt;
     if ((published.get(entry.scheduleId) ?? "") < at) published.set(entry.scheduleId,at);
   }
   const adjacent = new Map<string,typeof saved>();
   for (const candidate of schedules) {
-    if (candidate.scheduleMonth === month || (candidate.siteId !== saved.siteId && !published.has(candidate.id))) continue;
+    if (candidate.siteId === saved.siteId ? candidate.scheduleMonth === month : !published.has(candidate.id)) continue;
     const key = candidate.scheduleMonth + "/" + candidate.siteId;
     const current = adjacent.get(key);
     if (!current || (published.get(candidate.id) ?? "") > (published.get(current.id) ?? "")) adjacent.set(key,candidate);

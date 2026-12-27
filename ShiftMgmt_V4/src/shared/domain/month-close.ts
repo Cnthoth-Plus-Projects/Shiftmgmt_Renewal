@@ -31,6 +31,9 @@ export interface MonthCloseSite {
   scheduled: boolean;
   exported: boolean;
   published: boolean;
+  otherVersionPublished?: boolean;
+  // No comparison data is available for some older approved records.
+  currentReturn?: "matched" | "other" | "unknown";
   returned: boolean;
   pending: number;
   rejected: number;
@@ -55,11 +58,13 @@ export interface MonthCloseSite {
 }
 
 export interface MonthCloseCheck {
+  payChangeDetails?: import("./pay-change-detail").PayChangeDetail[];
   month: string;
   checkedAt: string;
   sites: MonthCloseSite[];
   outstandingPeople?:number;
-  missingPerformance?: Array<{code:string; name:string; previousMonth:string; amount:number}>;
+  missingPerformance?: Array<{code:string; name:string; previousMonth:string; amount:number; reviewKey?:string; recheck?:boolean}>;
+  confirmedNoPayment?: string[];
   notices: CloseIssue[];
   reviewHistory?: WorkConfirmation[];
 }

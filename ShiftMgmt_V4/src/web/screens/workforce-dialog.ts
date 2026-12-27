@@ -200,7 +200,8 @@ export class WorkforceDialog {
     const token = this.captureToken();
     this.focusTimer = setTimeout(() => {
       this.focusTimer = null;
-      if (!this.isCurrent(token)) return;
+      // Fast responses may already have restored the user's place before this timer runs.
+      if (!this.isCurrent(token) || modalBox.contains(document.activeElement)) return;
       if (initialFocusSelector) {
         const target = modalBox.querySelector<HTMLElement>(initialFocusSelector);
         if (target && typeof target.focus === "function") {

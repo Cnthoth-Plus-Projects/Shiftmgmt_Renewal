@@ -98,7 +98,7 @@ export class ScheduleView {
         </div>
       `;
     } else {
-      const totalCount = historyData.length;
+      const totalCount = new Set(historyData.map(row => JSON.stringify([row.scheduleId, row.outputPath, row.exportedAt]))).size;
       const publishedCount = historyData.filter((h) => h.status === "게시 완료").length;
       const draftCount = historyData.filter((h) => h.status === "생성 완료").length;
 
@@ -106,7 +106,7 @@ export class ScheduleView {
         <div class="schedule-kpi-card" id="kpi-history-total">
           <div class="schedule-kpi-text">
             <div class="schedule-kpi-lbl">전체 생성 이력</div>
-            <div class="schedule-kpi-sub">조회된 엑셀 생성 목록</div>
+            <div class="schedule-kpi-sub">같은 파일을 다시 게시해도 1건</div>
           </div>
           <div class="schedule-kpi-val">${totalCount}건</div>
         </div>

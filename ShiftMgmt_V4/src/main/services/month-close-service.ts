@@ -1,3 +1,4 @@
+import { explainPayChanges } from "../../shared/domain/pay-change-detail";
 import { payReview, missingPerformance } from "../../shared/domain/month-close-progress";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -23,7 +24,8 @@ import { listAllowanceProposalApprovalHistory } from "./allowance-proposal-appro
 import { findStoredAllowanceDocumentExport, listStoredAllowanceDocumentExports } from "./allowance-document-export-history-service";
 import { inspectOvertimeMonth } from "./overtime-overlap-service";
 import { inspectAllowanceFile } from "./allowance-file-check";
-import { archiveWorkConfirmation, documentHashes, saveWorkConfirmation, workConfirmationHistory, workConfirmations } from "./close-evidence";
+import { getSqliteDatabase } from "./sqlite-storage-service";
+import { noPaymentReviewKey, archiveWorkConfirmation, documentHashes, saveWorkConfirmation, workConfirmationHistory, workConfirmations } from "./close-evidence";
 import type { AuthSession } from "../../shared/domain/model";
 import { canPerformAction } from "../../shared/domain/authorization";
 import type { WorkConfirmation } from "../../shared/domain/performance-file";
@@ -200,6 +202,8 @@ export async function checkCloseDocuments(
 
 function summarize(site: MonthCloseSite) {
   if (!site.scheduled) issue(site, "schedule", "근무표 없음", "근무지와 월을 고르고 근무표를 생성하세요. 해당 월에 운영한 근무지인지 먼저 확인하세요.");
+  else if (site.otherVersionPublished) issue(site, "schedule", "최근 게시본과 저장본 다름",
+    "최근 게시한 파일과 마지막으로 저장한 근무표가 다릅니다. 근무표 배포 이력에서 현장에 보낸 파일을 확인하세요. 저장본이 초안이면 다시 보내지 않아도 됩니다.");
   else if (!site.exported) issue(site, "schedule", "근무표 미출력", "생성한 근무표를 확인한 뒤 엑셀로 출력해 현장에 전달하세요.");
   else if (!site.published && !site.returned) issue(site, "schedule", "배포 확인", "엑셀 출력 이력만 있습니다. 근무표를 현장에 전달했는지 확인하세요.");
   if (site.exported && !site.returned) issue(site, "performance", "회신 미접수", "현장에서 받은 엑셀을 승인대기 폴더에 넣고 실적 관리에서 조회하세요.");
@@ -226,6 +230,20 @@ export async function confirmWorkWarning(input: unknown, session: AuthSession, u
   if (typeof month!=="string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ||
     typeof key!=="string" || !/^[a-f0-9]{64}$/.test(key)) return fail("근무월과 확인할 항목을 다시 선택하세요.");
   try {
+    if ((input as {noPayment?:unknown}).noPayment === true) {
+      const report = await getMonthCloseCheck(month,userDataPath);
+      const item = report.missingPerformance?.find(row=>row.reviewKey===key);
+      if (!item || workConfirmations(month).has(key)) {
+        return fail("회신이나 확인 기록이 달라졌습니다. 다시 점검해 해당 직원의 실적을 확인하세요.");
+      }
+      const entry: WorkConfirmation = {
+        key,confirmationId:randomUUID(),months:[month],noPaymentCode:item.code,
+        label:month+" 지급 대상 없음",guide:item.name+" ("+item.code+") · "+item.previousMonth+" 품의 "+item.amount.toLocaleString("ko-KR")+"원",
+        reviewerId:session.userId,reviewer:session.displayName || session.loginId,confirmedAt:new Date().toISOString()
+      };
+      saveWorkConfirmation(entry);
+      return {ok:true as const,data:entry};
+    }
     const pending = await listPerformanceOverview({scheduleMonth:month},
       getStoredAppSettingsSnapshot({userDataPath}),"stored-only");
     const latest = listLatestPerformanceApprovalsByLogicalKey();
@@ -307,15 +325,31 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
     }
     site.scheduled = true;
   }
+  const posted = new Map<MonthCloseSite, typeof history[number]>();
   for (const record of history) {
     const site = siteFor(record.siteName);
+    const last = posted.get(site);
+    if (record.publishStatus === "published" && (!last ||
+      (record.publishedAt ?? record.exportedAt) > (last.publishedAt ?? last.exportedAt))) posted.set(site,record);
     if (site.scheduleId && record.scheduleId !== site.scheduleId) continue;
     site.exported = true;
-    site.published ||= record.publishStatus === "published";
+  }
+  for (const [site, record] of posted) {
+    site.published = !site.scheduleId || record.scheduleId === site.scheduleId;
+    if (!site.published) site.otherVersionPublished = true;
   }
   for (const file of pending.distributionComparisons ?? []) {
     const site = siteFor(file.site);
     site.returned = true;
+    if (site.scheduleId) {
+      if (!file.baseline?.scheduleId || file.notice) site.currentReturn ??= "unknown";
+      else if (file.baseline.scheduleId === site.scheduleId) site.currentReturn = "matched";
+      else {
+        if (site.currentReturn !== "matched") site.currentReturn = "other";
+        issue(site, "performance", "회신 버전 확인",
+          file.fileName + " · 마지막 저장본과 다른 근무표로 작성한 회신입니다. 실적 관리에서 조회 후 ‘배포본 비교’로 현장에 보낸 원본을 확인하세요.");
+      }
+    }
     const checks = file.rows.filter(row => row.change === "missing" || row.duplicate || row.issue).length;
     if (file.notice || !file.baseline || checks) {
       issue(site, "performance", checks ? "배포본 대조 " + checks + "건" : "배포본 확인",
@@ -411,8 +445,44 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
   for (const match of inspectOvertimeMonth(month, calculations)) {
     issue(siteFor(match.site), match.settled ? "documents" : "review", match.label, match.guide);
   }
-  report.missingPerformance=missingPerformance(month,allCalculations,receivedCodes,employees);
+  const missing = missingPerformance(month,allCalculations,receivedCodes,employees);
+  report.missingPerformance=[];
+  if (missing.length) {
+    const files = getSqliteDatabase()?.prepare(
+      "SELECT id, site_name, received_at, file_size, modified_time_ms, duplicate_key FROM performance_files WHERE schedule_month=?"
+    ).all(month) ?? [];
+    const peopleByCode = new Map(employees.map(person=>[person.employeeCode.trim(),person]));
+    const previous = new Map<string,typeof allCalculations>();
+    for (const record of allCalculations) {
+      if (record.status!=="proposal-approved" || !record.workDate.startsWith(missing[0].previousMonth)) continue;
+      const code = record.employeeCode.trim();
+      const group = previous.get(code) ?? [];
+      group.push(record);
+      previous.set(code,group);
+    }
+    const sitesByCode = new Map<string,Set<string>>();
+    for (const schedule of schedules) for (const row of schedule.items) {
+      if (!row.employeeCode || !schedule.siteName) continue;
+      const code=row.employeeCode.trim(), names=sitesByCode.get(code) ?? new Set<string>();
+      names.add(schedule.siteName); sitesByCode.set(code,names);
+    }
+    const notes = [...confirmations.values()].filter(entry=>!!entry.noPaymentCode);
+    report.confirmedNoPayment=[];
+    for (const item of missing) {
+      const staff=peopleByCode.get(item.code)!;
+      const prior=previous.get(item.code) ?? [];
+      const names=sitesByCode.get(item.code) ?? new Set<string>();
+      for (const r of prior) names.add(r.siteName);
+      if (staff.currentSiteName) names.add(staff.currentSiteName);
+      const reviewKey=noPaymentReviewKey(month,staff.id,item.code,
+        prior.map(r=>JSON.stringify([r.id,r.siteName,r.workDate,r.snapshot.totalAllowanceAmount])),
+        files.filter(file=>names.has(String(file.site_name))).map(file=>JSON.stringify(file)));
+      if (confirmations.get(reviewKey)?.noPaymentCode===item.code) report.confirmedNoPayment.push(reviewKey);
+      else report.missingPerformance.push({...item,reviewKey,recheck:notes.some(entry=>entry.noPaymentCode===item.code)});
+    }
+  }
   const {changes} = payReview(allCalculations,calculations);
+  if (changes.length) report.payChangeDetails = explainPayChanges(allCalculations,changes);
   for (const item of calculations) {
     const site=siteFor(item.siteName);
     if (item.status==="pending" || item.status==="approved" || item.status==="rejected")

@@ -20,7 +20,7 @@ export type WorkflowTarget =
   | { menu: "proposal-export"; month?: string; proposalId?: string; fileNotice?: string; reprintFormat?: import("../../shared/domain/allowance-document").AllowanceDocumentExportFormat }
   | { menu: "operations"; setting: WorkflowFolderSetting; holiday?: never }
   | { menu: "operations"; holiday: HolidayImportTarget; setting?: never }
-  | { menu: "performance-intake"; month: string; approvedSource?: boolean; siteName?: string; employeeCode?: string; status?: "pending" | "rejected"; fromHome?: boolean; fromAllowance?: boolean; fromProposal?: boolean }
+  | { menu: "performance-intake"; month: string; approvedSource?: boolean; fromSchedule?: { fileId: string; fileName: string; scope: "pending" | "approved" }; siteName?: string; employeeCode?: string; status?: "pending" | "rejected"; fromHome?: boolean; fromAllowance?: boolean; fromProposal?: boolean }
   | { menu: "allowance-calc"; month: string; siteName?: string; employeeCode?: string; status: "all" | "pending" | "approved" | "rejected"; fromHome?: boolean };
 
 // Kept by the session's return button only. Never write the payroll file to app settings.

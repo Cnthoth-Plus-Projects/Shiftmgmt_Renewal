@@ -103,6 +103,11 @@ export class ScheduleScreen {
     });
     this.calendar = new ScheduleCalendar(this.container, { onSelectEmployee: key => { this.selectedRowKey = key; },onMoveMonth: delta=>this.moveCalendarMonth(delta) });
     this.history = new ScheduleHistory(this.container, {
+      schedules: () => this.storedSchedules,
+      onOpenReceipt: this.openWorkflow ? (row, receipt) => this.openWorkflow?.({
+        menu: "performance-intake", month: row.scheduleMonth, siteName: row.siteName,
+        fromSchedule: receipt && {fileId:receipt.fileId, fileName:receipt.fileName, scope:receipt.scope}
+      }) : undefined,
       onSelectHistoryRow: id => { this.selectedExportId = id; },
       onNavigateToStoredSchedule: (id, site, month) => { void this.navigateToStoredSchedule(id, site, month); },
     });
@@ -142,7 +147,7 @@ export class ScheduleScreen {
     this.loading = true; this.loadError = null; this.currentExportRecord = null; this.calendarPreviewData = null; this.updateView();
     try {
       if (!bridge) throw new Error("연결을 확인하고 다시 조회해 주세요.");
-      const [sites, patterns, people, schedules, exports] = await Promise.all([bridge.listSites(), bridge.listShiftPatterns(), bridge.listEmployees(), bridge.listMonthlySchedules(), bridge.listSchedulePlanExports()]);
+      const [sites, patterns, people, schedules, exports] = await Promise.all([bridge.listSites(), bridge.listShiftPatterns(), bridge.listEmployees(), bridge.listMonthlySchedules(), this.currentTab === "history" ? bridge.listSchedulePlanExports(undefined,"summary") : bridge.listSchedulePlanExports()]);
       if (!this.current(generation)) return;
       // Validate every required response before replacing any successful data.
       for (const result of [sites, patterns, people, schedules, exports]) {
@@ -340,7 +345,7 @@ export class ScheduleScreen {
     this.onTabChange?.(tab);
     if (!this.initialDataLoaded) { this.updateView(); if (!this.loading) void this.loadData(); return; }
     this.generationId++; this.loading = false;
-    if (tab === "calendar") void this.loadScheduleData(); else this.updateView();
+    if (tab === "calendar") void this.loadScheduleData(); else void this.loadData();
   }
   private async changeSite(id: string): Promise<void> { if (this.busy || this.selectedSiteId === id) return; this.selectedSiteId = id; await this.newTarget(); }
   private async changeYear(year: number): Promise<void> { if (this.busy || this.selectedYear === year) return; this.selectedYear = year; await this.newTarget(); }

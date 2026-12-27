@@ -1337,7 +1337,7 @@ export interface OperationsBridge {
     scheduleId: string, useNocCopy?: boolean
   ) => Promise<BridgeResult<SchedulePlanExportRecord | null>>;
   listSchedulePlanExports: (
-    scheduleId?: string
+    scheduleId?: string, returns?: "summary" | "comparison"
   ) => Promise<BridgeResult<SchedulePlanExportRecord[]>>;
   publishSchedulePlanExport: (
     exportId: string
@@ -1376,7 +1376,7 @@ export interface AllowanceBridge {
   recordCorrection: (input:import("../domain/performance-correction").CorrectionDecision) => Promise<BridgeResult<import("../domain/performance-correction").CorrectionView>>;
   getMonthCloseCheck: (month: string) => Promise<BridgeResult<import("../domain/month-close").MonthCloseCheck>>;
   inspectPrintedDocuments: (exportId: string) => Promise<BridgeResult<import("../domain/month-close").CloseIssue[]>>;
-  confirmWorkWarning: (input: {month:string;key:string}) => Promise<BridgeResult<import("../domain/performance-file").WorkConfirmation>>;
+  confirmWorkWarning: (input: {month:string;key:string;noPayment?:boolean}) => Promise<BridgeResult<import("../domain/performance-file").WorkConfirmation>>;
   cancelWorkConfirmation: (input: {month:string;key:string;confirmationId:string}) => Promise<BridgeResult<import("../domain/performance-file").WorkConfirmation>>;
   listCalculationHistory: () => Promise<BridgeResult<AllowanceCalculationResultRecord[]>>;
   setCalculationEarlyPayout: (

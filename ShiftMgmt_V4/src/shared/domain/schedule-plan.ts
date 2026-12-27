@@ -56,7 +56,18 @@ export interface SchedulePlanPreviewRecord {
   updates: SchedulePlanCellUpdate[];
 }
 
+export interface ScheduleReceipt {
+  fileId: string;
+  fileName: string;
+  scope: "approved" | "pending";
+  receivedAt: string;
+  entries: number;
+  source: "matched" | "legacy" | "other" | "unknown";
+  comparison?: import("./performance-distribution").DistributionComparison;
+}
+
 export interface SchedulePlanExportRecord {
+  receipts?: ScheduleReceipt[];
   id: string;
   scheduleId: string;
   scheduleMonth: string;

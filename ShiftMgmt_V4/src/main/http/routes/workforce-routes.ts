@@ -1,3 +1,4 @@
+import { scheduleExportReceipts } from "../../services/schedule-export-receipts";
 import { listStoredPatternPresets, saveStoredPatternPreset, deleteStoredPatternPreset } from "../../services/pattern-preset-storage-service";
 import type {
   EmployeeDeleteInput,
@@ -439,9 +440,13 @@ export const registerWorkforceRoutes = (
   });
 
   // 24. monthly-schedules:list-exports
-  registry.register("monthly-schedules:list-exports", (args) =>
-    createIpcSuccess(listStoredSchedulePlanExports(args[0] as string | undefined)),
-  );
+  registry.register("monthly-schedules:list-exports", (args) => {
+    const id=args[0] as string | undefined;
+    if (args[1]==="summary" || (args[1]==="comparison" && typeof id==="string" && id.length>0)) {
+      return createIpcSuccess(scheduleExportReceipts(id,args[1]==="comparison"));
+    }
+    return createIpcSuccess(listStoredSchedulePlanExports(id));
+  });
 
   // 25. monthly-schedules:publish-export
   registry.register("monthly-schedules:publish-export", async (args, context) => {

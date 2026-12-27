@@ -1,3 +1,4 @@
+import { payChangeDetail } from "./pay-change-detail";
 import { payChangeLine, pendingPayLine, comparisonRule } from "../../shared/domain/month-close-progress";
 import { payoutDates, payoutLabel, workMonthsOf } from "../../shared/domain/allowance-payout";
 import type { AllowanceBridge } from "../../shared/bridge/contracts";
@@ -471,6 +472,10 @@ export class AllowanceProposalManager {
         ],
       });
 
+      overlay.querySelectorAll<HTMLElement>(".proposal-changes > ul > li").forEach((item,index)=>{
+        const change=changes[index];
+        if (change) item.append(payChangeDetail(change, preview.payChangeDetails?.find(d=>d.code===change.code && d.month===change.month)));
+      });
       const workPanel = overlay.querySelector<HTMLElement>("#proposal-work-checks");
       if (workPanel && preview.workChecks) renderWorkChecks(workPanel,preview.workChecks,this.canConfirmWork);
       overlay.querySelector("#btn-prop-adjust")?.addEventListener("click", () => {

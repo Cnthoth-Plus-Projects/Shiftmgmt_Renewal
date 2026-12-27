@@ -70,6 +70,8 @@ import {
 } from "./document-layout-definition-service";
 import type { DocumentLayoutDefinition } from "../../shared/domain/document-layout";
 import { listStoredMonthlySchedules } from "./monthly-schedule-storage-service";
+import { listStoredSchedulePlanExports } from "./schedule-plan-export-history-service";
+import { resolveDistributionSource } from "./schedule-distribution-source";
 import { listStoredShiftPatterns } from "./shift-pattern-storage-service";
 import { listStoredSites } from "./site-storage-service";
 import { getStoredAppSettingEntry } from "./app-settings-storage-service";
@@ -149,6 +151,7 @@ interface ParsedWorkTime {
 interface ResolvedScheduleContext {
   schedule: MonthlyScheduleRecord | null;
   scheduleAlerts: PerformanceAlert[];
+  sourceError?: string;
 }
 
 interface RowParseContext {
@@ -184,7 +187,7 @@ export const getReturnCalendar = (month: string) => {
     .flatMap(calendar => calendar.items)
     .map(item => item.holidayDate)
     .filter(date => date.startsWith(month + "-")));
-  return { dates, key: "return-v3/" + month + "/" + [...dates].sort().join(",") };
+  return { dates, key: "return-v4/" + month + "/" + [...dates].sort().join(",") };
 };
 
 const readWorkbook = async (filePath: string) => {
@@ -819,9 +822,9 @@ const resolveHourlyRate = (
   };
 };
 
-const resolveScheduleContext = (scheduleMonth: string, rawSiteName: string): ResolvedScheduleContext => {
+const resolveScheduleContext = (scheduleMonth: string, rawSiteName: string, reference: string | undefined): ResolvedScheduleContext => {
   const normalizedSiteKey = normalizeLookupKey(rawSiteName);
-  const matchedSchedules = listStoredMonthlySchedules().filter(
+  const matchedSchedules = listStoredMonthlySchedules(undefined,{from:scheduleMonth,to:scheduleMonth}).filter(
     (schedule) =>
       schedule.scheduleMonth === scheduleMonth &&
       normalizeLookupKey(schedule.siteName) === normalizedSiteKey
@@ -839,22 +842,19 @@ const resolveScheduleContext = (scheduleMonth: string, rawSiteName: string): Res
     };
   }
 
-  const sortedSchedules = [...matchedSchedules].sort((left, right) =>
-    right.generatedAt.localeCompare(left.generatedAt)
-  );
-  const scheduleAlerts: PerformanceAlert[] = [];
+  const history = listStoredSchedulePlanExports();
+  const source = resolveDistributionSource(scheduleMonth,rawSiteName,reference,matchedSchedules,history);
+  if (source.schedule) return {schedule:source.schedule, scheduleAlerts:[]};
 
-  if (matchedSchedules.length > 1) {
-    scheduleAlerts.push({
-      severity: "warning",
-      message: `${scheduleMonth} ${rawSiteName} 월간 근무표 저장본이 ${matchedSchedules.length}건 있어 최신 생성본을 기준으로 파싱했습니다.`
-    });
+  // Older workbooks without a marker may predate the local export log.
+  const single = matchedSchedules.length === 1 ? matchedSchedules[0] : null;
+  if (reference === undefined && single && !history.some(item=>item.scheduleMonth===scheduleMonth &&
+      normalizeLookupKey(item.siteName)===normalizedSiteKey)) {
+    return {schedule:single,scheduleAlerts:[]};
   }
-
-  return {
-    schedule: sortedSchedules[0] ?? null,
-    scheduleAlerts
-  };
+  // A sole changed roster may still be shown for review. It is not an approval source.
+  const message = source.notice + " 근무표 배포 이력에서 원본을 확인하고 해당 엑셀로 다시 회신받아 조회하세요.";
+  return {schedule:single,sourceError:message,scheduleAlerts:[{severity:"error",message}]};
 };
 
 const resolveScheduleItem = (
@@ -1917,9 +1917,10 @@ const isScheduleDependentEntry = (entry: PerformanceEntryRecord) =>
 const markMissingScheduleRows = (
   entries: PerformanceEntryRecord[],
   scheduleMonth: string,
-  siteName: string
+  siteName: string,
+  sourceError?: string
 ) => {
-  const message = `${scheduleMonth} ${siteName} 월간 근무표 저장본이 없어 근무시간을 산출할 수 없습니다. 근무지 관리에서 해당 월 근무표를 생성/저장한 뒤 다시 실적을 추출하세요.`;
+  const message = sourceError ?? `${scheduleMonth} ${siteName} 월간 근무표 저장본이 없어 근무시간을 산출할 수 없습니다. 근무지 관리에서 해당 월 근무표를 생성/저장한 뒤 다시 실적을 추출하세요.`;
 
   return entries.map((entry) => {
     if (!isScheduleDependentEntry(entry)) {
@@ -2043,7 +2044,9 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
   if (input.folderMonth && input.folderMonth !== identity.scheduleMonth) {
     throw new Error(`폴더 근무월(${input.folderMonth})과 엑셀 본문 근무월(${identity.scheduleMonth})이 다릅니다. 엑셀의 근무월을 확인하고 해당 월 폴더에 넣어 주세요.`);
   }
-  const scheduleContext = resolveScheduleContext(identity.scheduleMonth, identity.siteName);
+  const marker = workbook.getWorksheet(SCHEDULE_LAYOUT_METADATA_SHEET_NAME)?.getCell("B1").value;
+  const reference = marker == null ? undefined : typeof marker === "string" ? marker : "invalid";
+  const scheduleContext = resolveScheduleContext(identity.scheduleMonth, identity.siteName, reference);
   const employeeResolvers = resolveEmployeeContexts();
   const resolvedSiteName = scheduleContext.schedule?.siteName ?? identity.siteName;
   const scheduleKey = `${identity.scheduleMonth}:${normalizeLookupKey(resolvedSiteName)}`;
@@ -2125,9 +2128,9 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
     });
   }
 
-  const retainedEntries = scheduleContext.schedule
+  const retainedEntries = scheduleContext.schedule && !scheduleContext.sourceError
     ? filteredEntries
-    : markMissingScheduleRows(filteredEntries, identity.scheduleMonth, resolvedSiteName);
+    : markMissingScheduleRows(filteredEntries, identity.scheduleMonth, resolvedSiteName, scheduleContext.sourceError);
 
   const entries = validateEmployeeTimeConflicts(retainedEntries);
 
@@ -2136,7 +2139,7 @@ export const parseReturnedSchedulePerformanceFile = async (input: {
       key: calendar.key, warnings, missingSubstitute: unmatched.size > 0,
       roster: {
         ...readReturnedRoster(worksheet, layout, sectionLayouts.substitute,
-          workbook.getWorksheet(SCHEDULE_LAYOUT_METADATA_SHEET_NAME)?.getCell("B1").value, scheduleContext.schedule?.id),
+          reference, scheduleContext.sourceError ? undefined : scheduleContext.schedule?.id),
         unreadOvertime
       }
     },

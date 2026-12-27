@@ -101,15 +101,15 @@ export function missingPerformance(month:string, records:AllowanceCalculationRes
 }
 
 export function closeStages(site: MonthCloseSite) {
-  const done = site.published || (site.exported && site.returned);
-  const received = site.returned;
+  const received = site.returned && (!site.currentReturn || site.currentReturn === "matched");
+  const done = site.published || (!site.otherVersionPublished && site.exported && received);
   const approved = received && !(site.pending || site.rejected || site.reapproval ||
     site.issues.some(i=>i.action==="performance"));
   const proposed = approved && !site.reviewPending && !site.reviewRejected && !site.awaitingProposal &&
     !site.issues.some(i=>i.action==="review" || i.action==="proposal" || i.action==="documents") && site.finalized>=site.approved;
   return [
-    {name:"배포",done,label:site.published?"게시 완료":done?"회신으로 확인":site.exported?"전달 확인":"출력 전"},
-    {name:"회신",done:received,label:received?"접수":"미접수"},
+    {name:"배포",done,label:site.published?"게시 완료":site.otherVersionPublished?"게시본과 다름":done?"회신으로 확인":site.exported?"전달 확인":"출력 전"},
+    {name:"회신",done:received,label:received?"접수":site.currentReturn==="other"?"다른 버전 회신":site.returned?"원본 확인":"미접수"},
     {name:"실적 승인",done:approved,label:approved && !site.approved?"대상 없음":site.approved+"건"+(approved?" 완료":" · 확인 전")},
     {name:"품의",done:proposed,label:proposed && !site.finalized?"대상 없음":site.finalized+"건"+(proposed?" 완료":" · 미완료")}
   ];

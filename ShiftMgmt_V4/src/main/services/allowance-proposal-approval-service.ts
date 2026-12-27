@@ -1,3 +1,4 @@
+import { explainPayChanges } from "../../shared/domain/pay-change-detail";
 import { payReview } from "../../shared/domain/month-close-progress";
 import { randomUUID } from "node:crypto";
 
@@ -114,9 +115,13 @@ export const previewAllowanceProposalApproval = (input: {
       };
     }
     const data = buildAllowanceProposalPreview(input);
-    const {changes,pending} = payReview(listApprovedAllowanceCalculationResults(),data.rows);
+    const approvedHistory = listApprovedAllowanceCalculationResults();
+    const {changes,pending} = payReview(approvedHistory,data.rows);
     if (pending.length) data.pendingPay = pending;
-    if (changes.length) data.payChanges = changes;
+    if (changes.length) {
+      data.payChanges = changes;
+      data.payChangeDetails = explainPayChanges(approvedHistory,changes);
+    }
     const latest = listLatestPerformanceApprovalsByLogicalKey();
     const entries = approvedWork(latest,data.workMonths ?? [data.workMonth]);
     const selected = calculations.flatMap(row => entries.get(row.snapshot.performanceApprovalId) ?? []);

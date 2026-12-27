@@ -32,7 +32,7 @@ function explain(row: DistributionRow) {
   }
 }
 
-function renderRow(row: DistributionRow, index: number) {
+function renderRow(row: DistributionRow, index: number, readOnly: boolean) {
   const flagged = row.duplicate || row.issue || row.change === "missing";
   const state = flagged ? "check" : row.change === "same" ? "same" : "changed";
   const label = row.change === "same" && flagged ? "확인 필요" : changeNames[row.change];
@@ -45,9 +45,9 @@ function renderRow(row: DistributionRow, index: number) {
     <td>${person(row.plan, "배정 없음")}</td>
     <td>${person(row.actual, row.change === "cancelled" ? "근무 안 함" : "확인 필요")}</td>
     <td><span class="dist-badge">${label}</span>${row.duplicate ? '<small>중복 의심</small>' : ""}${diff}</td>
-    <td>${changed(row) ? `<button type="button" class="perf-btn-secondary" data-resolve="${index}"
+    <td>${readOnly ? escapeHtml(explain(row)) : changed(row) ? `<button type="button" class="perf-btn-secondary" data-resolve="${index}"
       aria-expanded="false" aria-controls="dist-help-${index}">조치하기</button>` : ""}</td>
-    </tr>${changed(row) ? `<tr id="dist-help-${index}" class="dist-help" hidden><td colspan="5">
+    </tr>${!readOnly && changed(row) ? `<tr id="dist-help-${index}" class="dist-help" hidden><td colspan="5">
       <strong>${escapeHtml(row.date)} · ${escapeHtml(row.source)}</strong>
       <ol><li>아래 ‘회신 엑셀 열기’를 누르고 위에 적힌 칸을 찾으세요.</li>
       <li>${escapeHtml(explain(row))}</li>
@@ -66,7 +66,7 @@ export class DistributionDialog {
 
   close() { this.dialog.close(); }
 
-  show(files: DistributionComparison[], selectedId: string | undefined, actions: ComparisonActions) {
+  show(files: DistributionComparison[], selectedId: string | undefined, actions?: ComparisonActions) {
     if (!files.length) return;
     const content = document.createElement("div");
     content.className = "dist-compare";
@@ -102,14 +102,15 @@ export class DistributionDialog {
             <span>누락 확인 ${missing}건</span><span>중복 의심 ${duplicate}건</span></div>` : "");
       table.innerHTML = !baseline ? "" : visible.length ? `<table aria-label="배포 근무표와 회신 실적">
         <thead><tr><th>근무일 · 엑셀 위치</th><th>배포 근무표</th><th>회신 실적</th><th>비교 결과</th><th>확인 방법</th></tr></thead>
-        <tbody>${visible.map(renderRow).join("")}</tbody></table>`
+        <tbody>${visible.map((row,index) => renderRow(row,index,!actions)).join("")}</tbody></table>`
         : `<p class="dist-none">${only.checked ? "배포 근무표와 회신이 일치합니다." : "이 파일에는 비교할 근무가 없습니다."}</p>`;
+      if (!actions) summary.querySelector("#dist-intake")?.remove();
       table.scrollTop = 0;
     };
     content.addEventListener("click", e => {
       const button = (e.target as Element).closest("button");
       if (!button) return;
-      if (button.id === "dist-intake") { this.close(); actions.intake(); return; }
+      if (button.id === "dist-intake") { this.close(); actions?.intake(); return; }
       const target = button.getAttribute("aria-controls");
       if (!target) return;
       const help = content.querySelector<HTMLElement>("#" + target)!;
@@ -124,7 +125,7 @@ export class DistributionDialog {
     this.dialog.open({
       id: "perf-distribution", title: "배포 근무표와 회신 비교", width: "1080px", content,
       initialFocusSelector: "#dist-file",
-      buttons: [
+      buttons: !actions ? [{ id:"dist-close", label:"닫기", variant:"secondary", onClick:()=>this.close() }] : [
         { id: "dist-open", label: "회신 엑셀 열기", variant: "secondary", onClick: () => actions.openWorkbook(current().fileId) },
         { id: "dist-reread", label: "다시 읽고 비교", variant: "primary", onClick: () => {
           const id = current().fileId;

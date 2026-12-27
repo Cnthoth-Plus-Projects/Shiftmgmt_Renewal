@@ -58,6 +58,7 @@ export interface AllowanceProposalPreviewSiteSummary {
 }
 
 export interface AllowanceProposalPreview {
+  payChangeDetails?: import("./pay-change-detail").PayChangeDetail[];
   payChanges?: import("./month-close-progress").PayChange[];
   pendingPay?: import("./month-close-progress").PendingPay[];
   workChecks?: import("./performance-file").WorkCheck[];

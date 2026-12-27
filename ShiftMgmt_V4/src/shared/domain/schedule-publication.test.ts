@@ -7,6 +7,28 @@ const b = {...a,employeeId:"b",employeeCode:"B",employeeName:"나",dutyCode:"O",
 const people = [a,b].map(s=>({id:s.employeeId,name:s.employeeName,hireDate:"2026-01-01",status:"active"} as EmployeeRecord));
 const history = [a,b].map(s=>({employeeId:s.employeeId,siteId:"s",startDate:"2026-12-01",shiftGroup:s.employeeCode+"조",status:"active"} as EmployeeSiteAssignment));
 const pattern = {teamIndexes:[{teamLabel:"A조"},{teamLabel:"B조"}],teamCapacities:[{teamLabel:"A조",maxHeadcount:5}]} as ShiftPatternRecord;
+it("근무지를 옮긴 달 중간의 겹침과 휴식을 양방향으로 확인하고 같은 현장의 다른 버전은 제외한다",()=>{
+  const roster=(siteId:string,items:MonthlyScheduleItem[])=>({siteId,siteName:siteId,scheduleMonth:"2026-12",items} as MonthlyScheduleRecord);
+  const night={...a,workDate:"2026-12-15",endTime:"09:00"};
+  const day={...a,dutyCode:"D",workDate:"2026-12-16",startTime:"08:00",endTime:"17:00"};
+  const incoming=roster("s",[{...a,workDate:"2026-12-02"},day,{...a,workDate:"2026-12-29"}]);
+  const outgoing=roster("현장A",[night]);
+  const check=(left:MonthlyScheduleRecord,right:MonthlyScheduleRecord,minimumRestMinutes=60)=>
+    Object.fromEntries(checkRoster(left,pattern,people,history,[],{minimumRestMinutes},[right]).map(c=>[c.key,c]));
+  for(const [left,right] of [[incoming,outgoing],[outgoing,incoming]]) {
+    const result=check(left,right).overlap;
+    expect(result.blocked).toBe(true);
+    expect(result.details.join(" ")).toContain("현장A");
+    expect(result.details.join(" ")).toContain("60분");
+  }
+  expect(check(incoming,roster("s",[night])).overlap.blocked).toBe(false);
+  expect(check(incoming,roster("다른 현장",[{...night,endTime:"08:00"}]),0).overlap.blocked).toBe(false);
+  const prior=roster("다른 현장",[{...night,endTime:"07:00"}]);
+  expect(check(incoming,prior,61).hours.details.some(s=>s.includes("휴식 60분"))).toBe(true);
+  expect(check(incoming,prior,60).hours.details.some(s=>s.includes("휴식 60분"))).toBe(false);
+  expect(check(incoming,roster("다른 현장",[{...day,startTime:"11:00",endTime:"13:00"}])).overlap.details.join(" ")).toContain("120분");
+  expect(check(incoming,roster("다른 현장",[{...day,employeeId:"b",employeeCode:"B"}])).overlap.blocked).toBe(false);
+});
 function run(items:MonthlyScheduleItem[], employees=people, assignments=history, p=pattern, simulation?:MonthlyScheduleRecord["simulation"]) {
   const result=checkRoster({items,scheduleMonth:"2026-12",siteId:"s",simulation} as MonthlyScheduleRecord,p,employees,assignments,[],{});
   return Object.fromEntries(result.map(r=>[r.key,r]));

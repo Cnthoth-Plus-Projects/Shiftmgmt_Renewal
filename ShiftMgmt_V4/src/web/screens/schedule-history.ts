@@ -1,3 +1,6 @@
+import type { MonthlyScheduleRecord } from "../../shared/domain/model";
+import type { ScheduleReceipt } from "../../shared/domain/schedule-plan";
+import { receiptLabel, ScheduleReceipts } from "./schedule-receipts";
 import {
   measurePaginationBody,
   paginateGroupsForHeight,
@@ -6,12 +9,20 @@ import {
 } from "../pagination";
 import type { ScheduleHistoryRow } from "./schedule-model";
 
+const historyTime = (value: string) => {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toLocaleString("ko-KR", {hour12:false}) : "시각 미확인";
+};
+
 export interface ScheduleHistoryCallbacks {
+  schedules?: () => MonthlyScheduleRecord[];
+  onOpenReceipt?: (row:ScheduleHistoryRow, receipt?:ScheduleReceipt)=>void;
   onSelectHistoryRow: (exportId: string) => void;
   onNavigateToStoredSchedule: (scheduleId: string, siteId: string, scheduleMonth: string) => void;
 }
 
 export class ScheduleHistory {
+  private receipts = new ScheduleReceipts();
   private container: HTMLElement;
   private callbacks: ScheduleHistoryCallbacks;
   private historyList: ScheduleHistoryRow[] = [];
@@ -115,7 +126,7 @@ export class ScheduleHistory {
         lastMonth = row.scheduleMonth;
         tbodyHtml += `
           <tr class="schedule-group-row">
-            <td colspan="7">
+            <td colspan="8">
               <strong>${this.escape(row.scheduleMonth)}</strong> 생성 내역
             </td>
           </tr>
@@ -132,11 +143,12 @@ export class ScheduleHistory {
         <tr class="schedule-history-row ${isSelected ? "selected" : ""}" data-exportid="${this.escape(
         row.exportId,
       )}" tabindex="0" aria-selected="${isSelected}">
-          <td>${this.escape(row.exportedAt.slice(0, 16).replace("T", " "))}</td>
+          <td>${this.escape(historyTime(row.publishedAt ?? row.exportedAt))}</td>
           <td>${this.escape(row.siteName)}</td>
           <td>${this.escape(row.scheduleMonth)}</td>
-          <td class="text-left">${this.escape(row.fileName)}</td>
+          <td class="text-left">${this.escape(row.publishedFileName || row.fileName)}</td>
           <td>${statusBadge}</td>
+          <td class="schedule-receipt-count">${this.escape(receiptLabel(row.receipts))}</td>
           <td>${this.escape(row.generatedBy)}</td>
           <td>${row.employeeCount === undefined ? "—" : `${row.employeeCount}명`}</td>
         </tr>
@@ -148,11 +160,12 @@ export class ScheduleHistory {
         <table class="schedule-table" id="schedule-history-table">
           <thead>
             <tr>
-              <th>생성 일시</th>
+              <th>게시 / 생성 일시</th>
               <th>근무지</th>
               <th>대상 월</th>
               <th>엑셀 파일명</th>
               <th>게시 상태</th>
+              <th>회신</th>
               <th>생성자</th>
               <th>배정 인원</th>
             </tr>
@@ -275,13 +288,13 @@ export class ScheduleHistory {
 
     detailPane.innerHTML = `
       <div class="detail-header">
-        <div class="detail-title">${this.escape(item.fileName)}</div>
+        <div class="detail-title">${this.escape(item.publishedFileName || item.fileName)}</div>
         <div class="detail-sub">${this.escape(item.siteName)} · ${this.escape(item.scheduleMonth)}</div>
       </div>
       <div class="detail-content">
         <div class="history-detail-field">
           <div class="history-detail-lbl">생성 일시</div>
-          <div class="history-detail-val">${this.escape(item.exportedAt.replace("T", " "))}</div>
+          <div class="history-detail-val">${this.escape(historyTime(item.exportedAt))}</div>
         </div>
         <div class="history-detail-field">
           <div class="history-detail-lbl">근무표 생성자</div>
@@ -298,6 +311,10 @@ export class ScheduleHistory {
         <div class="history-detail-field">
           <div class="history-detail-lbl">엑셀 생성 파일 경로</div>
           <div class="history-detail-val">${this.escape(item.outputPath)}</div>
+        </div>
+        <div class="history-detail-field">
+          <div class="history-detail-lbl">게시 일시</div>
+          <div class="history-detail-val">${this.escape(item.publishedAt ? historyTime(item.publishedAt) : item.publishedPath ? "시각 미확인" : "미게시")}</div>
         </div>
         <div class="history-detail-field">
           <div class="history-detail-lbl">배포 폴더 게시 경로</div>
@@ -318,12 +335,14 @@ export class ScheduleHistory {
       </div>
     `;
 
+    detailPane.querySelector(".detail-content")?.prepend(this.receipts.render(item,this.callbacks.schedules?.() ?? [],this.callbacks.onOpenReceipt));
     detailPane.querySelector("#btn-goto-schedule")?.addEventListener("click", () => {
       this.callbacks.onNavigateToStoredSchedule(item.scheduleId, item.siteId, item.scheduleMonth);
     });
   }
 
   public destroy(): void {
+    this.receipts.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     if (this.resizeFrame !== null) {

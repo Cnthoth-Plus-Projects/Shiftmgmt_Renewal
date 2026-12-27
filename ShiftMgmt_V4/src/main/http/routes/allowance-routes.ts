@@ -51,8 +51,17 @@ const trackSuccess = (
     ...input,
     session: context.session,
   },
-  recordSuccessfulActivity: <T extends { ok: boolean }>(result: T, activity: IpcActivityInput) =>
-    sessionManager.recordSuccessfulActivity(result, activity),
+  recordSuccessfulActivity: <T extends { ok: boolean }>(result: T, activity: IpcActivityInput) => {
+    if (result.ok && (activity.actionType==="work-warning-confirm" || activity.actionType==="work-warning-cancel") &&
+        (result as {data?:{noPaymentCode?:string}}).data?.noPaymentCode) {
+      const cancel=activity.actionType==="work-warning-cancel";
+      return sessionManager.recordSuccessfulActivity(result,{
+        ...activity, actionType:cancel ? "no-payment-cancel" : "no-payment-confirm",
+        details:"지급 대상 없음 확인"+(cancel?" 취소":"")+" · 월 마감 점검에서 확인 이력 보기"
+      });
+    }
+    return sessionManager.recordSuccessfulActivity(result, activity);
+  },
 });
 
 export const registerAllowanceRoutes = (

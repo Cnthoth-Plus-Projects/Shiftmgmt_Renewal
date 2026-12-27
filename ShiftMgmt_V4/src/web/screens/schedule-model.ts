@@ -64,6 +64,8 @@ export interface ScheduleRosterRow {
 }
 
 export interface ScheduleHistoryRow {
+  receipts?: SchedulePlanExportRecord["receipts"];
+  exportCount?: number;
   exportId: string;
   scheduleId: string;
   siteId: string;
@@ -72,6 +74,8 @@ export interface ScheduleHistoryRow {
   fileName: string;
   outputPath: string;
   publishedPath: string | null;
+  publishedAt?: string;
+  publishedFileName?: string;
   exportedAt: string;
   generatedBy: string;
   status: "게시 완료" | "생성 완료";
@@ -742,6 +746,8 @@ export const joinSchedulePlanExports = (
     siteMap.set(st.id, st);
   }
 
+  const counts = new Map<string,number>();
+  for (const exp of exportsList) counts.set(exp.scheduleId,(counts.get(exp.scheduleId) ?? 0)+1);
   return exportsList.map((exp) => {
     const sched = scheduleMap.get(exp.scheduleId);
     const siteObj = sched ? siteMap.get(sched.siteId) : undefined;
@@ -751,6 +757,7 @@ export const joinSchedulePlanExports = (
 
     return {
       exportId: exp.id,
+      receipts: exp.receipts, exportCount: counts.get(exp.scheduleId),
       scheduleId: exp.scheduleId,
       siteId: sched?.siteId || "",
       siteName,
@@ -758,6 +765,8 @@ export const joinSchedulePlanExports = (
       fileName,
       outputPath: exp.outputPath,
       publishedPath: exp.publishedPath || null,
+      publishedAt: exp.publishedAt,
+      publishedFileName: exp.publishedPath?.split(/[\\/]/).pop(),
       exportedAt: exp.exportedAt,
       generatedBy: sched?.generatedBy || "-",
       status: isPublished ? "게시 완료" : "생성 완료",
@@ -792,13 +801,15 @@ export const filterScheduleHistory = (
       const match =
         row.siteName.toLowerCase().includes(q) ||
         row.fileName.toLowerCase().includes(q) ||
+        row.publishedFileName?.toLowerCase().includes(q) ||
+        row.receipts?.some(receipt=>receipt.fileName.toLowerCase().includes(q)) ||
         row.generatedBy.toLowerCase().includes(q) ||
         row.scheduleMonth.includes(q);
       if (!match) return false;
     }
     return true;
   }).sort((a, b) => b.scheduleMonth.localeCompare(a.scheduleMonth) ||
-    (Number.isFinite(Date.parse(b.exportedAt)) ? Date.parse(b.exportedAt) : 0) - (Number.isFinite(Date.parse(a.exportedAt)) ? Date.parse(a.exportedAt) : 0) || a.exportId.localeCompare(b.exportId, undefined, { numeric: true }));
+    (Number.isFinite(Date.parse(b.publishedAt ?? b.exportedAt)) ? Date.parse(b.publishedAt ?? b.exportedAt) : 0) - (Number.isFinite(Date.parse(a.publishedAt ?? a.exportedAt)) ? Date.parse(a.publishedAt ?? a.exportedAt) : 0) || a.exportId.localeCompare(b.exportId, undefined, { numeric: true }));
 };
 
 /** A person can have separate weekday/weekend rows but one set of monthly totals. */

@@ -215,7 +215,11 @@ export async function executePublishSchedule(ctx: ScheduleActionsContext): Promi
       const response = await bridge.publishSchedulePlanExport(record.id);
       if (!ctx.isCurrent(ctx.snapshot)) return;
       const published = ctx.readResult(response, "게시");
-      if (!published || published.id !== record.id || published.scheduleId !== saved.id || published.publishStatus !== "published" || !published.publishedPath) throw new Error("게시 결과를 확인하지 못했습니다. 이력을 새로고침해 확인해 주세요.");
+      const repost = record.publishStatus === "published" && published?.id && published.publishedAt &&
+        published.outputPath === record.outputPath && published.exportedAt === record.exportedAt &&
+        published.outputSha256 === record.outputSha256 && published.scheduleMonth === record.scheduleMonth;
+      if (!published || (!repost && published.id !== record.id) || published.scheduleId !== saved.id ||
+        published.publishStatus !== "published" || !published.publishedPath) throw new Error("게시 결과를 확인하지 못했습니다. 이력을 새로고침해 확인해 주세요.");
       if (await ctx.onPublishCompleted(published) && ctx.isAlive()) showNotice("게시 완료", `게시 경로: ${published.publishedPath}\n생성·게시 이력에서 확인할 수 있습니다.`);
     }));
 }

@@ -171,6 +171,35 @@ describe("schedule-plan-publish-service", () => {
     expect(publishSchedulePlanExport(next)?.publishStatus).toBe("published");
   },30000);
 
+  it("같은 달 다른 근무지의 최근 게시본만 대조하고 중복 게시를 막는다",async()=>{
+    const userDataPath=path.dirname(publishDir);
+    initializeSqliteStorage({dbPath:path.join(userDataPath,"cross-site.sqlite")});
+    const sites=listStoredSites();
+    const base=sites.find(site=>site.name==="보라매DC")!;
+    const other=sites.find(site=>site.name==="동탄센터")!;
+    const employee=listStoredEmployees({siteId:base.id}).find(e=>e.employeeCode==="EMP-001")!;
+    const make=async (siteId:string,date:string,start:string,end:string)=>{
+      const saved=saveStoredMonthlySchedule({siteId,patternId:listStoredShiftPatterns(siteId)[0].id,generatedBy:"admin",
+        scheduleMonth:date.slice(0,7),items:[{employeeCode:employee.employeeCode,workDate:date,
+          dutyCode:start==="20:00"?"N":"D",startTime:start,endTime:end,breakMinutes:60}]});
+      const file=await exportMonthlySchedulePlan({scheduleId:saved.id,outputDir:exportDir,userDataPath});
+      return {exportId:file!.id,outputDir:publishDir,userDataPath};
+    };
+    const first=await make(other.id,"2024-10-15","20:00","09:00");
+    const day=await make(base.id,"2024-10-16","08:00","17:00");
+    const settings=getStoredAppSettingsSnapshot({userDataPath});
+    const check=()=>inspectPublication(day.exportId,publishDir,settings).checks.find(item=>item.key==="overlap")!;
+    expect(check().blocked).toBe(false);
+    expect(publishSchedulePlanExport(first)?.publishedAt).toBeTruthy();
+    const revision=await make(other.id,"2024-10-15","08:00","17:00");
+    expect(check().blocked).toBe(true);
+    expect(()=>publishSchedulePlanExport(day)).toThrow("60분 겹칩니다");
+    expect(listStoredSchedulePlanExports().find(item=>item.id===day.exportId)?.publishStatus).toBe("draft");
+    expect(publishSchedulePlanExport(revision)?.publishedAt).toBeTruthy();
+    expect(check().blocked).toBe(false);
+    expect(publishSchedulePlanExport(day)?.publishedAt).toBeTruthy();
+  },30000);
+
   it("should avoid overwriting an existing file in the approved directory", async () => {
     initializeSqliteStorage({
       dbPath: path.resolve(process.cwd(), "artifacts", "tests", "schedule-plan-publish.test.sqlite")
@@ -216,6 +245,15 @@ describe("schedule-plan-publish-service", () => {
 
     expect(published?.publishedPath).not.toBe(existingTargetPath);
     expect(published?.publishedPath?.includes("_dup01")).toBe(true);
+    const reposted = publishSchedulePlanExport({exportId: exported!.id, userDataPath: process.cwd(), outputDir: publishDir});
+    expect(reposted?.publishedPath).toContain("_dup02");
+    expect(reposted?.id).not.toBe(published!.id);
+    const history = listStoredSchedulePlanExports(schedule.id);
+    expect(history).toHaveLength(2);
+    expect(history).toContainEqual(published);
+    expect(history).toContainEqual(reposted);
+    expect(reposted?.exportedAt).toBe(published?.exportedAt);
+    expect(readFileSync(reposted!.publishedPath!)).toEqual(readFileSync(published!.publishedPath!));
     expect(existsSync(existingTargetPath)).toBe(true);
     expect(existsSync(published!.publishedPath!)).toBe(true);
   });
