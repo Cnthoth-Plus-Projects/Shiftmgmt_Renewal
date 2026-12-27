@@ -81,6 +81,7 @@ import type {
 import type { ReleaseManifest, UpdateStateSnapshot } from "../domain/app-update";
 
 export interface AppHealth {
+  installation?: {channel:"test" | "release"; build:string; hasTestShortcut:boolean};
   appVersion: string;
   environment: "development" | "production";
   databaseConfigured: boolean;
@@ -856,6 +857,7 @@ export interface MonthlyScheduleUpsertInput {
   items: MonthlyScheduleItemInput[];
 }
 export interface SchedulePreparationContext {
+  publication?: import("../domain/schedule-publication").PublicationReport;
   year: number;
   /** All saved holiday dates for split rotations spanning more than one year. */
   rotationHolidayDates?: string[];
@@ -1340,7 +1342,7 @@ export interface OperationsBridge {
   publishSchedulePlanExport: (
     exportId: string
   ) => Promise<BridgeResult<SchedulePlanExportRecord | null>>;  getSchedulePreparationContext: (
-    year: number
+    year: number, exportId?: string
   ) => Promise<BridgeResult<SchedulePreparationContext>>;
   getSimulationData: (input:import("../domain/schedule-simulation").SimRequest) => Promise<BridgeResult<import("../domain/schedule-simulation").SimulationSnapshot>>;
   saveSimulationScenario: (input:import("../domain/schedule-simulation").ScenarioWrite) => Promise<BridgeResult<import("../domain/schedule-simulation").ScenarioSet>>;

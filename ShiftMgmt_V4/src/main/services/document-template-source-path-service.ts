@@ -33,7 +33,9 @@ const findExistingDocumentTemplatePath = (fileName: string) =>
   null;
 
 export const resolveBundledSeedDocumentTemplatePath = (fileName: string) =>
-  findExistingDocumentTemplatePath(fileName) ?? path.resolve(process.cwd(), "양식샘플", fileName);
+  findExistingDocumentTemplatePath(fileName) ?? (Object.entries(bundledDefaultTemplateFileNameById)
+    .some(([id, name]) => name === fileName && !id.startsWith("template-schedule-"))
+    ? "내장 양식" : path.resolve(process.cwd(), "양식샘플", fileName));
 
 export const resolveBundledDefaultDocumentTemplatePath = (templateId: string) => {
   const fileName = bundledDefaultTemplateFileNameById[templateId];

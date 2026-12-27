@@ -58,6 +58,8 @@ export interface AllowanceProposalPreviewSiteSummary {
 }
 
 export interface AllowanceProposalPreview {
+  payChanges?: import("./month-close-progress").PayChange[];
+  pendingPay?: import("./month-close-progress").PendingPay[];
   workChecks?: import("./performance-file").WorkCheck[];
   payoutDate?: string;
   workMonths?: string[];
@@ -77,6 +79,7 @@ export interface AllowanceProposalPreview {
 }
 
 export interface AllowanceProposalApprovalInput {
+  reviewedPayChanges?: import("./month-close-progress").PayChange[];
   payoutDate?: string;
   payoutFingerprint?: string;
   retirementReviewed?: boolean;

@@ -913,3 +913,14 @@ mark.schedule-member-match {
 .schedule-preview-next { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.25rem; }
 #schedule-screen :is(.schedule-preview-next,.schedule-preparation-guide) button { min-height: 44px; height: auto; padding: .5rem 1rem; border-radius: 8px; font-size: .9375rem; }
 #schedule-screen :is(.schedule-home-return,.schedule-preview-next button,.schedule-preparation-guide button):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.publish-review {display:grid;gap:10px;line-height:1.55;overflow-wrap:anywhere}
+.publish-review p {margin:0}
+.publish-identity {padding:12px 16px;border-radius:10px;background:#f1f6ff;color:#183a70;white-space:pre-line}
+.publication-row {display:grid;grid-template-columns:76px minmax(0,1fr) auto;align-items:center;gap:6px 10px;border-bottom:1px solid #dde5ee;padding:4px 0 10px}
+.publication-state {font-weight:700;color:#126344;font-size:13px;text-align:center;border-radius:6px;background:#e0f5ee;padding:4px}
+.publication-row[data-state="수정 필요"] .publication-state {background:#ffe6e5;color:#a62225}
+.publication-row[data-state="확인 권장"] .publication-state {background:#fff0d4;color:#8d4907}
+.publication-row details {grid-column:1/-1;max-height:148px;overflow:auto;font-size:14px}
+.publication-row summary {cursor:pointer}
+.publication-row p {margin:4px 0 0 16px}

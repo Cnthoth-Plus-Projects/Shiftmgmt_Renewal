@@ -1,7 +1,8 @@
 import type { BridgeResult, SchedulePreparationContext } from "../../shared/bridge/contracts";
 import type { AuthSession, MonthlyScheduleRecord, SiteRecord } from "../../shared/domain/model";
 import type { SchedulePlanExportRecord } from "../../shared/domain/schedule-plan";
-import { showConfirm, showNotice } from "./operations-ui";
+import { checkLabels, type PublicationReport, type CheckKey } from "../../shared/domain/schedule-publication";
+import { createButton, el, sharedDialog, showConfirm, showNotice } from "./operations-ui";
 import { isLegacyNoc, NOC_CAPACITY_NOTICE } from "../../shared/domain/noc-roster";
 import type { SchedulePreviewResult } from "./schedule-model";
 import type { SimPlan } from "../../shared/domain/schedule-simulation";
@@ -23,7 +24,8 @@ export interface ScheduleActionsContext {
   beginAction: () => number | null;
   endAction: (lease: number) => void;
   readResult: <T>(result: BridgeResult<T>, label: string) => T;
-  refreshContext: () => Promise<SchedulePreparationContext | null>;
+  resolveCheck: (key:CheckKey) => void;
+  refreshContext: (exportId?:string) => Promise<SchedulePreparationContext | null>;
   site: SiteRecord | null;
   targetMonth: string;
   session: AuthSession | null;
@@ -144,6 +146,51 @@ export async function executeExportExcel(ctx: ScheduleActionsContext): Promise<v
   });
 }
 
+function confirmPublication(ctx:ScheduleActionsContext, report:PublicationReport, summary:string, publish:()=>Promise<void>) {
+  const content = el("div","publish-review");
+  const blocked = report.checks.some(c=>c.blocked);
+  const issues = report.checks.filter(c=>c.details.length);
+  content.append(el("p","publish-identity",summary), el("strong","",
+    blocked ? "수정이 필요한 항목을 해결한 뒤 다시 게시하세요." :
+    issues.length ? "확인할 항목이 "+issues.length+"개 있습니다. 내용을 검토한 뒤 게시하세요." : "일곱 가지 점검을 통과했습니다."));
+  const labels:Record<CheckKey,string> = {assignment:"배정 수정",overlap:"근무표 확인",team:"인력 배정",
+    employment:"배정 기간 확인",holiday:"공휴일 설정",hours:"시뮬레이션 열기",folder:"저장 폴더 설정"};
+  for (const item of report.checks) {
+    const row=el("div","publication-row");
+    const state = !item.details.length ? "통과" : item.blocked ? "수정 필요" : "확인 권장";
+    row.dataset.state=state;
+    row.append(el("span","publication-state",state),el("strong","",checkLabels[item.key]));
+    if (item.details.length) {
+      if (item.regenerate) row.append(createButton("엑셀 다시 생성","secondary",()=>{
+        sharedDialog.close();
+        if (ctx.isCurrent(ctx.snapshot)) void executeExportExcel(ctx);
+      }));
+      else if ((item.key==="holiday" || item.key==="folder") && ctx.session?.role!=="admin")
+        row.append(el("span","","관리자에게 "+labels[item.key]+" 요청"));
+      else row.append(createButton(labels[item.key],"secondary",()=>{
+        sharedDialog.close();
+        if (ctx.isCurrent(ctx.snapshot)) ctx.resolveCheck(item.key);
+      }));
+      const info=el("details","");
+      info.open=item.blocked;
+      info.append(el("summary","",item.details[0]+(item.details.length>1 ? " 외 "+(item.details.length-1)+"건" : "")));
+      for (const text of item.details.slice(1)) info.append(el("p","",text));
+      info.append(el("p","",item.regenerate ? "‘엑셀 다시 생성’을 누르세요. 새 파일을 만든 다음 게시를 다시 눌러 주세요." :
+        item.key==="folder" ? "위치를 확인한 뒤 다시 게시하세요." :
+        "배정을 바꾸셨다면 근무표를 다시 저장하고 엑셀을 새로 생성하세요."));
+      row.append(info);
+    }
+    content.append(row);
+  }
+  content.append(el("p","","같은 이름의 파일이 있으면 새 이름으로 게시합니다."));
+  sharedDialog.open({title:"근무표 배포 전 점검",id:"schedule-publish-review",content,width:"720px",
+    initialFocusSelector:"#publish-cancel",buttons:[
+      {id:"publish-cancel",label:blocked?"닫기":"취소",variant:"secondary",onClick:()=>sharedDialog.close()},
+      {id:"publish-confirm",label:blocked?"수정 후 게시":issues.length?"확인하고 게시":"게시",variant:"primary",
+       disabled:blocked,onClick:async()=>{ if (blocked) return; sharedDialog.close(); await publish(); }}
+    ]});
+}
+
 export async function executePublishSchedule(ctx: ScheduleActionsContext): Promise<void> {
   if (!permitted(ctx)) return;
   const record = ctx.currentExportRecord;
@@ -152,25 +199,23 @@ export async function executePublishSchedule(ctx: ScheduleActionsContext): Promi
     showNotice("게시 불가", "현재 저장본을 선택하고 이 화면에서 엑셀을 새로 생성해 주세요."); return;
   }
   let context: SchedulePreparationContext | null;
-  try { context = await ctx.refreshContext(); }
+  try { context = await ctx.refreshContext(record.id); }
   catch (error) { if (ctx.isCurrent(ctx.snapshot)) showNotice("게시 폴더 조회 실패", error instanceof Error ? error.message : "게시 폴더 설정을 확인해 주세요."); return; }
   if (!ctx.isCurrent(ctx.snapshot) || !context?.publishDirectory) return;
   const confirmedDirectory = context.publishDirectory;
-  showConfirm({
-    title: "배포 폴더로 게시 확인",
-    message: `근무지: ${ctx.site?.name || saved.siteName || ""}\n대상 월: ${ctx.targetMonth}\n인원: ${new Set(saved.items.map(it => it.employeeCode || it.employeeId)).size}명\n파일: ${record.outputFileName}\n게시 폴더: ${confirmedDirectory}\n같은 파일명이 있으면 기존 파일을 보존하고 새 이름으로 게시합니다.`,
-    confirmLabel: "게시", variant: "primary",
-    onConfirm: () => operate(ctx, "게시 확인 실패", async () => {
+  const report = context.publication;
+  if (!report || report.exportId !== record.id) { showNotice("게시 보류","점검 결과를 확인하지 못했습니다. 다시 게시해 주세요."); return; }
+  confirmPublication(ctx,report,(saved.siteName||record.siteName)+" · "+ctx.targetMonth+" · "+new Set(saved.items.map(it=>it.employeeId)).size+"명\n"+record.outputFileName+"\n"+confirmedDirectory, () => operate(ctx, "게시 확인 실패", async () => {
       const bridge = window.appBridge;
       if (!bridge || !ctx.isCurrent(ctx.snapshot)) return;
-      const latest = await ctx.refreshContext();
+      const latest = await ctx.refreshContext(record.id);
       if (!ctx.isCurrent(ctx.snapshot)) return;
       if (!latest || latest.publishDirectory !== confirmedDirectory) throw new Error("게시 폴더 설정이 변경되었습니다. 대상을 다시 확인하고 게시해 주세요.");
+      if (JSON.stringify(latest.publication)!==JSON.stringify(report)) throw new Error("점검 결과가 바뀌었습니다. 게시를 다시 눌러 변경된 내용을 확인하세요.");
       const response = await bridge.publishSchedulePlanExport(record.id);
       if (!ctx.isCurrent(ctx.snapshot)) return;
       const published = ctx.readResult(response, "게시");
       if (!published || published.id !== record.id || published.scheduleId !== saved.id || published.publishStatus !== "published" || !published.publishedPath) throw new Error("게시 결과를 확인하지 못했습니다. 이력을 새로고침해 확인해 주세요.");
       if (await ctx.onPublishCompleted(published) && ctx.isAlive()) showNotice("게시 완료", `게시 경로: ${published.publishedPath}\n생성·게시 이력에서 확인할 수 있습니다.`);
-    }),
-  });
+    }));
 }

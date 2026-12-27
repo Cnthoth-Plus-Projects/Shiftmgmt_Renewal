@@ -64,6 +64,8 @@ export interface SchedulePlanExportRecord {
   patternName: string;
   templateVersionId?: string;
   templateVersionLabel?: string;
+  outputSha256?: string;
+  publishedAt?: string;
   outputFileName: string;
   outputPath: string;
   updateCount: number;

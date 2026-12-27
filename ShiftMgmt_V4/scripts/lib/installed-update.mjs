@@ -6,6 +6,24 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { sha256, verifyPackage, verifyPackageParallel } from "../verify-windows-package.mjs";
 
+// A practice install owns a sibling data tree. Never reuse the production launcher or its settings.
+export function validateInstallChannel(root, config) {
+  const testRoot = path.resolve(root) + "-test-data";
+  const test = config.channel === "test" || /^ShiftMgmt_V4-Test(?:-|$)/i.test(path.basename(root));
+  if (!test) {
+    if (config.channel != null && config.channel !== "release") throw new Error("설치 유형을 확인해 주세요.");
+    return "release";
+  }
+  const reject = () => { throw new Error("시험판의 자료 위치가 올바르지 않습니다. 운영 자료를 보호하기 위해 실행을 중단했습니다. 시험판을 별도 폴더에 설치하세요."); };
+  if (config.channel !== "test" || path.relative(testRoot, path.resolve(config.dataRoot)) !== "") reject();
+  for (const name of ["", "data", "data/shiftmgmt.sqlite", "data/shiftmgmt.sqlite-wal", "data/shiftmgmt.sqlite-shm"]) {
+    const file = path.join(testRoot, name);
+    const stat = lstatSync(file, {throwIfNoEntry:false});
+    if (stat && (stat.isSymbolicLink() || (!stat.isDirectory() && stat.nlink !== 1))) reject();
+  }
+  return "test";
+}
+
 export const releaseRepository = "Cnthoth-Plus-Projects/Shiftmgmt_Renewal";
 export const latestReleaseUrl = `https://api.github.com/repos/${releaseRepository}/releases/latest`;
 const maxZipBytes = 200 * 1024 * 1024;
@@ -302,7 +320,7 @@ export async function resolveInstalledUpdate({ root, config, manifest, verifiedC
       verifyProgress(done,total);
     } });
     const next = first.manifest;
-    if (next.version !== candidate.version || next.sourceCommit !== candidate.sourceCommit ||
+    if (next.channel === "test" || next.version !== candidate.version || next.sourceCommit !== candidate.sourceCommit ||
       next.autoUpdate?.protocolVersion !== 1 || next.autoUpdate.dataCompatibility !== manifest.autoUpdate.dataCompatibility ||
       !next.files.some(file => file.path === "scripts/lib/installed-update.mjs") ||
       next.files.some(file => /^(data|imports|exports|backups|src|\.git)\//i.test(file.path) || /(^|\/)bootstrap-credentials\.json$|\.(sqlite|db)(-|$)/i.test(file.path))) throw new Error("자동 적용할 수 없는 업데이트입니다.");

@@ -164,15 +164,21 @@ export class StatusBar {
       this.session.role === "admin" ? window.appBridge?.getUpdateState().catch(() => null) : null
     ]);
     if (this.isStale(gen) || (health && this.handleAuthError(health)) || (update && this.handleAuthError(update))) return;
-    const version = footer.querySelector("#sb-version");
+    const version = footer.querySelector<HTMLElement>("#sb-version");
     const appVersion = health?.ok && health.data.appVersion?.trim();
-    if (version) version.textContent = appVersion ? `버전 ${appVersion}` : "버전 확인 불가";
+    const install = health?.ok ? health.data.installation : undefined;
+    const testing = install?.channel === "test";
+    if (version) {
+      version.classList.toggle("is-test", testing);
+      version.textContent = appVersion ? (testing ? "시험판 · " : "버전 ") + appVersion : "버전 확인 불가";
+      version.title = install ? (testing ? "시험판 · 연습 자료" : "정식판") + (install.build ? " · 빌드 " + install.build : "") : "";
+    }
     const configured = health?.ok && health.data.databaseConfigured;
     this.setLabel(footer, "#sb-db", health?.ok ? (configured ? "DB: 경로 설정됨" : "DB: 확인 필요") : "DB: 확인 실패");
     const dot = footer.querySelector("#sb-db > span");
     if (dot) dot.className = configured ? "status-dot-green" : "status-dot-red";
     if (this.session.role === "admin") {
-      this.setLabel(footer, "#sb-update", update?.ok
+      this.setLabel(footer, "#sb-update", testing ? "시험판 · 자동 업데이트 안 함" : update?.ok
         ? (update.data.checksOnLaunch ? "업데이트: 실행 시 자동 확인" : "설치판은 실행 시 자동 확인") : "업데이트: 확인 실패");
     }
   }

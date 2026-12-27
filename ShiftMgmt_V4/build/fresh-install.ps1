@@ -2,6 +2,7 @@ param(
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'Programs\ShiftMgmt_V4'),
     [string]$DataRoot = (Join-Path $env:LOCALAPPDATA 'ShiftMgmt_V4'),
     [string]$DesktopDirectory = [Environment]::GetFolderPath('Desktop'),
+    [switch]$TestMode,
     [switch]$Launch
 )
 # A caller running PowerShell 7 can pass its module directories to Windows PowerShell 5.1.
@@ -35,11 +36,32 @@ function Get-ShellDirectory([string]$Folder, [string]$LongestMember) {
     return $short
 }
 
+function Stop-TestInstallConflict([string]$Existing) {
+    throw ("기존 시험판을 보존하기 위해 설치를 멈췄습니다. 시험판은 자동 업데이트되지 않습니다." +
+        [Environment]::NewLine + "확인할 위치: " + $Existing +
+        [Environment]::NewLine + "1. 기존 시험판에서 JSON 백업을 따로 보관하고 프로그램을 종료하세요." +
+        [Environment]::NewLine + "2. 압축을 푼 폴더의 설치안내.txt에서 시험판 교체 방법을 확인하세요." +
+        [Environment]::NewLine + "3. 기존 시험판 폴더와 테스트 바로가기를 보관한 뒤 새 INSTALL.cmd를 실행하세요. 정식판 폴더는 옮기지 마세요.")
+}
+
 $stage = $null
 $temporaryNode = $null
 $committed = $false
 try {
     $packageRoot = Get-NormalPath ([IO.Path]::GetDirectoryName($PSScriptRoot))
+    $manifest = [IO.File]::ReadAllText([IO.Path]::Combine((Get-IoPath $packageRoot), 'PACKAGE_MANIFEST.json')) | ConvertFrom-Json
+    if ($manifest.channel -eq 'test') { $TestMode = $true }
+    if ($TestMode -and !$PSBoundParameters.ContainsKey('InstallRoot')) {
+        $InstallRoot = Join-Path $env:LOCALAPPDATA 'Programs\ShiftMgmt_V4-Test'
+    }
+    if ([IO.Path]::GetFileName($InstallRoot.TrimEnd('\')) -match '^ShiftMgmt_V4-Test(?:-|$)') { $TestMode = $true }
+    if ($TestMode) {
+        $isolated = (Get-NormalPath $InstallRoot) + '-test-data'
+        if ($PSBoundParameters.ContainsKey('DataRoot') -and (Get-NormalPath $DataRoot) -ine $isolated) {
+            throw '시험판은 운영 자료와 연결할 수 없습니다. DataRoot를 지정하지 말고 다시 설치하세요.'
+        }
+        $DataRoot = $isolated
+    }
     $InstallRoot = Get-NormalPath $InstallRoot
     $DataRoot = Get-NormalPath $DataRoot
     $DesktopDirectory = Get-NormalPath $DesktopDirectory
@@ -47,15 +69,18 @@ try {
     $targetIo = Get-IoPath $InstallRoot
     $dataIo = Get-IoPath $DataRoot
     if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64') { throw 'Windows 64비트 PC에서 설치해 주세요.' }
+    if ($TestMode -and ((Test-Path -LiteralPath $targetIo) -or (Test-Path -LiteralPath $dataIo))) {
+        Stop-TestInstallConflict ($InstallRoot + " / " + $DataRoot)
+    }
     if ((Test-Path -LiteralPath $targetIo) -or (Test-Path -LiteralPath $dataIo)) { throw '기존 프로그램 또는 자료 폴더가 있습니다. 바탕 화면의 교대근무관리 시스템을 종료한 뒤 바로가기를 다시 열면 업데이트합니다. 자료 폴더는 그대로 보관해 주세요.' }
     if ($InstallRoot.StartsWith($packageRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $packageRoot.StartsWith($InstallRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $InstallRoot -eq $packageRoot) { throw '압축을 푼 폴더와 설치 폴더는 서로 다른 위치여야 합니다.' }
     if ($DataRoot -eq $InstallRoot -or $DataRoot.StartsWith($InstallRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $InstallRoot.StartsWith($DataRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '프로그램과 자료 폴더는 분리해 주세요.' }
     if (![IO.Directory]::Exists((Get-IoPath $DesktopDirectory))) { throw '바로가기를 만들 바탕 화면 폴더가 없습니다.' }
-    $shortcutName = '교대근무관리 시스템.lnk'
+    $shortcutName = if ($TestMode) { '교대근무관리 시스템 테스트.lnk' } else { '교대근무관리 시스템.lnk' }
     $shortcutPath = [IO.Path]::Combine((Get-ShellDirectory $DesktopDirectory $shortcutName), $shortcutName)
+    if ($TestMode -and (Test-Path -LiteralPath $shortcutPath)) { Stop-TestInstallConflict $shortcutPath }
     if (Test-Path -LiteralPath $shortcutPath) { throw '같은 이름의 바로가기가 있습니다. 기존 바로가기를 먼저 확인해 주세요.' }
 
-    $manifest = [IO.File]::ReadAllText([IO.Path]::Combine($sourceIo, 'PACKAGE_MANIFEST.json')) | ConvertFrom-Json
     $nodeEntries = @($manifest.files | Where-Object { $_.path -ceq 'runtime/node.exe' })
     $node = [IO.Path]::Combine($packageRoot, 'runtime\node.exe')
     if ($node.Length -ge 260) {
@@ -94,7 +119,9 @@ try {
     Write-Host '[3/3] 복사한 파일을 검사하고 바탕 화면 바로가기를 만듭니다.'
     & $node $verifier $stage
     if ($LASTEXITCODE -ne 0) { throw '복사한 설치 파일 검사에 실패했습니다.' }
-    $config = @{ version = $manifest.version; dataRoot = $DataRoot } | ConvertTo-Json
+    $info = @{ version = $manifest.version; dataRoot = $DataRoot }
+    if ($TestMode) { $info.channel = 'test' }
+    $config = $info | ConvertTo-Json
     [IO.File]::WriteAllText([IO.Path]::Combine($stageIo, 'installation.json'), $config, (New-Object Text.UTF8Encoding($false)))
     if ((Test-Path -LiteralPath $targetIo) -or (Test-Path -LiteralPath $dataIo)) { throw '설치 중 기존 설치 또는 자료 폴더가 생겼습니다. 덮어쓰지 않았습니다.' }
     [IO.Directory]::Move($stageIo, $targetIo)
@@ -110,9 +137,11 @@ try {
     $shortcut.WorkingDirectory = $launcherRoot
     $shortcut.IconLocation = [IO.Path]::Combine($launcherRoot, $icon) + ',0'
     $shortcut.Description = '교대근무관리 시스템 ' + $manifest.version
+    if ($TestMode) { $shortcut.Description += ' 시험판 · 별도 연습 자료' }
     $shortcut.Save()
     Write-Host ('설치 완료: ' + $InstallRoot)
-    Write-Host '바탕 화면의 교대근무관리 시스템 바로가기를 실행해 주세요.'
+    if ($TestMode) { Write-Host '바탕 화면의 교대근무관리 시스템 테스트 바로가기를 실행하세요. 시험판은 별도 연습 자료를 사용합니다.' }
+    else { Write-Host '바탕 화면의 교대근무관리 시스템 바로가기를 실행해 주세요.' }
     Write-Host '최초 로그인 정보가 있으면 시작 창의 안내 버튼에서 확인할 수 있습니다. 로그인 후 비밀번호를 변경해 주세요.'
     Write-Host ('자료는 처음 실행할 때 생성됩니다: ' + $DataRoot)
     if ($Launch) {

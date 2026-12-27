@@ -1172,3 +1172,12 @@ body:has(#allowance-screen-root) .page-content,
 .perf-source-match .perf-data-row td:first-child { box-shadow:inset 4px 0 var(--accent); }
 .perf-source-match .perf-data-row.selected td { background:var(--accent-soft, #dceeff); }
 #resume-month-close { color:var(--accent); font-weight:700; }
+
+.close-track {display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:6px;margin:12px 14px}
+.close-track div {display:grid;gap:3px;padding:8px 12px;border-radius:8px;font-size:14px}
+.close-track .is-open {background:#fff4df;color:#80420b}
+.close-track .is-done {background:#e4f2fe;color:#164e88}
+.close-check-site .close-progress {grid-column:1/-1;font-weight:650;color:var(--text-primary);white-space:normal}
+.proposal-changes ul {max-height:150px;overflow:auto;margin-block:8px;padding-left:20px}
+.proposal-changes label {display:flex;align-items:center;gap:6px;font-weight:700;cursor:pointer}
+.proposal-changes input {width:17px;height:17px}

@@ -39,6 +39,7 @@ const unpack = path.join(work, "payload");
 unpackUpdateZip(zip, unpack, path.basename(zip, ".zip"));
 const payloadRoot = path.join(unpack, path.basename(zip, ".zip"));
 const manifest = verifyPackage(payloadRoot);
+assert.notEqual(manifest.channel,"test","시험판 ZIP으로 정식 설치 파일을 만들 수 없습니다.");
 assert.equal(manifest.version, readFileSync(path.join(root, "VERSION"), "utf8").trim());
 const originalManifestHash = sha256(readFileSync(path.join(payloadRoot, "PACKAGE_MANIFEST.json")));
 const guide = path.join(work, "installer-guide.txt");

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   resolveBundledSeedDocumentTemplatePath,
@@ -33,4 +33,13 @@ describe("document-template-source-path-service", () => {
       })
     ).toBe("C:/missing/templates/custom-template.xlsx");
   });
+});
+
+it("shows built-in document layouts without recording a missing installation path",()=>{
+  const cwd=vi.spyOn(process,"cwd").mockReturnValue("C:/no-such-practice-directory");
+  try {
+    for (const file of ["품의서_2026-04_수정본.xlsx","별첨1_2026-04_수정본.xlsx","별첨2_샘플.xlsx"]) {
+      expect(resolveBundledSeedDocumentTemplatePath(file)).toBe("내장 양식");
+    }
+  } finally { cwd.mockRestore(); }
 });

@@ -186,6 +186,7 @@ export const exportMonthlySchedulePlan = async (input: {
       templateVersionLabel: template.versionLabel,
       outputFileName,
       outputPath,
+      outputSha256: batch.stagedHashes([outputPath])[0],
       updateCount: preview.updateCount,
       publishStatus: "draft",
       exportedAt: new Date().toISOString()

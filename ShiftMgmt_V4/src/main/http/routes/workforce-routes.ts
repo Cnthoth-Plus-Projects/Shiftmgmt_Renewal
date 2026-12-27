@@ -32,7 +32,7 @@ import {
 } from "../../services/monthly-schedule-storage-service";
 import { exportMonthlySchedulePlan } from "../../services/schedule-plan-export-service";
 import { listStoredSchedulePlanExports } from "../../services/schedule-plan-export-history-service";
-import { publishSchedulePlanExport, resolveSchedulePlanPublishDirectory } from "../../services/schedule-plan-publish-service";
+import { inspectPublication, publishSchedulePlanExport, resolveSchedulePlanPublishDirectory } from "../../services/schedule-plan-publish-service";
 import { assertSimulationFits, previewMonthlySchedulePlan } from "../../services/schedule-plan-preview-service";
 import {
   deactivateStoredShiftPattern,
@@ -521,6 +521,10 @@ export const registerWorkforceRoutes = (
           publishDirectory: resolveSchedulePlanPublishDirectory({ userDataPath: context.dataDir }),
         };
 
+        if (args[1] !== undefined) {
+          if (typeof args[1] !== "string" || !args[1]) throw new Error("게시할 파일을 다시 선택하세요.");
+          result.publication = inspectPublication(args[1], result.publishDirectory, appSettings, publicHolidayDates);
+        }
         return result;
       },
       errorCode: "MONTHLY_SCHEDULE_CONTEXT_FAILED",

@@ -31,7 +31,7 @@ EXE 설치: `build/windows-installer.iss`는 사용자 권한 설치·바로가�
 | `tsconfig.server.json` | 서버 쪽 컴파일 조건(원본 0.5.4의 electron 설정과 같은 조건 — 1-2에서 서비스를 그대로 복사하기 위해) |
 | `tsconfig.browser.json` | 화면 쪽 **타입 검사 전용** 설정(파일을 만들지 않는다. 실제 묶기는 esbuild가 한다) |
 | `eslint.config.mjs` | 코드 규칙 검사 설정(원본 0.5.4 복사본 — 검사 대상 범위만 바꿨다) |
-| `vitest.config.ts` | 테스트 실행 설정(node 환경)과 테스트 전용 resource 경로 초기화 연결 |
+| `vitest.config.mts` | 테스트 실행 설정(node 환경)과 테스트 전용 resource 경로 초기화 연결 |
 | `vitest.setup.ts` | 원본 릴리스 이력 시험이 격리 fixture만 읽도록 `process.resourcesPath`를 테스트 안에서 지정 |
 
 ## 문서

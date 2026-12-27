@@ -1,3 +1,4 @@
+import { payReview, missingPerformance } from "../../shared/domain/month-close-progress";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { stat } from "node:fs/promises";
@@ -273,6 +274,20 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
     });
     return sites.get(label)!;
   };
+  const receivedCodes = new Set<string>();
+  const people = new Set<string>();
+  const outstanding = new Map<MonthCloseSite,Set<string>>();
+  const mark = (site:MonthCloseSite,code:string | undefined,amount?:number,rejected=false) => {
+    const summary = site.outstanding ??= {people:0,amount:0,unpriced:0,rejected:0,unknown:0};
+    if (code?.trim() && !isLegacyUnknownCode(code)) {
+      const ids = outstanding.get(site) ?? new Set<string>();
+      ids.add(code.trim()); people.add(code.trim()); outstanding.set(site,ids);
+      summary.people=ids.size;
+    } else summary.unknown++;
+    if (rejected) summary.rejected++;
+    else if (amount===undefined) summary.unpriced++;
+    else summary.amount+=amount;
+  };
   const pending = await listPerformanceOverview({scheduleMonth:month}, settings, "stored-only");
   const schedules = listStoredMonthlySchedules(undefined, {from:month,to:month});
   const history = listStoredSchedulePlanExports().filter(record => record.scheduleMonth === month);
@@ -308,6 +323,7 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
     }
   }
   for (const group of pending.groups) {
+    for (const row of group.rows) if (row.entry.employeeCode) receivedCodes.add(row.entry.employeeCode.trim());
     const site = siteFor(group.siteName);
     site.returned = true;
     if (group.rows.some(r=>r.correctionPending) && !site.issues.some(i=>i.label==="회신 수정 요청 중"))
@@ -316,6 +332,8 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
     site.rejected += group.rejectedCount;
     const payable = group.rows.filter(row => row.approvalStatus !== "non-payable");
     for (const row of payable) {
+      if (row.approvalStatus==="pending" || row.needsReapproval || row.approvalStatus==="rejected")
+        mark(site,row.entry.employeeCode,undefined,row.approvalStatus==="rejected");
       if (row.approvalStatus === "pending" || row.needsReapproval) {
         for (const check of row.workChecks ?? []) {
           if (!check.confirmed && !site.issues.some(i => check.reviewKey ? i.reviewKey===check.reviewKey : i.guide===check.guide)) site.issues.push({
@@ -340,8 +358,9 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
   report.reviewHistory = workConfirmationHistory(month).sort((a,b)=>
     (b.cancelled?.at ?? b.confirmedAt).localeCompare(a.cancelled?.at ?? a.confirmedAt));
   const confirmations = new Map(report.reviewHistory.filter(entry=>!entry.cancelled).map(entry=>[entry.key,entry]));
+  const employees=listStoredEmployees({includeDeleted:true});
   const checks = reviewWork([...approved.values()].filter(entry=>entry.workDate.startsWith(month)),
-    approved.values(),listStoredEmployees({includeDeleted:true}),latest,confirmations,comparisonSources(approved,latest));
+    approved.values(),employees,latest,confirmations,comparisonSources(approved,latest));
   for (const [entry, warnings] of checks) {
     const site = siteFor(entry.siteName);
     for (const check of warnings) {
@@ -351,8 +370,10 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
     }
   }
   for (const approval of latest) {
-    if (approval.workDate.slice(0,7) !== month || approval.decision !== "approved") continue;
+    if (approval.workDate.slice(0,7) !== month) continue;
     const entry = parsePerformanceApprovalSnapshot(approval.snapshotJson)?.entry;
+    if (entry?.employeeCode) receivedCodes.add(entry.employeeCode.trim());
+    if (approval.decision !== "approved") continue;
     if (!entry) {
       report.notices.push({action:"performance",label:"승인 원본 확인",guide:approval.fileName + " · 승인 시점의 실적 정보를 읽지 못했습니다. 승인완료 목록을 확인하세요."});
       continue;
@@ -361,6 +382,7 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
     site.returned = true;
     if (isNonPayablePerformanceEntry(entry)) continue;
     site.approved++;
+    if (!paid.has(approval.id)) mark(site,entry.employeeCode);
     if (!paid.has(approval.id)) issue(site,"review","수당 계산 누락","승인된 실적에 연결된 수당이 없습니다. 실적 승인 내역과 수당 산출 내역을 확인하세요.");
     if (isLegacyUnknownCode(entry.employeeCode)) issue(site,"performance","임시 사번 확인","승인된 실적에 임시 사번이 있습니다. 인력 관리에서 실제 사번과 대조하세요.");
   }
@@ -389,6 +411,17 @@ export async function inspectMonth(month: string, settings: {pendingDir: string;
   for (const match of inspectOvertimeMonth(month, calculations)) {
     issue(siteFor(match.site), match.settled ? "documents" : "review", match.label, match.guide);
   }
+  report.missingPerformance=missingPerformance(month,allCalculations,receivedCodes,employees);
+  const {changes} = payReview(allCalculations,calculations);
+  for (const item of calculations) {
+    const site=siteFor(item.siteName);
+    if (item.status==="pending" || item.status==="approved" || item.status==="rejected")
+      mark(site,item.employeeCode,item.snapshot.totalAllowanceAmount,item.status==="rejected");
+    if (item.status!=="approved" && item.status!=="proposal-approved") continue;
+    const change=changes.find(c=>c.code===item.employeeCode.trim());
+    if (change && !site.payChanges?.includes(change)) (site.payChanges??=[]).push(change);
+  }
+  report.outstandingPeople=people.size;
   for (const site of sites.values()) summarize(site);
   report.sites = [...sites.values()].sort((a,b) => Number(!a.issues.length) - Number(!b.issues.length) || a.name.localeCompare(b.name,"ko"));
   return report;

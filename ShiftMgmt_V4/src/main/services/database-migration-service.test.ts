@@ -406,6 +406,32 @@ describe("database-migration-service", () => {
     expect(restored.history?.map(h => h.hourlyRate).sort((a,b)=>a-b)).toEqual([initial.hourlyRate,13600].sort((a,b)=>a-b));
   }, 30_000);
 
+  it.each([true,false])("restores an actual schedule export and never invents a checksum for a legacy file, legacy=%s",async legacy=>{
+    const fixture=await prepareReturnedScheduleFixture({rootDir:path.join(testRoot,"sheet-restore")});
+    closeSqliteStorage();
+    mkdirSync(dataDir,{recursive:true});
+    copyFileSync(fixture.dbPath,dbPath);
+    const {filePath}=await createBaselineBackupFile("schedule-export.json",tables=>{
+      const rows=tables.schedule_plan_exports as Record<string,unknown>[];
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(row.output_sha256).toMatch(/^[0-9a-f]{64}$/);
+        if (legacy) { delete row.output_sha256; delete row.published_at; }
+      }
+    });
+    const before=getSqliteDatabase()!.prepare("SELECT id,output_sha256 FROM schedule_plan_exports ORDER BY id").all();
+    const preview=previewDatabaseMigrationUpdate({userDataPath,backupFilePath:filePath,env});
+    await runDatabaseMigrationUpdate({userDataPath,backupFilePath:filePath,backupSha256:preview.backupSha256,
+      previewToken:preview.previewToken,confirmationText:"교체",env});
+    const after=getSqliteDatabase()!.prepare("SELECT id,output_sha256 FROM schedule_plan_exports ORDER BY id").all();
+    expect(after).toEqual(legacy ? before.map(r=>({...r,output_sha256:null})) : before);
+    if (legacy) {
+      const {inspectPublication}=await import("./schedule-plan-publish-service");
+      const report=inspectPublication(String(after[0].id),testRoot,getStoredAppSettingsSnapshot({userDataPath,env}));
+      expect(report.checks.find(c=>c.key==="folder")).toMatchObject({blocked:true,regenerate:true});
+    }
+  },30_000);
+
   it("restores holiday policy JSON and accepts older backups without the optional column",async()=>{
     setupTestEnvironment();listStoredShiftPatterns();
     const policy={version:1,rules:{saturday:{mode:"off",excludedDutyCodes:[],teamTimes:{"A조":{D:{startTime:"08:00",endTime:"18:00",breakMinutes:60}}}}},dateExceptions:[{id:"restore-special",from:"2027-01-01",to:"2027-01-02",scope:"site",reason:"백업 예외",dutyCode:"O"}]};
@@ -1530,7 +1556,7 @@ describe("database-migration-service", () => {
   });
 
   // --- C02: 43표 496열 전체 계약 정합성 및 타입/NULL 엄격 검증 (§4.2, §4.5) ---
-  it("C02: should verify 43 tables / 496 columns contract against isolated DB PRAGMA table_info", async () => {
+  it("C02: should verify 43 tables / 498 columns contract against isolated DB PRAGMA table_info", async () => {
     const inspectDbDir = path.resolve(testRoot, "pragma-inspect");
     mkdirSync(inspectDbDir, { recursive: true });
     const inspectDbPath = path.resolve(inspectDbDir, "inspect.sqlite");
@@ -1566,13 +1592,21 @@ describe("database-migration-service", () => {
       }
     }
 
-    // 기존 495열에 시뮬레이션 내역을 저장하는 선택 TEXT 열 하나만 추가한다.
+    // 기존 496열을 유지하고 근무표 원본 확인값과 게시 시각만 선택 열로 확장한다.
     expect(schemaInfo.monthly_schedules.map(c=>c.name)).toEqual([
       "id","site_id","schedule_month","pattern_id","generated_at","generated_by","template_version_id","simulation_json"
     ]);
     expect(schemaInfo.monthly_schedules.at(-1)).toMatchObject({name:"simulation_json",type:"TEXT",notnull:0});
-    expect(totalCols).toBe(496);
-    expect(textCols).toBe(417);
+    expect(schemaInfo.schedule_plan_exports.map(c=>c.name)).toEqual([
+      "id","schedule_id","schedule_month","site_name","pattern_name","template_version_id","template_version_label",
+      "output_file_name","output_path","update_count","publish_status","published_path","exported_at","output_sha256","published_at"
+    ]);
+    expect(schemaInfo.schedule_plan_exports.slice(-2)).toMatchObject([
+      {name:"output_sha256",type:"TEXT",notnull:0,dflt_value:null,pk:0},
+      {name:"published_at",type:"TEXT",notnull:0,dflt_value:null,pk:0}
+    ]);
+    expect(totalCols).toBe(498);
+    expect(textCols).toBe(419);
     expect(intCols).toBe(73);
     expect(realCols).toBe(6);
     expect(notNullCols).toBe(297);

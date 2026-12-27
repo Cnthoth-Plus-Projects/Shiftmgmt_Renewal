@@ -11,6 +11,8 @@ interface SchedulePlanExportRow {
   pattern_name: string;
   template_version_id?: string | null;
   template_version_label?: string | null;
+  output_sha256: string | null;
+  published_at: string | null;
   output_file_name: string;
   output_path: string;
   update_count: number;
@@ -29,6 +31,8 @@ const toSchedulePlanExportRecord = (
   patternName: row.pattern_name,
   templateVersionId: row.template_version_id ?? undefined,
   templateVersionLabel: row.template_version_label ?? undefined,
+  outputSha256: row.output_sha256 ?? undefined,
+  publishedAt: row.published_at ?? undefined,
   outputFileName: row.output_file_name,
   outputPath: row.output_path,
   updateCount: Number(row.update_count),
@@ -79,8 +83,8 @@ export const saveStoredSchedulePlanExport = (
       update_count,
       publish_status,
       published_path,
-      exported_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      exported_at, output_sha256
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     id,
     input.scheduleId,
@@ -94,7 +98,7 @@ export const saveStoredSchedulePlanExport = (
     input.updateCount,
     input.publishStatus ?? "draft",
     input.publishedPath ?? null,
-    input.exportedAt
+    input.exportedAt, input.outputSha256 ?? null
   );
 
   return listStoredSchedulePlanExports(input.scheduleId).find((item) => item.id === id) as SchedulePlanExportRecord;
@@ -113,9 +117,9 @@ export const markStoredSchedulePlanExportPublished = (input: {
   database.prepare(`
     UPDATE schedule_plan_exports
     SET publish_status = 'published',
-        published_path = ?
+        published_path = ?, published_at = ?
     WHERE id = ?
-  `).run(input.publishedPath, input.exportId);
+  `).run(input.publishedPath, new Date().toISOString(), input.exportId);
 
   return (
     listStoredSchedulePlanExports().find((item) => item.id === input.exportId) ?? null

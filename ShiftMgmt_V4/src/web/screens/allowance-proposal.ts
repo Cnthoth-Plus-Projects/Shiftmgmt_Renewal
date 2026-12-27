@@ -1,3 +1,4 @@
+import { payChangeLine, pendingPayLine, comparisonRule } from "../../shared/domain/month-close-progress";
 import { payoutDates, payoutLabel, workMonthsOf } from "../../shared/domain/allowance-payout";
 import type { AllowanceBridge } from "../../shared/bridge/contracts";
 import type { AllowanceCalculationResultRecord } from "../../shared/domain/allowance-service";
@@ -231,6 +232,17 @@ export class AllowanceProposalManager {
         finish();
       };
 
+      const changes = preview.payChanges ?? [];
+      const pendingPanel = !preview.pendingPay?.length ? "" :
+        '<section class="allowance-alert warning"><strong>잠정 집계 · 아직 검토 중인 수당이 있습니다</strong>'+
+        '<p>아래 금액은 이번 품의와 지난달 비교 금액에 포함되지 않았습니다. 수당 관리에서 검토를 마치면 금액이 달라질 수 있습니다.</p>'+
+        '<ul>'+preview.pendingPay.map(item=>'<li>'+escapeHtml(pendingPayLine(item))+'</li>').join("")+'</ul></section>';
+      const changePanel = !changes.length ? "" :
+        '<section class="allowance-alert warning proposal-changes"><strong>지난달과 수당 차이가 큰 인원 · '+changes.length+'건</strong>'+
+        '<p>'+escapeHtml(comparisonRule)+' 이번 품의에 포함된 직원의 전체 근무지 합계입니다.</p><ul>'+
+        changes.map(change=>'<li>'+escapeHtml(payChangeLine(change))+'</li>').join("")+
+        '</ul><p>근무일과 시급, 조기 지급 내역을 확인하세요. 잘못됐다면 취소 후 수당 관리에서 수정하세요.</p>'+
+        '<label><input type="checkbox" id="prop-change-check"> 금액 차이를 확인했습니다</label></section>';
       const canApproveInitially = canReview && isConsistent;
 
       const { overlay, token } = mountAllowanceDialog({
@@ -244,6 +256,8 @@ export class AllowanceProposalManager {
         contentHtml: `
           <div class="pay-preview"><strong>지급 예정일 ${escapeHtml(payoutDates(preview.rows).join(" · "))}</strong>
           ${onAdjust ? '<button type="button" id="btn-prop-adjust" class="allowance-btn secondary">지급일 조정</button>' : ""}</div>
+          ${pendingPanel}
+          ${changePanel}
           ${preview.workChecks?.length ? '<div class="allowance-alert warning" role="status" id="proposal-work-checks"></div>' : ""}
           ${needsCheck ? `<div class="allowance-alert warning" role="alert">
             <strong>퇴사 예정자의 지급일을 확인하세요</strong>
@@ -356,6 +370,8 @@ export class AllowanceProposalManager {
               if (this.isSubmitting || this.isDestroyed || !canReview || !isConsistent) return;
               if (!this.dialog.isCurrent(token)) return;
 
+              const changeCheck=overlay.querySelector<HTMLInputElement>("#prop-change-check");
+              if (changes.length && !changeCheck?.checked) { changeCheck?.focus(); return; }
               const retirementReviewed = overlay.querySelector<HTMLInputElement>("#prop-retirement-check")?.checked;
               if (needsCheck && !retirementReviewed) {
                 overlay.querySelector<HTMLInputElement>("#prop-retirement-check")?.focus();
@@ -408,6 +424,7 @@ export class AllowanceProposalManager {
                   calculationIds: binding.calculationIds,
                   payoutDate: preview.payoutDate,
                   payoutFingerprint: preview.payoutFingerprint,
+                  ...(changes.length ? {reviewedPayChanges:changes} : {}),
                   retirementReviewed,
                   comment: commentInput?.value.trim() || undefined,
                   outputFormat,

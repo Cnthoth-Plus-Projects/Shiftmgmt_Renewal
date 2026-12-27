@@ -23,6 +23,16 @@ export class LoginScreen {
   private currentSession: AuthSession | null = null;
   private onLoginSuccess: (session: AuthSession) => void;
   private appVersion: string | null = null;
+  private installLabel = "";
+
+  private installNotice(health: import("../../shared/bridge/contracts").AppHealth): string {
+    const info = health.installation;
+    if (!info) return "";
+    const build = info.build ? " · 빌드 " + this.escape(info.build) : "";
+    if (info.channel === "test") return '<p class="login-channel is-test">시험판 · 연습 자료만 사용합니다.' + build + '</p>';
+    const reminder = info.hasTestShortcut ? '<p class="login-channel is-test">바탕화면에 시험판이 남아 있습니다. 실제 업무에는 ‘교대근무관리 시스템’을 사용하고 이전 테스트 바로가기는 치워 주세요.</p>' : "";
+    return '<p class="login-channel">정식판' + build + '</p>' + reminder;
+  }
   private isSubmitting = false;
 
   private lastErrorMessage = "";
@@ -48,7 +58,8 @@ export class LoginScreen {
     const bridge = window.appBridge;
     if (bridge) {
       try {
-        const ver = await bridge.getAppVersion();
+        const [ver, health] = await Promise.all([bridge.getAppVersion(), bridge.getAppHealth?.().catch(() => null)]);
+        this.installLabel = health?.ok ? this.installNotice(health.data) : "";
         if (ver) {
           this.appVersion = ver;
         } else {
@@ -203,6 +214,7 @@ export class LoginScreen {
         <span>교대근무관리 시스템</span>
         ${this.appVersion ? `<span class="login-version">v${this.escape(this.appVersion)}</span>` : ""}
       </h1>
+      ${this.installLabel}
       <p class="login-subtitle">업무를 시작하려면 로그인해 주세요</p>
     `;
     card.insertBefore(header, restoreSlot);
@@ -413,6 +425,7 @@ export class LoginScreen {
         <span>교대근무관리 시스템</span>
         ${this.appVersion ? `<span class="login-version">v${this.escape(this.appVersion)}</span>` : ""}
       </h1>
+      ${this.installLabel}
       <p class="login-subtitle">비밀번호 변경이 필요합니다</p>
     `;
     card.appendChild(header);

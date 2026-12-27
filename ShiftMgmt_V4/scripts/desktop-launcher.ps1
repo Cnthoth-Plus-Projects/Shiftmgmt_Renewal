@@ -67,6 +67,8 @@ function Find-RunningVersion {
 
 function Update-DesktopShortcut([string]$Version) {
     if (!$DesktopDirectory) { return }
+    $installed = Read-Utf8Json (Join-Path $base 'installation.json')
+    if ($installed.channel -eq 'test' -or [IO.Path]::GetFileName($base) -match '^ShiftMgmt_V4-Test(?:-|$)') { return }
     $linkPath = Join-Path $DesktopDirectory '교대근무관리 시스템.lnk'
     if (!(Test-Path -LiteralPath $linkPath -PathType Leaf)) { return }
     try {

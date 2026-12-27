@@ -36,7 +36,7 @@ const sanitizeFileSegment = (value: string) =>
 
 const createDisabledUpdateState = (version: string): UpdateStateSnapshot => ({
   enabled: false,
-  checksOnLaunch: process.env.SHIFTMGMT_INSTALLED_LAUNCH === "1",
+  checksOnLaunch: process.env.SHIFTMGMT_INSTALLED_LAUNCH === "1" && process.env.SHIFTMGMT_INSTALL_CHANNEL !== "test",
   status: "idle",
   currentVersion: version,
   availableManifest: null,
@@ -60,6 +60,11 @@ export const registerCoreRoutes = (
     });
 
     return createIpcSuccess({
+      ...(process.env.SHIFTMGMT_INSTALLED_LAUNCH === "1" ? { installation: {
+        channel: process.env.SHIFTMGMT_INSTALL_CHANNEL === "test" ? "test" as const : "release" as const,
+        build: process.env.SHIFTMGMT_BUILD_ID ?? "",
+        hasTestShortcut: process.env.SHIFTMGMT_TEST_SHORTCUT === "1"
+      } } : {}),
       ...health,
       bootstrapCredentialsFilePath: getAuthBootstrapCredentialsFilePath({
         userDataPath: context.dataDir,

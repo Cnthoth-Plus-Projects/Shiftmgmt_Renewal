@@ -1,3 +1,4 @@
+import { closeStages, comparisonRule, payChangeLine, pendingPayLine } from "../../shared/domain/month-close-progress";
 import { mountPayroll, mountHistory } from "./close-tools";
 import type { CloseReturn, CloseToolState } from "./workflow-guide";
 import { linkWorkSteps, showComparison } from "./work-comparison";
@@ -223,19 +224,41 @@ export class MonthCloseDialog {
       next.disabled=!unresolved;
       const total = sites.reduce((sum,site) => sum + site.amount,0);
       const finalized = sites.reduce((sum,site) => sum + site.finalizedAmount,0);
-      const ready = sites.length > 0 && !remaining.length && !notices.length;
+      const absent=snapshot.missingPerformance ?? [];
+      const ready = sites.length > 0 && !remaining.length && !notices.length && !absent.length;
       const title = !sites.length && !notices.length ? "점검할 자료가 없습니다" : ready ? "확인할 항목이 없습니다"
         : [remaining.length ? "근무지 " + remaining.length + "곳 확인 필요" : "",
-          notices.length ? "별도 확인 " + notices.length + "건" : ""].filter(Boolean).join(" · ");
+          notices.length ? "별도 확인 " + notices.length + "건" : "",
+          absent.length ? "전월 품의자 중 실적 미확인 "+absent.length+"명" : ""].filter(Boolean).join(" · ");
       const stats = node("div","", "close-check-summary" + (ready ? " is-clear" : ""));
       stats.append(node("strong", title),node("span","전체 " + sites.length + "곳"),
         node("span","수당 산출 " + total.toLocaleString("ko-KR") + "원"),
         node("span","결재 확인 " + finalized.toLocaleString("ko-KR") + "원"));
+      const outstandingAmount = sites.reduce((n,site)=>n+(site.outstanding?.amount??0),0);
+      const excluded = sites.reduce((n,site)=>n+(site.outstanding?.unpriced??0)+(site.outstanding?.rejected??0),0);
+      const unknown = sites.reduce((n,site)=>n+(site.outstanding?.unknown??0),0);
+      stats.append(node("strong","미처리 "+(snapshot.outstandingPeople??0)+"명 · 미결 산출액 "+outstandingAmount.toLocaleString("ko-KR")+"원"),
+        node("span","미산출·반려 "+excluded+"건은 금액 제외"+(unknown ? " · 사번 미확인 "+unknown+"건은 인원 제외":"")));
       summary.replaceChildren(stats);
       list.replaceChildren();
+      if (absent.length) {
+        const panel=node("details","","close-print-checks");
+        panel.open=true;
+        panel.append(node("summary","지난달에 품의했지만 이번 달 실적이 없는 직원 "+absent.length+"명"),
+          node("p","전체 근무지에서 확인했습니다. ‘실적 확인’을 누르고 ‘조회’한 뒤 회신 엑셀과 비교하세요. 이번 달 수당 대상 근무가 없었다면 추가 작업은 필요 없습니다."));
+        for (const item of absent) {
+          const row=node("div","","close-check-step");
+          row.append(node("span",item.name+" ("+item.code+") · "+item.previousMonth+" 품의 "+item.amount.toLocaleString("ko-KR")+"원"),
+            guideButton("실적 확인",()=>{
+              if (this.modal.isCurrent(token)) depart({menu:"performance-intake",month:month.value,employeeCode:item.code},row);
+            }));
+          panel.append(row);
+        }
+        list.append(panel);
+      }
       for (const item of notices) list.append(step(item));
       const visible = only.checked ? remaining : sites;
-      if (!visible.length && !notices.length) {
+      if (!visible.length && !notices.length && !absent.length) {
         list.append(node("p", !sites.length ? "근무월을 확인하세요. 회신을 새로 넣었다면 실적 관리에서 먼저 조회하세요." :
           "모든 근무지를 확인했습니다. ‘확인할 근무지만’을 해제하면 전체 내역을 볼 수 있습니다.","close-check-hint"));
       }
@@ -248,10 +271,37 @@ export class MonthCloseDialog {
           site.approved ? "확인 완료" : "지급 대상 없음",site.issues.length ? "needs-check" : "checked");
         top.append(node("strong",site.name),node("span","승인 " + site.approved + "건 · " + site.amount.toLocaleString("ko-KR") + "원"),badge);
         const state = node("div","","close-check-state");
-        state.append(...[site.published ? "배포됨" : site.exported ? "엑셀 출력됨" : site.scheduled ? "근무표 생성됨" : "근무표 없음",
-          site.returned ? "회신 확인" : "회신 미확인", "승인 " + site.approved + "건",
-          "품의 결재 " + site.finalized + "건", "문서 확인 " + site.documented + "건"].map(text => node("span",text)));
-        card.append(top,state,...site.issues.map(item => step(item,site)));
+        const stages=closeStages(site);
+        const open=site.outstanding;
+        const track=node("div","","close-track");
+        for (const stage of stages) {
+          const cell=node("div","",stage.done?"is-done":"is-open");
+          cell.append(node("strong",(stage.done?"✓ ":"○ ")+stage.name),node("span",stage.label));
+          track.append(cell);
+        }
+        top.append(node("span",stages.filter(s=>s.done).length+"/4단계 · 미처리 "+(open?.people??0)+"명 · "+(open?.amount??0).toLocaleString("ko-KR")+"원","close-progress"));
+        state.append(node("span","문서 확인 "+site.documented+"건"));
+        if (open) state.append(node("span","미산출 "+open.unpriced+"건 · 반려 "+open.rejected+"건"+(open.unknown?" · 사번 미확인 "+open.unknown+"건":"")));
+        card.append(top,track,state);
+        if (site.reviewPending) state.append(node("span","잠정 집계 · 검토 대기 "+site.reviewPending+"건은 전월 비교에서 제외했습니다."));
+        if (site.payChanges?.length) {
+          const changes=node("details","","close-print-checks");
+          changes.append(node("summary","지난달과 수당 차이가 큰 인원 "+site.payChanges.length+"명"),
+            node("p","전체 근무지 합산 · "+comparisonRule));
+          for (const change of site.payChanges) {
+            const row=node("div","","close-check-step");
+            const desc=node("div");
+            desc.append(node("span",payChangeLine(change)));
+            for (const item of change.pending ?? []) desc.append(node("p",pendingPayLine(item)+" · 비교 금액에서 제외"));
+            row.append(desc,guideButton("수당 내역 확인",()=>{
+              if (!this.modal.isCurrent(token)) return;
+              depart({menu:"allowance-calc",month:month.value,employeeCode:change.code,status:"all"},row);
+            }));
+            changes.append(row);
+          }
+          card.append(changes);
+        }
+        card.append(...site.issues.map(item => step(item,site)));
         for (const note of site.replacementNotes??[]) card.append(node("p",note,"close-replacement"));
         if (site.printChecks?.length) {
           const details = node("details","","close-print-checks");

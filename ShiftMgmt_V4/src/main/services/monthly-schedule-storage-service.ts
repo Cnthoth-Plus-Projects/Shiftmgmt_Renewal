@@ -86,7 +86,7 @@ const toScheduleRecord = (
   items
 });
 
-export const listStoredMonthlySchedules = (siteId?: string, range?: { from:string; to:string }): MonthlyScheduleRecord[] => {
+export const listStoredMonthlySchedules = (siteId?: string, range?: { from:string; to:string; includeInactive?:boolean }): MonthlyScheduleRecord[] => {
   const database = getSqliteDatabase();
 
   if (!database || !isSqliteStorageReady()) {
@@ -132,7 +132,7 @@ export const listStoredMonthlySchedules = (siteId?: string, range?: { from:strin
   const itemsByScheduleId = new Map<string, MonthlyScheduleItem[]>();
 
   itemRows.forEach((itemRow) => {
-    if (!shouldIncludeScheduleItem(itemRow)) {
+    if (!range?.includeInactive && !shouldIncludeScheduleItem(itemRow)) {
       return;
     }
 
@@ -147,7 +147,7 @@ export const listStoredMonthlySchedules = (siteId?: string, range?: { from:strin
 // Raw items grouped by schedule_id WITHOUT the retired-visibility filter that listStoredMonthlySchedules
 // applies. Restore uses this to judge completeness/signature so a hidden (retired) null-time or
 // degenerate row is still detected and cleaned up, rather than being masked by the active-item view.
-export const listRawMonthlyScheduleItemsByScheduleId = (): Map<string, MonthlyScheduleItem[]> => {
+export const listRawMonthlyScheduleItemsByScheduleId = (scheduleId?:string): Map<string, MonthlyScheduleItem[]> => {
   const database = getSqliteDatabase();
   const result = new Map<string, MonthlyScheduleItem[]>();
 
@@ -166,8 +166,9 @@ export const listRawMonthlyScheduleItemsByScheduleId = (): Map<string, MonthlySc
     FROM monthly_schedule_items
     INNER JOIN employees
       ON employees.id = monthly_schedule_items.employee_id
+    ${scheduleId ? "WHERE monthly_schedule_items.schedule_id = ?" : ""}
     ORDER BY monthly_schedule_items.work_date ASC, monthly_schedule_items.sort_order ASC, employees.employee_code ASC
-  `).all() as unknown as MonthlyScheduleItemRow[];
+  `).all(...(scheduleId ? [scheduleId] : [])) as unknown as MonthlyScheduleItemRow[];
 
   itemRows.forEach((itemRow) => {
     const items = result.get(itemRow.schedule_id) ?? [];

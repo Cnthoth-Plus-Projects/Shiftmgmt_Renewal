@@ -407,3 +407,51 @@ describe("Windows update archive validation", () => {
     expect(readFileSync(path.join(dest, expectedPackage, "VERSION"), "utf8")).toBe("1.0.5");
   });
 });
+
+it("시험판은 지정된 전용 폴더만 열고 이전 시험판의 운영 DB 연결을 거부한다", async () => {
+  const {validateInstallChannel} = await loadUpdater();
+  const root = path.resolve("ShiftMgmt_V4-Test-1.0.30");
+  const dataRoot = path.resolve("ShiftMgmt_V4");
+  expect(validateInstallChannel(path.resolve("official"), {dataRoot})).toBe("release");
+  expect(() => validateInstallChannel(root, {dataRoot})).toThrow("운영 자료");
+  expect(() => validateInstallChannel(root, {dataRoot,channel:"test"})).toThrow("운영 자료");
+  expect(validateInstallChannel(root, {dataRoot:root+"-test-data",channel:"test"})).toBe("test");
+});
+
+it("retains CommonJS files, licenses and fonts for compact packages", async () => {
+  const source=path.resolve("scripts/lib/runtime-dependencies.mjs");
+  const script="import {includeRuntimeDependency as use} from "+JSON.stringify(pathToFileURL(source).href)+"; console.log(JSON.stringify("+JSON.stringify([
+    "exceljs/lib/xlsx/xlsx.js","pdf-lib/cjs/api/index.js","exceljs/LICENSE","@fontkit/fontkit/res/font.ttf",
+    "exceljs/dist/exceljs.min.js","pdf-lib/es/api/index.js","a/b.d.ts","x.js.map"
+  ])+".map(use)))";
+  const result=spawnSync(process.execPath,["--input-type=module","-e",script],{encoding:"utf8",windowsHide:true});
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual([true,true,true,true,false,false,false,false]);
+});
+
+it.skipIf(process.platform!=="win32")("explains test reinstall on an existing program, data or shortcut without changing them",()=>{
+  const root=mkdtempSync(path.join(os.tmpdir(),"shiftmgmt-reinstall-"));
+  roots.push(root);
+  const pkg=path.join(root,"package");
+  mkdirSync(path.join(pkg,"scripts"),{recursive:true});
+  writeFileSync(path.join(pkg,"PACKAGE_MANIFEST.json"),JSON.stringify({channel:"test"}));
+  const script=path.join(pkg,"scripts","fresh-install.ps1");
+  writeFileSync(script,"\uFEFF"+readFileSync("build/fresh-install.ps1","utf8").replace(/^\uFEFF/,""));
+  for (const kind of ["install","data","shortcut"]) {
+    const desktop=path.join(root,kind);
+    const install=path.join(desktop,"ShiftMgmt_V4-Test");
+    mkdirSync(desktop);
+    const old = kind==="shortcut" ? path.join(desktop,"교대근무관리 시스템 테스트.lnk") :
+      path.join(kind==="install"?install:install+"-test-data","preserved.txt");
+    mkdirSync(path.dirname(old),{recursive:true}); writeFileSync(old,"preserved");
+    const result=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",
+      "[Console]::OutputEncoding=[Text.Encoding]::UTF8; & $env:TEST_INSTALL_SCRIPT -InstallRoot $env:TEST_INSTALL_ROOT -DesktopDirectory $env:TEST_DESKTOP; exit $LASTEXITCODE"],
+      {encoding:"utf8",windowsHide:true,env:{...process.env,TEST_INSTALL_SCRIPT:script,TEST_INSTALL_ROOT:install,TEST_DESKTOP:desktop}});
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("시험판은 자동 업데이트되지 않습니다");
+    expect(result.stdout).toContain("JSON 백업");
+    expect(result.stdout).toContain("INSTALL.cmd");
+    expect(result.stdout).not.toContain("바로가기를 다시 열면 업데이트");
+    expect(readFileSync(old,"utf8")).toBe("preserved");
+  }
+},30000);

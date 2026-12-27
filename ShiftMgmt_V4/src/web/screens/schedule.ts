@@ -372,9 +372,22 @@ export class ScheduleScreen {
         this.activeOperation = null; this.busy = false; window.removeEventListener("beforeunload", this.beforeUnloadHandler); this.updateView();
       },
       readResult: <T>(result: BridgeResult<T>, label: string) => this.readResult(result, label),
-      refreshContext: async () => {
+      resolveCheck: key => {
+        if (!current()) return;
+        const target={siteId:snapshot.siteId, month:snapshot.targetMonth, scheduleId:snapshot.selectedScheduleId};
+        if (key==="holiday") this.openWorkflow?.({menu:"operations",holiday:{year:this.selectedYear,returnTo:target}});
+        else if (key==="folder") this.openWorkflow?.({menu:"operations",setting:"scheduleExportDir"});
+        else if (key==="team" || key==="assignment" || key==="employment") this.openWorkflow?.({menu:"sites",target,issue:"assignments"});
+        else {
+          this.currentTab="calendar"; this.updateView();
+          const simulate = this.container.querySelector<HTMLButtonElement>("#btn-schedule-simulate");
+          if (key==="hours" && simulate && !simulate.disabled) simulate.click();
+          else this.container.querySelector<HTMLElement>("#schedule-screen")?.scrollIntoView({block:"start"});
+        }
+      },
+      refreshContext: async (exportId=snapshot.exportId??undefined) => {
         if (!bridge || !current()) return null;
-        const response = await bridge.getSchedulePreparationContext(Number(snapshot.targetMonth.slice(0, 4)));
+        const response = await bridge.getSchedulePreparationContext(Number(snapshot.targetMonth.slice(0, 4)),exportId);
         if (!current()) return null;
         const context = this.readResult(response, "게시 폴더 조회");
         if (!context || context.year !== Number(snapshot.targetMonth.slice(0, 4)) || !context.publishDirectory) throw new Error("게시 폴더를 확인하지 못했습니다. 설정을 확인하고 다시 조회해 주세요.");

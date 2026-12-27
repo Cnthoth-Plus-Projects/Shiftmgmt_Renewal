@@ -6,6 +6,9 @@ $windowScript = $PSCommandPath
 $sessionId = if ($HandoffSession -eq [Guid]::Empty) { [Guid]::NewGuid() } else { $HandoffSession }
 $sessionDir = Join-Path ([IO.Path]::GetTempPath()) ('shiftmgmt-start-' + $sessionId.ToString('N'))
 [IO.Directory]::CreateDirectory($sessionDir) | Out-Null
+$env:SHIFTMGMT_TEST_SHORTCUT = '0'
+$desktop = [Environment]::GetFolderPath('DesktopDirectory')
+if ($desktop -and (Get-ChildItem -LiteralPath $desktop -Filter '교대근무관리 시스템*테스트*.lnk' -File -ErrorAction SilentlyContinue | Select-Object -First 1)) { $env:SHIFTMGMT_TEST_SHORTCUT = '1' }
 $progressPath = Join-Path $sessionDir 'progress.jsonl'
 $controlPath = Join-Path $sessionDir 'stop.request'
 $stdoutPath = Join-Path $sessionDir 'startup.log'
@@ -265,7 +268,10 @@ $timer.Add_Tick({
         $ui.Percent.Text = if ($packet.indeterminate) { '진행 중' } else { ([int]$ui.Progress.Value).ToString() + '%' }
         $ui.Stage.Text = $packet.stage
         $ui.Message.Text = $packet.message
-        if ($packet.version) { $ui.Version.Text = 'v' + $packet.version }
+        if ($packet.version) {
+          $ui.Version.Text = 'v' + $packet.version
+          if ($packet.testInstall) { $ui.Version.Text = '시험판 ' + $ui.Version.Text; $window.Title='교대근무관리 시스템 · 시험판' }
+        }
         if ($packet.url) { $state.url=$packet.url }
         if ($packet.status -eq 'error' -and ($packet.pid -eq $state.process.Id -or $state.process.HasExited)) { $state.failed=$true; $ui.Progress.Foreground=[Windows.Media.Brushes]::IndianRed; $ui.OpenLog.Visibility='Visible'; $ui.Hint.Text='안내 보기에서 실행 기록을 확인할 수 있습니다.' }
         if ($packet.status -eq 'closing') { $state.closing=$true; $tray.Visible=$false }

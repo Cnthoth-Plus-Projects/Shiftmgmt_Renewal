@@ -446,3 +446,6 @@
 .session-verify-actions button {
   width: 100%;
 }
+
+.login-channel { color:var(--text-sub); margin:6px 0 0; font-size:12px; line-height:1.55; }
+.login-channel.is-test, .status-version.is-test { border:1px solid #db9b38; background:#fff3d7; color:#704108; padding:6px 10px; border-radius:7px; font-size:13px; font-weight:700; }

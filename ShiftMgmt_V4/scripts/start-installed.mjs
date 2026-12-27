@@ -7,13 +7,14 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { findChrome } from "./lib/find-chrome.mjs";
 import { verifyInstalledPackage } from "./verify-windows-package.mjs";
-import { isNewerVersion, matchesRunningInstallation, newRestartId, rejectInstalledUpdate, resolveInstalledUpdate, restartFile, runUpdatedLauncher, saveUpdateNotice, stopForUpdate, updateBaseContext, updateNoticePath } from "./lib/installed-update.mjs";
+import { validateInstallChannel, isNewerVersion, matchesRunningInstallation, newRestartId, rejectInstalledUpdate, resolveInstalledUpdate, restartFile, runUpdatedLauncher, saveUpdateNotice, stopForUpdate, updateBaseContext, updateNoticePath } from "./lib/installed-update.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const option = name => { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : undefined; };
 const progressFile = option("--progress-file"), controlFile = option("--control-file");
 const nativeLogoutHandoff = process.argv.includes("--native-logout-handoff") &&
   [progressFile, controlFile].every(file => file && path.isAbsolute(file));
+let testInstall = false;
 let progress = 0, runningVersion = "", runningUrl = "", controlPoll;
 const openingUpdate = process.argv.includes("--update-launch");
 const retryUpdate = process.argv.includes("--retry-update");
@@ -27,7 +28,7 @@ function report(percent, stage, message, status = "loading", extra = {}) {
   const shownStage = openingUpdate && percent <= 28 && status === "loading" ? "프로그램 여는 중" : stage;
   appendFileSync(progressFile, JSON.stringify({
     percent: shownPercent, stage: shownStage, message, status, elapsedMs: Math.round(performance.now() - launchClock),
-    version: runningVersion, url: runningUrl, pid: process.pid, updateNoticeFile,
+    version: runningVersion, testInstall, url: runningUrl, pid: process.pid, updateNoticeFile,
     ...(updateNotice && { updateNotice, retryableUpdate }), ...extra
   }) + "\n");
 }
@@ -142,12 +143,16 @@ async function startInstalled() {
   const config = JSON.parse(readFileSync(path.join(root, "installation.json"), "utf8"));
   if (config.version !== manifest.version || typeof config.dataRoot !== "string" || !path.isAbsolute(config.dataRoot)) throw new Error("설치 정보를 확인할 수 없습니다. 설치 안내를 확인해 주세요.");
   const chrome = findChrome();
+  if (manifest.channel === "test" && config.channel !== "test") throw new Error("시험판은 전용 자료 폴더로 다시 설치하세요.");
+  testInstall = validateInstallChannel(root, config) === "test";
+  process.env.SHIFTMGMT_INSTALL_CHANNEL = testInstall ? "test" : "release";
+  process.env.SHIFTMGMT_BUILD_ID = String(manifest.buildId ?? manifest.sourceCommit ?? "").slice(0,10);
   report(28, "실행 환경 준비", "Chrome과 실행 포트를 확인합니다.");
   const dataRoot = path.resolve(config.dataRoot);
   if (progressFile && path.isAbsolute(progressFile) && process.argv.includes("--native-exit-prompt")) {
     updateNoticeFile = updateNoticePath(dataRoot);
   }
-  let port = Number(process.env.SHIFTMGMT_PORT ?? "8734");
+  let port = Number(process.env.SHIFTMGMT_PORT ?? (testInstall ? "8735" : "8734"));
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("실행 포트 설정을 확인해 주세요.");
   const updateContext = updateBaseContext(root, config, manifest, verified);
   // Older native windows do not handle the logout handoff. Start the updated
@@ -215,7 +220,7 @@ async function startInstalled() {
     } else {
       port = running.port;
       runningVersion = running.health.version;
-      if (!process.argv.includes("--skip-update")) {
+      if (!testInstall && !process.argv.includes("--skip-update")) {
         report(38, retryUpdate ? "업데이트 다시 확인 중" : "업데이트 확인", "GitHub에서 최신 정식 버전을 확인합니다.");
         prepared = await checkUpdate();
         if (prepared && isNewerVersion(prepared.version, runningVersion)) {
@@ -241,7 +246,7 @@ async function startInstalled() {
   }
   runningVersion = manifest.version;
   if (!ownsLock) acquireLock(dataRoot);
-  if (!process.argv.includes("--skip-update")) {
+  if (!testInstall && !process.argv.includes("--skip-update")) {
     if (!prepared) report(38, retryUpdate ? "업데이트 다시 확인 중" : "업데이트 확인", "사용 가능한 버전을 확인합니다. 연결되지 않아도 현재 버전으로 시작합니다.");
     let update = prepared ?? await checkUpdate();
     if (update?.root === root) update = null;

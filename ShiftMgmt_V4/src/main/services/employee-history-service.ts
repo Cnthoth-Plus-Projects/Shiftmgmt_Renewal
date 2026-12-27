@@ -373,9 +373,9 @@ const reviseStoredEmployeeWageRate = (
   return listStoredEmployeeWageRates(input.employeeId).find(r => r.id === current.id)!;
 };
 
-export const listStoredEmployeeAssignments = (
-  employeeId: string
-): EmployeeSiteAssignment[] => {
+export const listStoredEmployeeAssignments = (employeeId: string) => readAssignmentHistory("employee_id", employeeId);
+export const listSiteAssignmentHistory = (siteId: string) => readAssignmentHistory("site_id", siteId);
+function readAssignmentHistory(key: "employee_id" | "site_id", value:string): EmployeeSiteAssignment[] {
   const database = getSqliteDatabase();
 
   if (!database || !isSqliteStorageReady()) {
@@ -394,16 +394,16 @@ export const listStoredEmployeeAssignments = (
       ON employees.id = employee_site_assignments.employee_id
     INNER JOIN sites
       ON sites.id = employee_site_assignments.site_id
-    WHERE employee_site_assignments.employee_id = ?
+    WHERE employee_site_assignments.${key} = ?
     ORDER BY
       CASE employee_site_assignments.status WHEN 'active' THEN 0 ELSE 1 END ASC,
       employee_site_assignments.start_date DESC,
       employee_site_assignments.sort_order ASC,
       employee_site_assignments.created_at DESC
-  `).all(employeeId) as unknown as EmployeeAssignmentRow[];
+  `).all(value) as unknown as EmployeeAssignmentRow[];
 
   return rows.map(toAssignmentRecord);
-};
+}
 
 // 시급은 이력 어느 자리에나 넣을 수 있다(소급 인상·오등록 정정). 넣은 뒤에도 기간이 겹치지
 // 않도록 앞뒤 줄을 맞춘다: 시작일이 같은 줄은 고쳐 쓰고, 새 시작일을 물고 있던 앞줄은 전날로

@@ -23,6 +23,8 @@ export interface CloseIssue {
 }
 
 export interface MonthCloseSite {
+  outstanding?: { people:number; amount:number; unpriced:number; rejected:number; unknown:number };
+  payChanges?: import("./month-close-progress").PayChange[];
   name: string;
   siteId?: string;
   scheduleId?: string;
@@ -56,6 +58,8 @@ export interface MonthCloseCheck {
   month: string;
   checkedAt: string;
   sites: MonthCloseSite[];
+  outstandingPeople?:number;
+  missingPerformance?: Array<{code:string; name:string; previousMonth:string; amount:number}>;
   notices: CloseIssue[];
   reviewHistory?: WorkConfirmation[];
 }

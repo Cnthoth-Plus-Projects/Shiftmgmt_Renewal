@@ -1,3 +1,4 @@
+import { payReview } from "../../shared/domain/month-close-progress";
 import { randomUUID } from "node:crypto";
 
 import type { BridgeResult } from "../../shared/bridge/contracts";
@@ -11,6 +12,7 @@ import { isLegacyUnknownCode } from "../../shared/domain/legacy-identity";
 import { validPreviewPayouts } from "../../shared/domain/allowance-payout";
 import {
   approvalsInProgress,
+  listApprovedAllowanceCalculationResults,
   listAllowanceCalculationsByIds,
   updateAllowanceCalculationStatus
 } from "./approved-allowance-calculation-service";
@@ -112,6 +114,9 @@ export const previewAllowanceProposalApproval = (input: {
       };
     }
     const data = buildAllowanceProposalPreview(input);
+    const {changes,pending} = payReview(listApprovedAllowanceCalculationResults(),data.rows);
+    if (pending.length) data.pendingPay = pending;
+    if (changes.length) data.payChanges = changes;
     const latest = listLatestPerformanceApprovalsByLogicalKey();
     const entries = approvedWork(latest,data.workMonths ?? [data.workMonth]);
     const selected = calculations.flatMap(row => entries.get(row.snapshot.performanceApprovalId) ?? []);
@@ -316,6 +321,11 @@ export const approveAllowanceProposal = async (
     }
 
     const previewSnapshot = buildAllowanceProposalPreview({ calculationIds, payoutDate: input.payoutDate });
+    const {changes,pending} = payReview(listApprovedAllowanceCalculationResults(),previewSnapshot.rows);
+    if (pending.length) previewSnapshot.pendingPay=pending;
+    if (JSON.stringify(input.reviewedPayChanges ?? []) !== JSON.stringify(changes))
+      throw new Error("지난달과 수당 차이가 큰 인원과 금액을 다시 미리보기에서 확인하세요.");
+    if (changes.length) previewSnapshot.payChanges=changes;
     if (!validPreviewPayouts(previewSnapshot)) {
       throw new Error("정규·조기 지급액 또는 지급일이 다릅니다. 지급일 조정에서 날짜를 확인한 뒤 다시 미리보기 하세요.");
     }
@@ -359,6 +369,8 @@ export const approveAllowanceProposal = async (
     if (buildAllowanceProposalPreview({ calculationIds, payoutDate: input.payoutDate }).payoutFingerprint !== previewSnapshot.payoutFingerprint) {
       throw new Error("출력 중 수당 또는 지급일이 변경되어 결재가 취소되었습니다.");
     }
+    if (JSON.stringify(payReview(listApprovedAllowanceCalculationResults(),previewSnapshot.rows)) !== JSON.stringify({changes,pending}))
+      throw new Error("출력 중 비교 금액이 바뀌었습니다. 다시 미리보기에서 확인하세요.");
     persistProposalApprovalResult({
       record,
       calculationIds

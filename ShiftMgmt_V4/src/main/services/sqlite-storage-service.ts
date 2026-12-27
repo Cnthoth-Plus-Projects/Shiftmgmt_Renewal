@@ -876,6 +876,8 @@ export const migrateDatabase = (database: DatabaseSync) => {
   ensureColumn(database, "monthly_schedule_items", "sort_order", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(database, "schedule_plan_exports", "template_version_id", "TEXT");
   ensureColumn(database, "schedule_plan_exports", "template_version_label", "TEXT");
+  ensureColumn(database, "schedule_plan_exports", "output_sha256", "TEXT");
+  ensureColumn(database, "schedule_plan_exports", "published_at", "TEXT");
   ensureColumn(
     database,
     "document_template_versions",
@@ -1051,10 +1053,13 @@ export const migrateDatabase = (database: DatabaseSync) => {
 // roster schema, take a consistent SQLite snapshot including committed WAL pages.
 function prepareRosterUpgrade(database: DatabaseSync, dbPath: string): boolean {
   const columns = database.prepare("PRAGMA table_info(monthly_schedules)").all();
-  if (!columns.length || columns.some(c => c.name === "simulation_json")) return false;
+  if (!columns.length) return false;
+  const legacyRoster = !columns.some(c => c.name === "simulation_json");
+  const exports = database.prepare("PRAGMA table_info(schedule_plan_exports)").all();
+  if (!legacyRoster && ["output_sha256","published_at"].every(key => exports.some(c => c.name === key))) return false;
   const directory = path.join(path.dirname(dbPath), "backups", "upgrades");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const snapshot = path.join(directory, "before-1.0.26-" + stamp + "-" + randomUUID() + ".sqlite");
+  const snapshot = path.join(directory, (legacyRoster ? "before-1.0.26-" : "before-1.0.30-") + stamp + "-" + randomUUID() + ".sqlite");
   try {
     mkdirSync(directory, {recursive:true});
     database.prepare("VACUUM INTO ?").run(snapshot);

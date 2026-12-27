@@ -17,7 +17,7 @@ export default tseslint.config(
       "build/**",
       "*.config.js",
       "*.config.mjs",
-      "*.config.ts"
+      "*.config.ts", "*.config.mts"
     ]
   },
   js.configs.recommended,

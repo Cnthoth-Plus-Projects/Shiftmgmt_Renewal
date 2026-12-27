@@ -1127,11 +1127,7 @@ const ensureDocumentTemplateSourceUpgrade = (input: {
     return;
   }
 
-  const upgradedSourcePath = path.resolve(
-    process.cwd(),
-    "양식샘플",
-    input.sourceFileName
-  );
+  const upgradedSourcePath = resolveBundledSeedDocumentTemplatePath(input.sourceFileName);
   const current = database.prepare(`
     SELECT id, source_path
     FROM document_template_versions
@@ -1143,7 +1139,9 @@ const ensureDocumentTemplateSourceUpgrade = (input: {
     return;
   }
 
-  if (path.resolve(current.source_path) === path.resolve(upgradedSourcePath)) {
+  // Only replace our own legacy sample paths. User registrations may be offline.
+  if (current.source_path === upgradedSourcePath ||
+      (current.source_path !== "내장 양식" && !/[\\/](양식샘플|templates[\\/]defaults)[\\/][^\\/]+$/i.test(current.source_path))) {
     return;
   }
 
@@ -1157,6 +1155,11 @@ const ensureDocumentTemplateSourceUpgrade = (input: {
 };
 
 const ensureDocumentTemplateSourceUpgrades = () => {
+  ensureDocumentTemplateSourceUpgrade({
+    id: "template-attachment2-2026-1",
+    sourceFileName: "별첨2_샘플.xlsx",
+    versionLabel: "2026.1"
+  });
   ensureDocumentTemplateSourceUpgrade({
     id: "template-proposal-2026-1",
     sourceFileName: "품의서_2026-04_수정본.xlsx",

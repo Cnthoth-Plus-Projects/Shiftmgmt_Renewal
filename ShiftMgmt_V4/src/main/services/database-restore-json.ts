@@ -175,7 +175,7 @@ export const TABLE_SCHEMA_COLUMNS: Record<string, readonly string[]> = {
     "id", "schedule_id", "employee_id", "team_label", "sort_order", "work_date", "duty_code", "start_time", "end_time", "break_minutes"
   ],
   schedule_plan_exports: [
-    "id", "schedule_id", "schedule_month", "site_name", "pattern_name", "template_version_id", "template_version_label", "output_file_name", "output_path", "update_count", "publish_status", "published_path", "exported_at"
+    "id", "schedule_id", "schedule_month", "site_name", "pattern_name", "template_version_id", "template_version_label", "output_file_name", "output_path", "update_count", "publish_status", "published_path", "exported_at", "output_sha256", "published_at"
   ],
   holiday_calendars: [
     "id", "year", "source_name", "source_version", "created_at"
@@ -496,6 +496,8 @@ const TABLE_COLUMN_CONTRACTS: Record<string, readonly TableColumnContract[]> = {
     { name: "publish_status", declaredType: "TEXT", notNull: true },
     { name: "published_path", declaredType: "TEXT", notNull: false },
     { name: "exported_at", declaredType: "TEXT", notNull: true },
+    { name: "output_sha256", declaredType: "TEXT", notNull: false },
+    { name: "published_at", declaredType: "TEXT", notNull: false },
   ],
   holiday_calendars: [
     { name: "id", declaredType: "TEXT", notNull: false },
@@ -1074,6 +1076,11 @@ export const parseAndValidateBackupJson = (
       throw err;
     }
 
+    // Pre-1.0.30 backups have neither field. Never trust the file currently at an old path.
+    if (tableName === "schedule_plan_exports" && rows.every(r => r && typeof r === "object" &&
+        !Array.isArray(r) && !("output_sha256" in r) && !("published_at" in r))) {
+      for (const r of rows) { r.output_sha256 = null; r.published_at = null; }
+    }
     if (tableName === "monthly_schedules") {
       // Backups from before simulation support have no such field on any row.
       if (rows.every(r => r && typeof r==="object" && !Array.isArray(r) && !("simulation_json" in r))) {

@@ -1,9 +1,9 @@
-import { closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { saveStoredAppSettings } from "./app-settings-storage-service";
+import { getStoredAppSettingsSnapshot, saveStoredAppSettings } from "./app-settings-storage-service";
 import { listStoredEmployees } from "./employee-storage-service";
 import {
   resetMonthlyScheduleStorageForTest,
@@ -14,7 +14,7 @@ import {
   listStoredSchedulePlanExports,
   resetSchedulePlanExportHistoryForTest
 } from "./schedule-plan-export-history-service";
-import { publishSchedulePlanExport } from "./schedule-plan-publish-service";
+import { inspectPublication, publishSchedulePlanExport } from "./schedule-plan-publish-service";
 import { listStoredShiftPatterns } from "./shift-pattern-storage-service";
 import { listStoredSites } from "./site-storage-service";
 import { initializeSqliteStorage, resetSqliteStorageForTest } from "./sqlite-storage-service";
@@ -110,6 +110,25 @@ describe("schedule-plan-publish-service", () => {
       scheduleId: schedule.id,
       userDataPath: process.cwd()
     });
+    const invalid=path.join(exported!.outputPath,"하위폴더");
+    const original=readFileSync(exported!.outputPath);
+    const settings=getStoredAppSettingsSnapshot({userDataPath:process.cwd()});
+    const inspect=()=>inspectPublication(exported!.id,publishDir,settings).checks.find(c=>c.key==="folder");
+    expect(inspect()?.blocked).toBe(false);
+    const other=await exportMonthlySchedulePlan({scheduleId:saveStoredMonthlySchedule({
+      siteId:site!.id,patternId:pattern!.id,scheduleMonth:"2024-08",generatedBy:"admin",
+      items:schedule.items.map(i=>({...i,workDate:"2024-08-27"}))
+    }).id,userDataPath:process.cwd(),outputDir:exportDir});
+    for (const bytes of [readFileSync(other!.outputPath),Buffer.from("broken"),Buffer.alloc(0)]) {
+      writeFileSync(exported!.outputPath,bytes);
+      expect(inspect()).toMatchObject({blocked:true,regenerate:true});
+      expect(()=>publishSchedulePlanExport({exportId:exported!.id,userDataPath:process.cwd(),outputDir:publishDir})).toThrow("엑셀");
+      expect(existsSync(path.join(publishDir,exported!.outputFileName))).toBe(false);
+      expect(listStoredSchedulePlanExports(schedule.id)[0].publishStatus).toBe("draft");
+    }
+    writeFileSync(exported!.outputPath,original);
+    expect(()=>publishSchedulePlanExport({exportId:exported!.id,userDataPath:process.cwd(),outputDir:invalid})).toThrow("게시 폴더");
+    expect(listStoredSchedulePlanExports(schedule.id)[0]?.publishStatus).not.toBe("published");
     const published = publishSchedulePlanExport({
       exportId: exported!.id,
       userDataPath: process.cwd()
@@ -119,11 +138,38 @@ describe("schedule-plan-publish-service", () => {
     expect(published?.publishedPath).toBeTruthy();
     expect(published?.templateVersionLabel).toBe("근무표 양식 1");
     expect(existsSync(published!.publishedPath!)).toBe(true);
-    expect(listStoredSchedulePlanExports()[0]?.publishStatus).toBe("published");
+    expect(listStoredSchedulePlanExports(schedule.id)[0]?.publishStatus).toBe("published");
+    expect(readFileSync(published!.publishedPath!).equals(original)).toBe(true);
     expect(path.dirname(exported!.outputPath)).toBe(path.resolve(exportDir, "2024년", "10월"));
     expect(path.dirname(published!.publishedPath!)).toBe(path.resolve(exportDir, "배포"));
     expect(existsSync(path.join(publishDir, exported!.outputFileName))).toBe(false);
   });
+
+  it("publishes against the last posted adjacent roster including a repost, not a newer draft",async()=>{
+    const userDataPath=path.dirname(publishDir);
+    initializeSqliteStorage({dbPath:path.join(userDataPath,"boundary.sqlite")});
+    const site=listStoredSites().find(s=>s.name==="보라매DC")!;
+    const pattern=listStoredShiftPatterns(site.id)[0];
+    const employee=listStoredEmployees({siteId:site.id}).find(e=>e.employeeCode==="EMP-001")!;
+    const make=async (date:string,start:string,end:string)=>{
+      const saved=saveStoredMonthlySchedule({siteId:site.id,patternId:pattern.id,generatedBy:"admin",scheduleMonth:date.slice(0,7),
+        items:[{employeeCode:employee.employeeCode,workDate:date,dutyCode:start==="19:00"?"N":"D",startTime:start,endTime:end,breakMinutes:60}]});
+      const file=await exportMonthlySchedulePlan({scheduleId:saved.id,outputDir:exportDir,userDataPath});
+      return {exportId:file!.id,outputDir:publishDir,userDataPath};
+    };
+    const early=await make("2024-10-31","19:00","09:00");
+    expect(publishSchedulePlanExport(early)?.publishedAt).toBeTruthy();
+    const revised=await make("2024-10-31","08:00","17:00");
+    const next=await make("2024-11-01","08:00","18:00");
+    expect(()=>publishSchedulePlanExport(next)).toThrow("60분 겹칩니다");
+    expect(publishSchedulePlanExport(revised)?.publishStatus).toBe("published");
+    const settings=getStoredAppSettingsSnapshot({userDataPath});
+    const overlap=()=>inspectPublication(next.exportId,publishDir,settings).checks.find(c=>c.key==="overlap")!;
+    expect(overlap().blocked).toBe(false);
+    // Repost is blocked in the reverse direction too when the next roster is already saved.
+    expect(()=>publishSchedulePlanExport(early)).toThrow("60분 겹칩니다");
+    expect(publishSchedulePlanExport(next)?.publishStatus).toBe("published");
+  },30000);
 
   it("should avoid overwriting an existing file in the approved directory", async () => {
     initializeSqliteStorage({
