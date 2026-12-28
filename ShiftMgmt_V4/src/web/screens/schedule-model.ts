@@ -25,6 +25,7 @@ import { resolveShiftPatternForMonth } from "../../shared/domain/shift-pattern-v
 import { buildShiftPatternDutySlotMap } from "../../shared/domain/shift-pattern-compression";
 import { calculateDurationMinutes } from "../../shared/domain/calculation";
 import { materialize,planFor,work,minutes } from "../../shared/domain/schedule-simulation";
+import { getSeoulMonthContext } from "./home-model";
 
 export interface DayDutyInfo {
   workDate: string;
@@ -128,6 +129,15 @@ export const isValidYearMonth = (ym: string): boolean => {
   const month = parseInt(monthStr, 10);
   return year >= 1900 && year <= 9999 && month >= 1 && month <= 12;
 };
+
+export function scheduleYearChoices(selectedYear: number, historyMonths: string[], now = new Date()): number[] {
+  const { year } = getSeoulMonthContext(now);
+  const years = new Set([selectedYear, year - 3, year - 2, year - 1, year, year + 1]);
+  for (const month of historyMonths) {
+    if (isValidYearMonth(month)) years.add(Number(month.slice(0, 4)));
+  }
+  return [...years].filter(y => Number.isInteger(y) && y >= 1900 && y <= 9999).sort((a, b) => a - b);
+}
 
 // 달의 전체 일자 계산
 export const getDaysInMonth = (yearMonth: string): string[] => {

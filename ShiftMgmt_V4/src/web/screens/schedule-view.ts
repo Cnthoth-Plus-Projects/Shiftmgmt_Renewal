@@ -1,5 +1,6 @@
 import type { AuthSession, MonthlyScheduleRecord, SiteRecord } from "../../shared/domain/model";
-import type { ScheduleHistoryRow, SchedulePreviewResult } from "./schedule-model";
+import { isValidYearMonth, scheduleYearChoices, type ScheduleHistoryRow, type SchedulePreviewResult } from "./schedule-model";
+import { showNotice } from "./operations-ui";
 
 export interface ScheduleToolbarState {
   currentTab: "calendar" | "history";
@@ -151,6 +152,9 @@ export class ScheduleView {
         )
         .join("");
 
+      const yearOptions = scheduleYearChoices(state.selectedYear, historyMonths)
+        .map(y => `<option value="${y}" ${y === state.selectedYear ? "selected" : ""}>${y}년</option>`)
+        .join("");
       const monthOptions = Array.from({ length: 12 }, (_, i) => i + 1)
         .map(
           (m) =>
@@ -177,7 +181,11 @@ export class ScheduleView {
           <select id="select-schedule-site" class="schedule-site-select" aria-label="근무지 선택" ${state.isBusy ? "disabled" : ""}>
             ${siteOptions}
           </select>
-          <input type="number" id="input-schedule-year" class="schedule-year-input" aria-label="연도 입력" min="1900" max="9999" value="${Number.isFinite(state.selectedYear) ? state.selectedYear : ""}" ${state.isBusy ? "disabled" : ""} />
+          <select id="select-schedule-year" class="schedule-year-input" aria-label="연도 선택" ${state.isBusy ? "disabled" : ""}>
+            ${yearOptions}
+            <option value="manual">직접 입력</option>
+          </select>
+          <input hidden type="text" inputmode="numeric" id="input-schedule-year" class="schedule-year-input" aria-label="연도 직접 입력" value="${state.selectedYear}" ${state.isBusy ? "disabled" : ""} />
           <select id="select-schedule-month" class="schedule-month-select" aria-label="월 선택" ${state.isBusy ? "disabled" : ""}>
             ${monthOptions}
           </select>
@@ -268,6 +276,7 @@ export class ScheduleView {
     const tabCal = this.container.querySelector("#tab-btn-calendar");
     const tabHist = this.container.querySelector("#tab-btn-history");
     const siteSel = this.container.querySelector<HTMLSelectElement>("#select-schedule-site");
+    const yearSel = this.container.querySelector<HTMLSelectElement>("#select-schedule-year");
     const yearInp = this.container.querySelector<HTMLInputElement>("#input-schedule-year");
     const monthSel = this.container.querySelector<HTMLSelectElement>("#select-schedule-month");
     const verSel = this.container.querySelector<HTMLSelectElement>("#select-schedule-version");
@@ -283,10 +292,37 @@ export class ScheduleView {
       if (siteSel.value) this.callbacks.onSiteChange(siteSel.value);
     });
 
-    yearInp?.addEventListener("change", () => {
-      const y = parseInt(yearInp.value, 10);
-      this.callbacks.onYearChange(y);
-    });
+    if (yearSel && yearInp) {
+      yearSel.addEventListener("change", () => {
+        if (yearSel.value !== "manual") {
+          this.callbacks.onYearChange(Number(yearSel.value));
+          return;
+        }
+        yearSel.hidden = true;
+        yearInp.hidden = false;
+        yearInp.select();
+      });
+      yearInp.addEventListener("keydown", event => {
+        if (event.key !== "Escape" && event.key !== "Enter") return;
+        event.preventDefault();
+        if (event.key === "Escape") yearInp.value = yearInp.defaultValue;
+        yearInp.blur();
+        if (yearSel.isConnected) yearSel.focus();
+      });
+      yearInp.addEventListener("blur", () => {
+        const value = yearInp.value.trim();
+        yearInp.value = yearInp.defaultValue;
+        yearSel.value = yearInp.defaultValue;
+        yearInp.hidden = true;
+        yearSel.hidden = false;
+        if (!value || value === yearInp.defaultValue) return;
+        if (!isValidYearMonth(`${value}-01`)) {
+          showNotice("연도를 확인해 주세요", "1900년부터 9999년 사이의 연도를 네 자리 숫자로 입력해 주세요.", "warning");
+          return;
+        }
+        this.callbacks.onYearChange(Number(value));
+      });
+    }
 
     monthSel?.addEventListener("change", () => {
       const m = parseInt(monthSel.value, 10);

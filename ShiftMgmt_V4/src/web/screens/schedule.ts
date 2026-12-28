@@ -9,6 +9,7 @@ import { noChanges, prepareSimulation, type SimPlan } from "../../shared/domain/
 import { isPangyoNoc } from "../../shared/domain/noc-roster";
 import { buildRosterFromStoredSchedule, filterScheduleHistory, generateSchedulePreview, isValidYearMonth, joinSchedulePlanExports, labelSchedulePreview, prepareRosterEmployees, type ScheduleHistoryRow, type SchedulePreviewResult } from "./schedule-model";
 import { ScheduleView, type ScheduleToolbarState } from "./schedule-view";
+import { getSeoulMonthContext } from "./home-model";
 
 import { guideButton, guidePanel, requestHelp, type OpenWorkflow, type ScheduleTarget } from "./workflow-guide";
 
@@ -48,8 +49,8 @@ export class ScheduleScreen {
   private target?: ScheduleTarget;
   private openWorkflow?: OpenWorkflow;
   private selectedSiteId = "";
-  private selectedYear = new Date().getFullYear();
-  private selectedMonth = new Date().getMonth() + 1;
+  private selectedYear: number;
+  private selectedMonth: number;
   private selectedScheduleId = "new";
   private currentExportRecord: SchedulePlanExportRecord | null = null;
   private calendarPreviewData: SchedulePreviewResult | null = null;
@@ -77,6 +78,10 @@ export class ScheduleScreen {
       [this.selectedYear, this.selectedMonth] = options.target.month.split("-").map(Number);
       this.selectedSiteId = options.target.siteId;
       this.selectedScheduleId = options.target.scheduleId || "new";
+    } else {
+      const { year, month } = getSeoulMonthContext();
+      this.selectedYear = year;
+      this.selectedMonth = month;
     }
   }
   public isBusy(): boolean { return this.busy; }

@@ -299,7 +299,7 @@ export async function verifyScheduleGuidance({page, browser, targetUrl, captures
   async function assertTarget(p) {
     assert.equal(await p.locator("#select-schedule-site").inputValue(), site.id);
     assert.equal(await p.locator("#select-schedule-month").inputValue(), "5");
-    assert.equal(await p.locator("#input-schedule-year").inputValue(), "2026");
+    assert.equal(await p.locator("#select-schedule-year").inputValue(), "2026");
   }
   try {
     const operatorAccount = await makeRole("operator");

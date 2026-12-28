@@ -169,8 +169,24 @@ export async function seedScheduleFixtures({ page, resourcesDir }) {
       "save main 2026-05 schedule",
     );
 
-    const representativePreview = take(await b.previewMonthlySchedulePlan(mainSchedule.id), "representative preview");
-    const representativeExport = take(await b.exportMonthlySchedulePlan(mainSchedule.id), "representative export");
+    // 달력은 56명 전체를 검증한다. 일반 엑셀은 근무별 4칸이므로 초과 검증과 출력용 배정을 분리한다.
+    const oversized = await b.previewMonthlySchedulePlan(mainSchedule.id);
+    if (oversized.ok || !oversized.message?.includes("2026-05-01 D 근무 인원이 양식의 4칸을 넘습니다")) {
+      throw new Error("14명 주간 배정의 양식 초과를 확인하지 못했습니다.");
+    }
+    const printableSchedule = take(await b.saveMonthlySchedule({
+      siteId: mainSite.id,
+      scheduleMonth: targetMonth,
+      patternId: mainPattern.id,
+      generatedBy: "출력 검증",
+      items: sampleItems.map(item => {
+        const day = Number(item.workDate.slice(-2));
+        if ((item.sortOrder + day - 1) % 14 < 4 || !item.startTime) return item;
+        return { ...item, dutyCode: "OFF", startTime: undefined, endTime: undefined, breakMinutes: 0 };
+      }),
+    }), "save printable 2026-05 schedule");
+    const representativePreview = take(await b.previewMonthlySchedulePlan(printableSchedule.id), "representative preview");
+    const representativeExport = take(await b.exportMonthlySchedulePlan(printableSchedule.id), "representative export");
     const representativePublished = take(await b.publishSchedulePlanExport(representativeExport.id), "representative publish");
     if (typeof window.__ui04VerifyRepresentative !== "function") throw new Error("representative file verifier missing");
     await window.__ui04VerifyRepresentative({ preview: representativePreview, record: representativePublished });

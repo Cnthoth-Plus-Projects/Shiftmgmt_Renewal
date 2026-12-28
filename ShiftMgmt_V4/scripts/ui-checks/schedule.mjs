@@ -17,6 +17,20 @@ import { performNormalLogin } from "./access-history-negative.mjs";
 import { verifyScheduleGuidance } from "./workflow-guidance.mjs";
 import { seedScheduleFixtures } from "./schedule-fixtures.mjs";
 
+async function chooseYear(page, year) {
+  const select = page.locator('#select-schedule-year');
+  const value = String(year);
+  await select.waitFor();
+  if (await select.locator(`option[value="${value}"]`).count()) {
+    await select.selectOption(value);
+  } else {
+    await select.selectOption("manual");
+    await page.fill('#input-schedule-year', value);
+    await page.locator('#input-schedule-year').press('Tab');
+  }
+  await page.waitForFunction(y => document.querySelector('#select-schedule-year')?.value === y, value);
+}
+
 const repoRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const rawArgs = process.argv.slice(2);
 const focusIDs = new Set(
@@ -228,7 +242,7 @@ async function main() {
       if (!await toolbar.isVisible()) await page.locator('.header-workspace-tools').click();
       const calendarTab = page.locator('#tab-btn-calendar');
       if (await calendarTab.getAttribute('aria-selected') !== 'true') await calendarTab.click();
-      await page.selectOption('#select-schedule-site', seedResult.mainSiteId); await page.fill('#input-schedule-year', '2026'); await page.locator('#input-schedule-year').press('Tab');
+      await page.selectOption('#select-schedule-site', seedResult.mainSiteId); await chooseYear(page, 2026);
       await page.selectOption('#select-schedule-month', '5'); await waitReady(); await page.selectOption('#select-schedule-version', id); await waitReady();
     };
     const run = async (id, task) => {
@@ -306,6 +320,15 @@ async function main() {
       await page.setViewportSize({ width: 1600, height: 900 }); await waitForRosterLayout(); await page.screenshot({ path: path.join(capturesDir, 'S02-layout.png') });
     });
     await run('S03', async () => {
+      await calendarTarget();
+      const nextYear = await page.evaluate(() => Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Seoul', year: 'numeric' }).format(new Date())) + 1);
+      await page.click('#select-schedule-year');
+      await page.getByRole('listbox', { name: '연도 선택' }).getByRole('option', { name: `${nextYear}년`, exact: true }).click();
+      await waitReady();
+      assert.equal(await page.locator('#select-schedule-year').inputValue(), String(nextYear));
+      assert.equal(await page.locator('#select-schedule-month').inputValue(), '5');
+      assert.equal(await page.locator('.schedule-month-pane h2').innerText(), `${nextYear}년 5월`);
+      await calendarTarget();
       const ids = await collectPages('roster', 'rowKey'); assert.equal(ids.length, 56); proof.pages.roster = ids;
       const expected = await page.evaluate(async seed => {
         const { M } = window.__UI04, b = window.appBridge, people = (await b.listEmployees()).data, patterns = (await b.listShiftPatterns()).data;
@@ -313,7 +336,7 @@ async function main() {
         return M.generateSchedulePreview(patterns.filter(p => p.siteId === seed.mainSiteId), roster.rosterEmployees, seed.targetMonth).rows.map(r => r.rowKey);
       }, seedResult); assert.deepEqual(ids, expected, 'all pages retain domain order');
       for (const [year, month, days] of [[2026,2,28],[2028,2,29],[2026,4,30],[2026,5,31]]) {
-        await page.fill('#input-schedule-year', String(year)); await page.locator('#input-schedule-year').press('Tab'); await page.selectOption('#select-schedule-month', String(month)); await waitReady();
+        await chooseYear(page, year); await page.selectOption('#select-schedule-month', String(month)); await waitReady();
         assert.equal(await page.locator('#schedule-roster-table thead th').count(),1,'member list shows names beneath a unique team heading');assert.equal(await page.locator('.schedule-month-day').count(),days,'all actual month dates');assert.deepEqual(await page.locator('.schedule-month-weekdays > div').allTextContents(),['일','월','화','수','목','금','토']);
       }
       await calendarTarget(); assert.equal(take(await api('listMonthlySchedules'), 'preview writes').length, writesBeforePreview);
@@ -403,14 +426,23 @@ async function main() {
       await page.fill('#input-history-keyword', '일치하는파일없음'); assert.equal(await page.locator('.schedule-history-row').count(), 0); assert.equal(await page.locator('.pagination-button:not([disabled])').count(), 0);
       await page.fill('#input-history-keyword', ''); await page.selectOption('#select-history-month', 'all'); await page.selectOption('#select-history-status', 'all');
       const selected = page.locator('.schedule-history-row').nth(1), filename = await selected.locator('td').nth(3).innerText(); await selected.focus(); await page.keyboard.press('Space'); assert.equal(await page.locator('.detail-title').innerText(), filename);
-      const detail = await page.locator('#schedule-detail-pane').innerText(); assert(!detail.includes('게시자') && !detail.includes('게시 일시'), 'no invented publisher/time'); await page.screenshot({ path: path.join(capturesDir, 'S10-history.png') });
+      const selectedId = await selected.getAttribute('data-exportid');
+      const record = exports.find(row => row.id === selectedId);
+      assert(record, 'history row is bound to an actual export');
+      const detail = page.locator('#schedule-detail-pane');
+      assert(!(await detail.innerText()).includes('게시자'), 'no invented publisher');
+      const publishedTime = record.publishedAt
+        ? await page.evaluate(time => new Date(time).toLocaleString("ko-KR", { hour12: false }), record.publishedAt)
+        : record.publishedPath ? '시각 미확인' : '미게시';
+      assert.equal(await detail.getByText('게시 일시', {exact: true}).locator('..').locator('.history-detail-val').innerText(), publishedTime, 'no invented publication time');
+      await page.screenshot({ path: path.join(capturesDir, 'S10-history.png') });
     });
     const roleRun = async (role, creds) => {
       const exportId = freshExport?.id || take(await api('listSchedulePlanExports'), 'existing export')[0].id; await page.close();
       const roleContext = await browser.newContext({ viewport: { width: 1600, height: 900 } }); const rolePage = await roleContext.newPage(); const automatic = []; rolePage.on('pageerror', e => unexpectedErrors.push(`${role}: ${e.message}`)); rolePage.on('console', m => { if (m.type() === 'error' && !/status of 403/.test(m.text())) unexpectedErrors.push(`${role}: ${m.text()}`); });
       try {
         await performNormalLogin(rolePage, targetUrl, creds, null, () => {}); rolePage.on('request', request => automatic.push(new URL(request.url()).pathname));
-        await rolePage.click('button[data-id="schedule-create"]'); await rolePage.selectOption('#select-schedule-site', seedResult.mainSiteId); await rolePage.fill('#input-schedule-year', '2026'); await rolePage.locator('#input-schedule-year').press('Tab'); await rolePage.selectOption('#select-schedule-month', '5');
+        await rolePage.click('button[data-id="schedule-create"]'); await rolePage.selectOption('#select-schedule-site', seedResult.mainSiteId); await chooseYear(rolePage, 2026); await rolePage.selectOption('#select-schedule-month', '5');
         await rolePage.waitForFunction(() => document.querySelector('#schedule-message')?.hidden); await rolePage.locator('#schedule-roster-table').waitFor();
         assert(!automatic.some(url => /operations:(get-app-settings|list-holiday-calendars)/.test(url)), `${role} must not auto-call admin settings`);
         const result = await rolePage.evaluate(async ({ role, seed }) => {
@@ -768,7 +800,8 @@ async function controlledCases() {
   const ok = data => ({ ok: true, data }), fail = (message = "의도한 조회 실패", errorCode = "CONTROLLED_FAILURE") => ({ ok: false, errorCode, message });
   const deferred = () => { let resolve; const promise = new Promise(r => resolve = r); return { resolve, promise }; };
   const flush = async () => { for (let i = 0; i < 25; i++) await Promise.resolve(); };
-  const close = () => { document.querySelector("#btn-notice-close")?.click(); document.querySelector("#btn-confirm-cancel")?.click(); };
+  const close = () => { document.querySelector("#btn-notice-close")?.click(); document.querySelector("#btn-confirm-cancel")?.click(); document.querySelector("#publish-cancel")?.click(); };
+  const confirmation = operation => document.querySelector(operation === "publish" ? "#publish-confirm" : "#btn-confirm-ok");
   const context = { year: 2026, publicHolidayDates: ["2026-05-05"], warningSettings: { consecutiveNightLimit: 1, minimumRestMinutes: 900, requireWeeklyHoliday: true, weeklyMaxMinutes: 1800 }, exportDirectory: "X", publishDirectory: "Y" };
   const session = { userId: "controlled", loginId: "controlled", displayName: "시험", role: "admin", sessionToken: "CONTROLLED_NOT_A_SESSION", expiresAt: "2099-01-01", passwordChangeRequired: false };
   const employee = id => ({ id, employeeCode: id, name: id, hireDate: "2020-01-01", status: "active", role: "worker", employmentType: "정규", createdAt: "" });
@@ -780,6 +813,7 @@ async function controlledCases() {
   check(!preview.fatalIssues.length && preview.items.length === 31, "valid controlled template");
   const saved = { id: "saved", siteId: "s", patternId: "p", scheduleMonth: "2026-05", generatedBy: "시험", createdAt: "", items: preview.items };
   const exported = { id: "export1", scheduleId: saved.id, scheduleMonth: saved.scheduleMonth, outputPath: "X/a.xlsx", outputFileName: "a.xlsx", exportedAt: "2026-05-01", updateCount: 31 };
+  context.publication = { exportId: exported.id, checks: ["assignment", "overlap", "team", "employment", "holiday", "hours", "folder"].map(key => ({ key, blocked: false, details: [] })) };
   let writes = 0;
   const base = () => ({ listSites: async () => ok([{ id: "s", name: "시험근무지", status: "active" }]), listShiftPatterns: async () => ok([pattern]), listEmployees: async () => ok([employee("e")]), listMonthlySchedules: async () => ok([saved]), listSchedulePlanExports: async () => ok([]), getSchedulePreparationContext: async () => ok(context), listEmployeeAssignments: async id => ok([assignment(id)]), saveMonthlySchedule: async () => { writes++; return ok(saved); }, previewMonthlySchedulePlan: async () => ok({ scheduleId: saved.id }), exportMonthlySchedulePlan: async () => { writes++; return ok(exported); }, publishSchedulePlanExport: async () => { writes++; return ok({ ...exported, publishStatus: "published", publishedPath: "Y/a.xlsx" }); } });
   const make = (overrides = {}, onSessionExpired) => {
@@ -827,7 +861,7 @@ async function controlledCases() {
       close(); screen = make(override); if (operation !== "save") screen.selectedScheduleId = saved.id; if (operation === "publish") screen.currentExportRecord = exported;
       const before = writes;
       if (operation === "save") await screen.handleCreateSchedule(); else if (operation === "export") await screen.handleExportExcel(); else await screen.handlePublishSchedule();
-      check(!!document.querySelector("#btn-confirm-ok"), `${operation} confirmation`); document.querySelector("#btn-confirm-ok").click(); await flush();
+      check(!!confirmation(operation), `${operation} confirmation`); confirmation(operation).click(); await flush();
       check(!screen.isBusy(), `${operation} failure unlock`); check(/[가-힣]/.test(document.querySelector("#operations-notice-modal")?.textContent || document.body.textContent) && !!document.querySelector("#btn-notice-close"), `${operation} must show failure notice`);
       if (operation === "export" && override.previewMonthlySchedulePlan) check(writes === before, "null preview must prevent export"); check(!document.querySelector('#operations-notice-modal h2')?.textContent.includes('완료'), 'failed operation must not claim success');
       if (operation === 'export' && override.exportMonthlySchedulePlan || operation === 'publish' && override.publishSchedulePlanExport) check(writes === before, 'failed bridge write cannot trigger downstream write');
@@ -844,7 +878,7 @@ async function controlledCases() {
     const globalRead = deferred(); screen = make({ listSites: () => globalRead.promise }); screen.initialDataLoaded = false; const loading = screen.loadData(); screen.switchTab("history"); globalRead.resolve(await base().listSites()); await loading; check(screen.initialDataLoaded && screen.storedSchedules.length === 1, "initial load tab race"); screen.destroy(); results.N10 = true;
     // Same-target old publication context is invalid after a newer export is bound.
     const directory = deferred(); screen = make({ getSchedulePreparationContext: () => directory.promise }); screen.selectedScheduleId = saved.id; screen.currentExportRecord = exported;
-    const publication = screen.handlePublishSchedule(); screen.currentExportRecord = { ...exported, id: "new-export" }; directory.resolve(ok(context)); await publication; check(!document.querySelector("#btn-confirm-ok"), "old export context must not open confirm"); screen.destroy(); results.N05 = true;
+    const publication = screen.handlePublishSchedule(); screen.currentExportRecord = { ...exported, id: "new-export" }; directory.resolve(ok(context)); await publication; check(!document.querySelector("#btn-confirm-ok, #publish-confirm"), "old export context must not open confirm"); screen.destroy(); results.N05 = true;
     // A write is single-flight, locks controls, and releases independently of save's new selection.
     for (const operation of ["save", "export", "publish"]) {
       const response = deferred(); let calls = 0;
@@ -852,13 +886,16 @@ async function controlledCases() {
       const overrides = { [operation === "save" ? "saveMonthlySchedule" : operation === "export" ? "exportMonthlySchedulePlan" : "publishSchedulePlanExport"]: () => { calls++; return response.promise; }, listMonthlySchedules: async () => ok([saved, { ...saved, id: "new-saved" }]), listSchedulePlanExports: async () => ok([updated]) };
       screen = make(overrides); if (operation !== "save") screen.selectedScheduleId = saved.id; if (operation === "publish") screen.currentExportRecord = exported;
       const action = () => operation === "save" ? screen.handleCreateSchedule() : operation === "export" ? screen.handleExportExcel() : screen.handlePublishSchedule();
-      await action(); const button = document.querySelector("#btn-confirm-ok"); button.click(); button.click(); await flush();
+      await action(); const button = confirmation(operation); button.click(); button.click(); await flush();
       check(calls === 1 && screen.isBusy(), `${operation} double click must be single-flight`); const monthBefore = screen.selectedMonth; await screen.changeMonth(7); check(screen.selectedMonth === monthBefore, "target lock");
-      check(screen.container.querySelector("#select-schedule-site").disabled && screen.container.querySelector("#tab-btn-history").disabled, "busy selector/tab lock");
+      check(screen.container.querySelector("#select-schedule-site").disabled && screen.container.querySelector("#select-schedule-year").disabled && screen.container.querySelector("#tab-btn-history").disabled, "busy site/year/tab lock");
       response.resolve(ok(updated)); await flush(); check(!screen.isBusy(), `${operation} success unlock`); check(!!document.querySelector("#btn-notice-close"), `${operation} verified success notice`); screen.destroy(); close();
     } results.N04 = results.N11 = true;
     screen = make(); screen.currentTab = 'history'; screen.history.setData([{ exportId:'long',scheduleId:'saved',siteId:'s',siteName:'시험',scheduleMonth:'2026-05',fileName:'<img src=x onerror=alert(1)>'+'긴파일명'.repeat(80),outputPath:'X',publishedPath:null,exportedAt:'잘못된 날짜',generatedBy:'시험',status:'생성 완료',publishStatus:'draft',itemCount:31,employeeCount:1 }],null);
-    check(!screen.container.querySelector('img') && !screen.container.textContent.includes('Invalid Date') && screen.container.textContent.includes('잘못된 날짜'), 'long or malformed history must render safely'); screen.destroy();
+    const historyCells = screen.container.querySelectorAll('#schedule-history-table tr[data-exportid="long"] td');
+    check(!screen.container.querySelector('img') && !screen.container.textContent.includes('Invalid Date') &&
+      historyCells[0]?.textContent === '시각 미확인' && historyCells[3]?.textContent === '<img src=x onerror=alert(1)>' + '긴파일명'.repeat(80),
+      'long or malformed history must render safely'); screen.destroy();
     let expired = 0; screen = make({ getSchedulePreparationContext: async () => fail("세션 만료", "AUTH_SESSION_REQUIRED") }, () => expired++); await screen.loadScheduleData(); await screen.loadScheduleData(); check(expired === 1 && screen.isDestroyed, "later read session expiry host once");
     screen = make({ listSites: async () => fail("일반 실패"), listMonthlySchedules: async () => fail("세션 만료", "AUTH_SESSION_REQUIRED") }, () => expired++); await screen.loadData(); check(expired === 2, "session error must not be hidden behind another failure");
     screen = make({ saveMonthlySchedule: async () => fail("세션 만료", "AUTH_SESSION_REQUIRED") }, () => expired++); await screen.handleCreateSchedule(); const oldConfirm = document.querySelector("#btn-confirm-ok"); oldConfirm.click(); await flush(); check(expired === 3, "write session expiry host once");

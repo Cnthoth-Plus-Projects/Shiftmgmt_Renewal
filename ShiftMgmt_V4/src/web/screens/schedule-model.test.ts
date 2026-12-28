@@ -18,6 +18,7 @@ import {
   joinSchedulePlanExports,
   labelSchedulePreview,
   prepareRosterEmployees, personalRoster,
+  scheduleYearChoices,
   sortRosterRows,
   type ScheduleRosterRow,
 } from "./schedule-model";
@@ -172,6 +173,21 @@ describe("schedule-model", () => {
     expect(isValidYearMonth("2026-00")).toBe(false);
     expect(isValidYearMonth("1899-12")).toBe(false);
     expect(isValidYearMonth("abc")).toBe(false);
+  });
+
+  it("offers next year at the Seoul year boundary without depending on existing schedules", () => {
+    const before = new Date("2026-12-31T14:59:59Z");
+    const after = new Date("2026-12-31T15:00:00Z");
+    expect(scheduleYearChoices(2026, [], before)).toEqual([2023, 2024, 2025, 2026, 2027]);
+    expect(scheduleYearChoices(2026, [], after)).toEqual([2024, 2025, 2026, 2027, 2028]);
+  });
+
+  it("keeps selected and saved years without duplicating entries or accepting malformed months", () => {
+    const months = ["2020-01", "2020-02", "2026-12", "2032-01", "2010-13", "1899-01", "invalid"];
+    const now = new Date("2026-01-01T00:00:00+09:00");
+    expect(scheduleYearChoices(2028, months, now)).toEqual([2020, 2023, 2024, 2025, 2026, 2027, 2028, 2032]);
+    expect(scheduleYearChoices(1900, [], now)).toContain(1900);
+    expect(scheduleYearChoices(9999, [], now)).toContain(9999);
   });
 
   it("calculates exact days in month for leap and non-leap years", () => {
